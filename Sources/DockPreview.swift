@@ -91,7 +91,8 @@ final class DockPreview {
     private func tick() {
         guard !suppressed else { return }
         let p = NSEvent.mouseLocation
-        if let pn = panel, pn.frame.insetBy(dx: -8, dy: -8).contains(p) { return }       // курсор на панели
+        if let pn = panel, pn.frame.insetBy(dx: -8, dy: -8).contains(p) { leftAt = nil; return }       // курсор на панели
+        if panel != nil, itemFrame.insetBy(dx: -2, dy: -2).contains(p) { leftAt = nil; return }        // курсор всё ещё на значке
         if panel == nil {
             if !nearScreenEdge(p) { cancelPending(); lastPoint = p; return }
             if p == lastPoint { return }                                                  // курсор стоит, ничего не изменилось
@@ -109,18 +110,19 @@ final class DockPreview {
         let gen = generation
         let h = NSScreen.screens.first?.frame.height ?? 0
         probeQueue.async { [weak self] in
-            let hit = autoreleasepool { DockPreview.dockApp(at: p, screenHeight: h) }
+            let r = autoreleasepool { DockPreview.dockApp(at: p, screenHeight: h) }
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.probing = false
-                if gen == self.generation { self.decide(hit) }
+                if gen == self.generation { self.decide(r.hit, failed: r.failed) }
             }
         }
     }
 
-    private func decide(_ hit: Hit?) {
+    private func decide(_ hit: Hit?, failed: Bool = false) {
         let key = hit?.url.path
         if panel != nil {
+            if failed { return }                                                // Dock не ответил: ничего не меняем
             if let pn = panel, pn.frame.insetBy(dx: -8, dy: -8).contains(NSEvent.mouseLocation) { leftAt = nil; return }
             if let h = hit, key == shownKey { itemFrame = h.frame; leftAt = nil; return }      // всё ещё тот же значок
             if hit == nil {
@@ -152,25 +154,32 @@ final class DockPreview {
     }
 
     /// Значок приложения в Dock под курсором: путь к программе и рамка (Cocoa-координаты)
-    private static func dockApp(at p: NSPoint, screenHeight h: CGFloat) -> Hit? {
+    /// failed — Dock не ответил вовремя (занят, таймаут): это не значит, что курсор ушёл со значка
+    private static func dockApp(at p: NSPoint, screenHeight h: CGFloat) -> (hit: Hit?, failed: Bool) {
         var el: AXUIElement?
         let sys = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(sys, 0.2)
-        guard AXUIElementCopyElementAtPosition(sys, Float(p.x), Float(h - p.y), &el) == .success, let e = el else { return nil }
+        let err = AXUIElementCopyElementAtPosition(sys, Float(p.x), Float(h - p.y), &el)
+        if err == .cannotComplete || err == .failure { return (nil, true) }
+        guard err == .success, let e = el else { return (nil, false) }
         var pid: pid_t = 0
         AXUIElementGetPid(e, &pid)
-        guard NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.dock",
-              (WindowFinder.attr(e, kAXSubroleAttribute) as? String) == "AXApplicationDockItem" else { return nil }
+        guard NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.dock" else { return (nil, false) }
+        AXUIElementSetMessagingTimeout(e, 0.2)
+        var sub: CFTypeRef?
+        let se = AXUIElementCopyAttributeValue(e, kAXSubroleAttribute as CFString, &sub)
+        if se == .cannotComplete || se == .failure { return (nil, true) }       // Dock занят: ответ не получен
+        guard (sub as? String) == "AXApplicationDockItem" else { return (nil, false) }
         var url: URL?
         if let u = WindowFinder.attr(e, kAXURLAttribute) {
             if let x = u as? URL { url = x } else if let s = u as? String { url = URL(string: s) }
         }
         guard let url = url,
-              let pv = WindowFinder.attr(e, kAXPositionAttribute), let sv = WindowFinder.attr(e, kAXSizeAttribute) else { return nil }
+              let pv = WindowFinder.attr(e, kAXPositionAttribute), let sv = WindowFinder.attr(e, kAXSizeAttribute) else { return (nil, true) }
         var pos = CGPoint.zero, size = CGSize.zero
         AXValueGetValue(pv as! AXValue, .cgPoint, &pos)
         AXValueGetValue(sv as! AXValue, .cgSize, &size)
-        return Hit(url: url, frame: NSRect(x: pos.x, y: h - pos.y - size.height, width: size.width, height: size.height))
+        return (Hit(url: url, frame: NSRect(x: pos.x, y: h - pos.y - size.height, width: size.width, height: size.height)), false)
     }
 
     // MARK: Показ

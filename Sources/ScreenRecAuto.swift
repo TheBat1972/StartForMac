@@ -30,14 +30,28 @@ final class ScreenRecAuto {
 
     func setEnabled(_ on: Bool) { on ? start() : stop() }
 
-    /// Папка записей: настройка стандартной утилиты, а по умолчанию рабочий стол
-    static func folder() -> URL {
+    /// Папка, которую задала стандартная утилита (⇧⌘5), а по умолчанию рабочий стол
+    static func systemFolder() -> URL {
         let p = UserDefaults(suiteName: "com.apple.screencapture")?.string(forKey: "location") ?? "~/Desktop"
         return URL(fileURLWithPath: (p as NSString).expandingTildeInPath, isDirectory: true)
     }
 
+    /// Папка слежения: та, что задала стандартная утилита
+    static func folder() -> URL { systemFolder() }
+
+    private var watched: String = ""
+
+    /// Папку сменили в параметрах утилиты: то, что уже лежит в новой, считаем старым
+    func folderChanged() {
+        guard timer != nil else { return }
+        watched = Self.folder().path
+        seen = Set(recordings().map { $0.path })
+        sizes = [:]
+    }
+
     func start() {
         guard timer == nil else { return }
+        watched = Self.folder().path
         seen = Set(recordings().map { $0.path })
         sizes = [:]
         _ = ToolsManager.shared          // ffmpeg ищется заранее: к первой записи он уже готов
@@ -70,6 +84,7 @@ final class ScreenRecAuto {
 
     private func poll() {
         // папку могли сменить в параметрах утилиты: то, что уже лежит там, считаем старым
+        if Self.folder().path != watched { folderChanged(); return }
         for u in recordings() where !seen.contains(u.path) {
             let size = Int64((try? u.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
             if size > 0, sizes[u.path] == size {

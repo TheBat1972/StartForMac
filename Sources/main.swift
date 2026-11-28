@@ -7088,6 +7088,17 @@ struct SettingsView: View {
                         section(T("Запись экрана")) {
                             toggleRow(T("Отправлять новые записи экрана в конвертор"), mc.screenRecAutoOn) { mc.setScreenRecAuto($0) }
                             toggleRow(T("Начинать конвертацию сразу, без кнопки «Старт»"), mc.screenRecStartOn, disabled: !mc.screenRecAutoOn) { mc.setScreenRecStart($0) }
+                            if mc.screenRecAutoOn {
+                                // за какой папкой следим: её задаёт стандартная утилита (⇧⌘5), рабочий стол по умолчанию
+                                let path = ScreenRecAuto.systemFolder().path
+                                HStack(spacing: 8) {
+                                    Text(T("Папка слежения:"))
+                                    Text((path as NSString).abbreviatingWithTildeInPath)
+                                        .foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
+                                        .help(path)
+                                    Spacer(minLength: 8)
+                                }
+                            }
                             Text(T("Новая запись, сделанная стандартной утилитой (⇧⌘5), сама попадает в «Загрузку и конвертацию» (раздел «Видео») и конвертируется с теми настройками, что там стоят сейчас. Если второй переключатель выключен, запись только встаёт в очередь, а «Старт» вы нажимаете сами. Результат ложится в «Загрузки», оригинал остаётся на месте. Следим за папкой, куда утилита сохраняет записи (рабочий стол или выбранная в её параметрах); записи, которые уже лежали там, не трогаем. Работает, пока «Пуск» запущен; нужны компоненты конвертора (ffmpeg), их можно скачать в «Загрузке и конвертации»."))
                                 .font(.caption).foregroundColor(.secondary)
                         }
