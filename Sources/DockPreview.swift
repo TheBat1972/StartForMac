@@ -20,6 +20,9 @@ final class DockPreview {
     }
     /// Задержка при переходе с одного значка на соседний, когда панель уже была открыта
     private static let switchDelay: TimeInterval = 0.12
+    /// Сколько панель остаётся, когда курсор ушёл с значка и ещё не дошёл до панели (по пути через зазор)
+    private static let leaveGrace: TimeInterval = 0.33
+    private var leftAt: Date?
 
     private struct Hit { let url: URL; let frame: NSRect }
 
@@ -118,8 +121,14 @@ final class DockPreview {
     private func decide(_ hit: Hit?) {
         let key = hit?.url.path
         if panel != nil {
-            if let pn = panel, pn.frame.insetBy(dx: -8, dy: -8).contains(NSEvent.mouseLocation) { return }
-            if let h = hit, key == shownKey { itemFrame = h.frame; return }      // всё ещё тот же значок
+            if let pn = panel, pn.frame.insetBy(dx: -8, dy: -8).contains(NSEvent.mouseLocation) { leftAt = nil; return }
+            if let h = hit, key == shownKey { itemFrame = h.frame; leftAt = nil; return }      // всё ещё тот же значок
+            if hit == nil {
+                // мимо значка и мимо панели: даём ещё треть секунды, чтобы успеть дойти до миниатюры
+                let t = leftAt ?? Date()
+                leftAt = t
+                if Date().timeIntervalSince(t) < DockPreview.leaveGrace { return }
+            }
             hide()                                                              // ушли: на другой значок или мимо
             if let h = hit { schedule(h, after: DockPreview.switchDelay) }
             return
@@ -230,6 +239,7 @@ final class DockPreview {
     }
 
     func hide() {
+        leftAt = nil
         generation += 1
         cancelPending()
         lastPoint = NSPoint(x: -1, y: -1)

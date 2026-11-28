@@ -2,6 +2,9 @@
 
 ### Версия 14.3
 
+**Исправлено**
+- Миниатюры окон над значком в Dock больше не закрываются, если чуть не успеть довести курсор до них: панель остаётся ещё треть секунды после ухода курсора со значка.
+
 **Изменено**
 - Окно «Горячие клавиши» по умолчанию стало уже (560 вместо 640 точек: ровно по ширине вкладок); сохранённый ранее размер окна сброшен.
 
@@ -17,6 +20,9 @@
 - Меню «Инструменты» открывается прокрученным к последней строке (она рядом с кнопкой), а не к первой; его высота подстраивается под число пунктов, но не выше окна «Пуска», дальше идёт прокрутка.
 
 ### Version 14.3
+
+**Fixed**
+- Window thumbnails above a Dock icon no longer close when the pointer is a moment too slow to reach them: the panel stays for another third of a second after the pointer leaves the icon.
 
 **Changed**
 - The “Hotkeys” window is now narrower by default (560 instead of 640 points: just the width of the tabs); the previously saved window size is reset.
