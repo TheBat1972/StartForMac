@@ -1212,14 +1212,15 @@ final class HotkeysController: NSObject, NSWindowDelegate {
 
     func show() {
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 560),
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 565),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
             w.minSize = NSSize(width: 560, height: 420)
             w.contentView = NSHostingView(rootView: LangRefresh { HotkeysView() })
             w.delegate = self
-            if !w.setFrameUsingName("HotkeysWindow") { w.center() }
-            w.setFrameAutosaveName("HotkeysWindow")
+            // имя новое: прежнее сохранённое положение и размер не мешают новому размеру по умолчанию
+            if !w.setFrameUsingName("HotkeysWindow2") { w.center() }
+            w.setFrameAutosaveName("HotkeysWindow2")
             window = w
             NotificationCenter.default.addObserver(self, selector: #selector(languageChanged), name: .languageChanged, object: nil)
         }
