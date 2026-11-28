@@ -249,6 +249,9 @@ final class Store: ObservableObject, @unchecked Sendable {
     @Published var menuShowStickers = UserDefaults.standard.object(forKey: "menu.showStickers") as? Bool ?? false {
         didSet { UserDefaults.standard.set(menuShowStickers, forKey: "menu.showStickers") }
     }
+    @Published var menuShowHotkeys = UserDefaults.standard.object(forKey: "menu.showHotkeys") as? Bool ?? false {
+        didSet { UserDefaults.standard.set(menuShowHotkeys, forKey: "menu.showHotkeys") }
+    }
     @Published var menuShowLock = UserDefaults.standard.object(forKey: "menu.showLock") as? Bool ?? false {
         didSet { UserDefaults.standard.set(menuShowLock, forKey: "menu.showLock") }
     }
@@ -6652,6 +6655,7 @@ struct SettingsView: View {
             Text(title).font(.system(size: 12, weight: .semibold)).foregroundColor(.secondary)
             content()
         }
+        .id("sec:" + title)
     }
 
     private func hotkeyRow(_ title: String, combo: String, forStart: Bool) -> some View {
@@ -6744,6 +6748,39 @@ struct SettingsView: View {
     }
 
     @State private var tab: Tab = .interface
+    @State private var settingsQuery = ""
+
+    /// Результаты поиска по настройкам поверх содержимого вкладки
+    private var settingsResults: some View {
+        let hits = SettingsIndex.hits(settingsQuery)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if hits.isEmpty {
+                    Text(T("Ничего не найдено")).foregroundColor(.secondary).padding(20)
+                }
+                ForEach(hits) { st in
+                    Button {
+                        settingsQuery = ""
+                        SettingsNavigator.shared.go(tab: st.tab, section: st.section)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(st.title).font(.system(size: 13)).lineLimit(2)
+                            Text(st.tabTitle + " ▸ " + st.section).font(.caption).foregroundColor(.secondary)
+                        }
+                        .padding(.horizontal, 20).padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                    Divider().opacity(0.4)
+                }
+            }
+            .padding(.top, 6)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(NSColor.windowBackgroundColor))
+    }
+    @ObservedObject private var nav = SettingsNavigator.shared
 
     private var interfaceTab: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -6872,6 +6909,7 @@ struct SettingsView: View {
                                 .font(.caption).foregroundColor(.secondary)
                             toggleRow(T("Свернуть все окна"), store.menuShowMinimize) { store.menuShowMinimize = $0 }
                             toggleRow(T("Показать стикеры"), store.menuShowStickers) { store.menuShowStickers = $0 }
+                            toggleRow(T("Горячие клавиши программы"), store.menuShowHotkeys) { store.menuShowHotkeys = $0 }
                             toggleRow(T("Заблокировать экран"), store.menuShowLock) { store.menuShowLock = $0 }
                             toggleRow(T("Выключить / Перезагрузить"), store.menuShowPower) { store.menuShowPower = $0 }
                         }
@@ -7244,6 +7282,20 @@ struct SettingsView: View {
                     .padding(12)
                     .frame(width: 210)
                     Divider()
+                    VStack(spacing: 0) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass").foregroundColor(.secondary)
+                        TextField(T("Поиск по настройкам"), text: $settingsQuery)
+                            .textFieldStyle(PlainTextFieldStyle())
+                        if !settingsQuery.isEmpty {
+                            Button { settingsQuery = "" } label: { Image(systemName: "xmark.circle.fill").foregroundColor(.secondary) }
+                                .buttonStyle(PlainButtonStyle())
+                        }
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.07)))
+                    .padding(.horizontal, 20).padding(.top, 12)
+                    ZStack(alignment: .top) {
                     ScrollViewReader { proxy in
                         ScrollView {
                             currentTab
@@ -7251,9 +7303,22 @@ struct SettingsView: View {
                                 .padding(20)
                         }
                         // плашка подтверждения появляется внизу списка — прокручиваем к ней, чтобы она была сразу видна
+                        .onReceive(nav.$token) { _ in
+                            // переход из общего поиска: нужная вкладка и прокрутка к разделу
+                            guard nav.pending else { return }
+                            nav.pending = false
+                            if let t = Tab(rawValue: nav.tab) { tab = t }
+                            let sec = "sec:" + nav.section
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { proxy.scrollTo(sec, anchor: .top) }
+                        }
                         .onChange(of: confirmReset) { on in if on { scrollTo(proxy, "confirmReset") } }
                         .onChange(of: confirmPin) { on in if on { scrollTo(proxy, "confirmPin") } }
                         .onChange(of: confirmPinch) { on in if on { scrollTo(proxy, "confirmPinch") } }
+                    }
+                    if !settingsQuery.trimmingCharacters(in: .whitespaces).isEmpty {
+                        settingsResults
+                    }
+                    }
                     }
                 }
                 Divider()
@@ -7361,6 +7426,75 @@ struct RootView: View {
     @FocusState private var searchFocused: Bool
     @FocusState private var nameFocused: Bool
 
+    // сворачиваемые разделы общего поиска; «Стикеры» и «Сочетания клавиш» по умолчанию свёрнуты
+    @State private var stickersFolded = true
+    @State private var hotkeysFolded = true
+    @State private var filesFolded = false
+    @State private var toolsFolded = true
+    @State private var settingsFolded = true
+
+    private var settingHits: [SettingEntry] { searching ? SettingsIndex.hits(query) : [] }
+
+    private struct ToolEntry: Identifiable {
+        let id = UUID()
+        let title: String
+        let symbol: String
+        let words: String          // функции и синонимы для поиска
+        let open: () -> Void
+    }
+
+    /// Все инструменты с описанием функций: общий поиск находит их по названию и по словам
+    private var toolEntries: [ToolEntry] {
+        [
+            ToolEntry(title: T("Файл менеджер"), symbol: "rectangle.split.2x1", words: "двухпанельный две панели копировать переместить папки файлы sftp ftp ssh удалённый two pane file manager commander") { TPWindowController.shared.show() },
+            ToolEntry(title: T("Очистка мусора"), symbol: "sparkles", words: "кэш кеш мусор остатки удалённых программ журналы корзина освободить место clean junk cache") { store.beginClean() },
+            ToolEntry(title: T("Большие и старые файлы"), symbol: "archivebox", words: "большие старые файлы место диск найти крупные давно не открывали big old files") { store.beginBig() },
+            ToolEntry(title: T("Дубликаты и похожие фото"), symbol: "square.on.square", words: "дубликаты одинаковые копии похожие фото повторы duplicates similar photos") { store.beginDups() },
+            ToolEntry(title: T("UnRAR, UnZip, 7z, GZ…"), symbol: "doc.zipper", words: "архив распаковать разархиватор rar zip 7z gz tar unrar unzip extract archive") { store.beginUnrar() },
+            ToolEntry(title: T("Обслуживание"), symbol: "wrench.and.screwdriver", words: "обслуживание dns кэш перестроить spotlight launch services права диска maintenance") { store.beginMaint() },
+            ToolEntry(title: T("Анализатор диска"), symbol: "chart.pie", words: "диск место занято папки размер анализ disk analyzer space usage") { store.beginDisk() },
+            ToolEntry(title: T("Внешние диски"), symbol: "externaldrive", words: "флешка внешний диск форматировать стереть извлечь usb external drive format erase") { store.beginFormat() },
+            ToolEntry(title: T("Загрузка и конвертация"), symbol: "arrow.down.circle", words: "скачать видео ютуб youtube mp3 аудио конвертер конвертировать формат изображения download convert ffmpeg") { DCWindowController.shared.show(store: store) },
+            ToolEntry(title: T("Диспетчер задач"), symbol: "chart.bar.xaxis", words: "процессы завершить программу нагрузка процессор память cpu ram task manager activity monitor") { TMWindowController.shared.show() },
+            ToolEntry(title: T("Пипетка и линейка"), symbol: "eyedropper", words: "цвет пипетка линейка транспортир угол пиксели hex rgb color picker ruler protractor") { ScreenToolsController.shared.show() },
+            ToolEntry(title: T("Сетевые инструменты"), symbol: "network", words: "ip адрес ping пинг трассировка порты dns hosts whois wifi вайфай wi-fi сканер сеть wake on lan соединения network tools traceroute") { NetToolsController.shared.show() },
+            ToolEntry(title: T("Обмен файлами по сети"), symbol: "qrcode", words: "передать файлы телефон qr код ftp браузер папка сервер share server") { ShareController.shared.show() },
+            ToolEntry(title: T("Стикеры"), symbol: "note.text", words: "заметки записки напоминания заметка sticky notes reminders") { StickersController.shared.show() },
+            ToolEntry(title: T("Горячие клавиши"), symbol: "keyboard", words: "сочетания клавиш хоткей клавиатура переназначить справочник shortcuts hotkeys keyboard") { HotkeysController.shared.show() },
+            ToolEntry(title: T("Сведения о системе"), symbol: "info.circle", words: "модель серийный номер процессор память батарея macos версия about this mac system info") { SysInfoController.shared.show() },
+            ToolEntry(title: T("Закрыть все программы"), symbol: "xmark.circle", words: "завершить все программы выйти quit all apps") { store.beginQuitAll() },
+            ToolEntry(title: T("Тетрис"), symbol: "square.grid.3x3.fill", words: "передохни игра game tetris") { RestWindowController.shared.show() },
+            ToolEntry(title: T("Косынка"), symbol: "suit.spade.fill", words: "передохни игра карты пасьянс game solitaire") { SolitaireWindowController.shared.show() },
+            ToolEntry(title: T("Дурак"), symbol: "suit.club.fill", words: "передохни игра карты game durak") { DurakWindowController.shared.show() },
+            ToolEntry(title: "JezzBall", symbol: "rectangle.split.2x2", words: "передохни игра game") { JezzWindowController.shared.show() },
+            ToolEntry(title: "Lode Runner", symbol: "figure.run", words: "передохни игра game") { LodeWindowController.shared.show() },
+            ToolEntry(title: "Snake", symbol: "scribble.variable", words: "передохни игра змейка game") { SnakeWindowController.shared.show() },
+            ToolEntry(title: "Arcan", symbol: "rectangle.grid.3x2", words: "передохни игра арканоид game") { ArcanWindowController.shared.show() },
+            ToolEntry(title: "Diam", symbol: "diamond", words: "передохни игра game") { DiamWindowController.shared.show() },
+            ToolEntry(title: "Pacman", symbol: "circle.lefthalf.filled", words: "передохни игра пакман game") { PacmanWindowController.shared.show() }
+        ]
+    }
+
+    private var toolHits: [ToolEntry] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return [] }
+        return toolEntries.filter { ShortcutSearch.matches(q, [$0.title, $0.words]) }
+    }
+
+    private func foldHeader(_ title: String, count: Int, folded: Binding<Bool>) -> some View {
+        Button { withAnimation(.easeInOut(duration: 0.15)) { folded.wrappedValue.toggle() } } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+                    .rotationEffect(.degrees(folded.wrappedValue ? 0 : 90)).foregroundColor(.secondary)
+                Text(title).font(.headline)
+                if folded.wrappedValue { Text("\(count)").font(.caption).foregroundColor(.secondary) }
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PlainButtonStyle())
+    }
+
     private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     /// Стикеры, в тексте которых есть запрос (не больше восьми, свежие первыми)
@@ -7370,6 +7504,9 @@ struct RootView: View {
         return Array(StickerStore.shared.list.sorted { $0.created > $1.created }
             .filter { s in s.items.contains { $0.text.lowercased().contains(q) } }.prefix(8))
     }
+
+    /// Сочетания из справочника «Горячих клавиш», подходящие под запрос
+    private var refHits: [ReferenceHit] { searching ? ShortcutSearch.referenceHits(query) : [] }
 
     private var showingLinks: Bool { store.currentSelection == webCategory && !searching }
     private var showingRecent: Bool { store.currentSelection == recentCategory && !searching }
@@ -7679,8 +7816,9 @@ struct RootView: View {
                     .padding(14)
                     }
                     if searching, !stickerHits.isEmpty {
-                        Text(T("Стикеры")).font(.headline)
+                        foldHeader(T("Стикеры"), count: stickerHits.count, folded: $stickersFolded)
                             .padding(.horizontal, 16).padding(.top, visibleApps.isEmpty ? 2 : 4).padding(.bottom, 4)
+                        if !stickersFolded {
                         VStack(spacing: 0) {
                             ForEach(stickerHits) { st in
                                 StickerSearchRow(sticker: st, query: query) {
@@ -7690,14 +7828,96 @@ struct RootView: View {
                             }
                         }
                         .padding(.horizontal, 8).padding(.bottom, 8)
+                        }
+                    }
+                    if searching, !settingHits.isEmpty {
+                        foldHeader(T("Настройки"), count: settingHits.count, folded: $settingsFolded)
+                            .padding(.horizontal, 16).padding(.top, visibleApps.isEmpty ? 2 : 4).padding(.bottom, 4)
+                        if !settingsFolded {
+                        VStack(spacing: 0) {
+                            ForEach(settingHits) { st in
+                                Button {
+                                    SettingsNavigator.shared.go(tab: st.tab, section: st.section)
+                                    close()
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: "gearshape").foregroundColor(.secondary).frame(width: 22)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(st.title).font(.system(size: 13)).lineLimit(1)
+                                            Text(st.tabTitle + " ▸ " + st.section).font(.caption).foregroundColor(.secondary).lineLimit(1)
+                                        }
+                                        Spacer()
+                                    }
+                                    .padding(.horizontal, 8).padding(.vertical, 4)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(PlainButtonStyle())
+                            }
+                        }
+                        .padding(.horizontal, 8).padding(.bottom, 8)
+                        }
+                    }
+                    if searching, !toolHits.isEmpty {
+                        foldHeader(T("Инструменты"), count: toolHits.count, folded: $toolsFolded)
+                            .padding(.horizontal, 16).padding(.top, visibleApps.isEmpty ? 2 : 4).padding(.bottom, 4)
+                        if !toolsFolded {
+                        VStack(spacing: 0) {
+                            ForEach(toolHits) { t in
+                                Button {
+                                    t.open()
+                                    close()
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: t.symbol).foregroundColor(.secondary).frame(width: 22)
+                                        Text(t.title).font(.system(size: 13)).lineLimit(1)
+                                        Spacer()
+                                    }
+                                    .padding(.horizontal, 8).padding(.vertical, 5)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(PlainButtonStyle())
+                            }
+                        }
+                        .padding(.horizontal, 8).padding(.bottom, 8)
+                        }
+                    }
+                    if searching, !refHits.isEmpty {
+                        foldHeader(T("Сочетания клавиш"), count: refHits.count, folded: $hotkeysFolded)
+                            .padding(.horizontal, 16).padding(.top, visibleApps.isEmpty ? 2 : 4).padding(.bottom, 4)
+                        if !hotkeysFolded {
+                        VStack(spacing: 0) {
+                            ForEach(refHits) { h in
+                                Button {
+                                    HotkeysController.shared.showReference(app: h.appIndex, query: query)
+                                    close()
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: "keyboard").foregroundColor(.secondary).frame(width: 22)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(h.item.title).font(.system(size: 13)).lineLimit(1)
+                                            Text(h.app).font(.caption).foregroundColor(.secondary).lineLimit(1)
+                                        }
+                                        Spacer(minLength: 8)
+                                        Text(h.item.chord).font(.system(.body, design: .monospaced)).foregroundColor(.secondary)
+                                    }
+                                    .padding(.horizontal, 8).padding(.vertical, 4)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(PlainButtonStyle())
+                            }
+                        }
+                        .padding(.horizontal, 8).padding(.bottom, 8)
+                        }
                     }
                     if searching && !files.hits.isEmpty {
-                        Text(T("Файлы и папки")).font(.headline)
+                        foldHeader(T("Файлы и папки"), count: files.hits.count, folded: $filesFolded)
                             .padding(.horizontal, 16).padding(.top, visibleApps.isEmpty ? 2 : 4).padding(.bottom, 4)
+                        if !filesFolded {
                         VStack(spacing: 0) {
                             ForEach(files.hits) { h in FileRow(hit: h, onOpen: { openFile(h) }) }
                         }
                         .padding(.horizontal, 8).padding(.bottom, 12)
+                        }
                     }
                   }
                 }
@@ -7715,8 +7935,8 @@ struct RootView: View {
                     ZStack(alignment: .bottomLeading) {
                         Color.clear.contentShape(Rectangle()).onTapGesture { showTools = false; restOpen = false }
                         // меню над кнопкой «Инструменты»: левый край на уровне рамки быстрых вызовов (отступ 12 от края колонки шириной 236);
-                        // сверху оставляем столько же свободного места, сколько снизу (82), а длинный список прокручивается
-                        toolsMenu(maxHeight: max(120, geo.size.height - 82 - 82))
+                        // высота по числу пунктов, но не выше окна «Пуска» (небольшой отступ сверху), дальше прокрутка
+                        toolsMenu(maxHeight: max(120, geo.size.height - 82 - 8))
                             .background(FrameReader(box: toolsBox))
                             .padding(.leading, 12)
                             .frame(width: 236, alignment: .leading)
@@ -7853,6 +8073,22 @@ struct RootView: View {
                 .buttonStyle(.plain)
                 .hoverHighlight(7)
                 .help(T("Затемнить экран и вывести наклеенные стикеры поверх всех окон. Выход — Esc"))
+                }
+
+                if store.menuShowHotkeys {
+                Button {
+                    close()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { HotkeysTool.showApp() }
+                } label: {
+                    Label(T("Горячие клавиши программы"), systemImage: "keyboard")
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 8).padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .hoverHighlight(7)
+                .help(T("Показать сочетания клавиш программы, которая сейчас на переднем плане"))
                 }
 
                 if store.menuShowLock {
@@ -8088,13 +8324,22 @@ struct RootView: View {
 
     /// Меню инструментов: появляется над кнопкой. Новые инструменты добавляем сюда.
     private func toolsMenu(maxHeight: CGFloat) -> some View {
+        ScrollViewReader { proxy in
         ScrollView(.vertical, showsIndicators: true) {
             toolsList
+                .fixedSize(horizontal: false, vertical: true)      // высота ровно по содержимому
                 .background(GeometryReader { g in
                     Color.clear
                         .onAppear { setToolsSize(g.size) }
                         .onChange(of: g.size) { setToolsSize($0) }
                 })
+        }
+        // список открывается прокрученным к последней строке (она рядом с кнопкой), а не к первой
+        .onAppear {
+            for d in [0.05, 0.3] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + d) { proxy.scrollTo("toolsBottom", anchor: .bottom) }
+            }
+        }
         }
         .frame(width: toolsSize.width, height: min(toolsSize.height, maxHeight))
         .background(RoundedRectangle(cornerRadius: 10).fill(Color(NSColor.windowBackgroundColor)))
@@ -8216,6 +8461,10 @@ struct RootView: View {
                 showTools = false
                 StickersController.shared.show()
             }
+            ToolRow(title: T("Горячие клавиши"), symbol: "keyboard") {
+                showTools = false
+                HotkeysController.shared.show()
+            }
             ToolRow(title: T("Сведения о системе"), symbol: "info.circle") {
                 showTools = false
                 SysInfoController.shared.show()
@@ -8224,6 +8473,7 @@ struct RootView: View {
                 showTools = false
                 store.beginQuitAll()
             }
+            .id("toolsBottom")
         }
         .padding(6)
         .frame(minWidth: 190, alignment: .leading)
@@ -8418,6 +8668,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let a = m.addItem(withTitle: T("Свернуть все окна"), action: #selector(dockMinimizeAll), keyEquivalent: "")
         a.target = self
         m.addItem(withTitle: T("Показать стикеры"), action: #selector(dockShowStickers), keyEquivalent: "").target = self
+        m.addItem(withTitle: T("Горячие клавиши программы"), action: #selector(dockShowHotkeys), keyEquivalent: "").target = self
         let b = m.addItem(withTitle: T("Не давать компьютеру уснуть"), action: #selector(dockToggleAwake), keyEquivalent: "")
         b.target = self
         b.state = minimize.awakeOn ? .on : .off
@@ -8426,6 +8677,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func dockMinimizeAll() { minimize.minimizeOnly() }
     @objc private func dockToggleAwake() { minimize.toggleAwake?() }
+    @objc private func dockShowHotkeys() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { HotkeysTool.showApp() } }
     @objc private func dockShowStickers() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { StickerManager.shared.beginSpotlight() } }
     var window: PopupWindow!
     private var programmatic = false
@@ -8484,6 +8736,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         minimize.start()
         ShareManager.shared.restoreOnLaunch()
         StickerManager.shared.start()
+        HotkeysTool.start()
         // Esc закрывает «Пуск» из любого места окна, даже если фокус не в SwiftUI-элементе
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
             if e.keyCode == 53, let w = e.window, ToolWindows.shared.handleEscape(w) { return nil }

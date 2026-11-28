@@ -56,11 +56,20 @@ final class HotKeyCenter {
     static let shared = HotKeyCenter()
     private var handlers: [UInt32: () -> Void] = [:]
     private var refs: [UInt32: EventHotKeyRef] = [:]
+    /// Зарегистрированные сочетания «Пуска» (для вкладки «Горячие клавиши»)
+    private(set) var combos: [UInt32: Combo] = [:]
+    static var ownNames: [UInt32: String] {
+        [1: T("Свернуть все окна"), 2: T("Открыть меню «Пуск»"), 11: T("Окно в левую половину экрана"),
+         12: T("Окно в правую половину экрана"), 13: T("Окно на весь экран"), 14: T("Свернуть окно в Dock"),
+         15: T("Умный буфер обмена"), 16: T("Переключить раскладку у слова"), 17: T("Добавить слово в словарь раскладки"),
+         40: T("«Создать» файл в Finder"), 41: T("Показать стикеры"), 42: T("Горячие клавиши программы")]
+    }
     private var installed = false
 
     /// id 1 — «Свернуть всё», id 2 — открыть/скрыть «Пуск»
     func register(_ c: Combo, id: UInt32, handler: @escaping () -> Void) {
         handlers[id] = handler
+        combos[id] = c
         if let r = refs[id] { UnregisterEventHotKey(r); refs[id] = nil }
         if !installed {
             var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
@@ -83,6 +92,7 @@ final class HotKeyCenter {
     func unregister(id: UInt32) {
         if let r = refs[id] { UnregisterEventHotKey(r); refs[id] = nil }
         handlers[id] = nil
+        combos[id] = nil
     }
 }
 
@@ -1129,6 +1139,7 @@ final class MinimizeController: NSObject, ObservableObject {
         m.addItem(withTitle: T("Открыть «StartForMac»"), action: #selector(openStartMenu), keyEquivalent: "").target = self
         m.addItem(withTitle: T("Настройки…"), action: #selector(openSettingsItem), keyEquivalent: "").target = self
         m.addItem(withTitle: T("Показать стикеры"), action: #selector(showStickersItem), keyEquivalent: "").target = self
+        m.addItem(withTitle: T("Горячие клавиши программы"), action: #selector(showHotkeysItem), keyEquivalent: "").target = self
         let awake = m.addItem(withTitle: T("Не давать компьютеру уснуть"), action: #selector(toggleAwakeItem), keyEquivalent: "")
         awake.target = self
         awake.state = awakeOn ? .on : .off
@@ -1143,6 +1154,7 @@ final class MinimizeController: NSObject, ObservableObject {
     @objc func openStartMenu() { openStart?() }
     @objc func openSettingsItem() { (NSApp.delegate as? AppDelegate)?.openSettings() }
     @objc func toggleAwakeItem() { toggleAwake?() }
+    @objc func showHotkeysItem() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { HotkeysTool.showApp() } }
     @objc func showStickersItem() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { StickerManager.shared.beginSpotlight() } }
     @objc func quit() { NSApp.terminate(nil) }
 
