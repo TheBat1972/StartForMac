@@ -9,6 +9,15 @@
 - В «Настройках» → «Запись экрана», когда включена отправка записей в конвертор, показана папка, за которой следит «Пуск» (её задаёт стандартная утилита ⇧⌘5). Если сменить папку в утилите, записи, которые уже лежат в новой, не трогаются.
 - Окно «Горячие клавиши» по умолчанию стало уже (560 вместо 640 точек: ровно по ширине вкладок); сохранённый ранее размер окна сброшен.
 
+### Version 14.3
+
+**Fixed**
+- Window thumbnails above a Dock icon no longer close when the pointer is a moment too slow to reach them: the panel stays for another third of a second after the pointer leaves the icon. Also, the panel no longer flickers or closes while the pointer rests on the icon: it used to vanish when the Dock was too slow to answer the query about what is under the pointer.
+
+**Changed**
+- Settings → “Screen recording”, with sending recordings to the converter on, now shows the folder Start is watching (set by the ⇧⌘5 utility). If you change the folder in the utility, recordings already in the new one are left alone.
+- The “Hotkeys” window is now narrower by default (560 instead of 640 points: just the width of the tabs); the previously saved window size is reset.
+
 ### Версия 14.2
 
 **Добавлено**
@@ -19,15 +28,6 @@
 - В «Горячих клавишах» вкладка «Справочник»: сочетания программ, сохранённые в «Пуске» (список растёт: системные программы), видны, даже когда программа не запущена; «Нажми и узнай» тоже ищет в справочнике. Читаемый файл, сохранённый кнопкой «Записать в файл», вставляется в справочник как есть.
 - Сочетания программ, у которых в меню стрелки, Home/End, Page Up/Down и F-клавиши, теперь читаются полностью (раньше показывались только модификаторы), а системные «fn E» и «fn F» — с fn.
 - Меню «Инструменты» открывается прокрученным к последней строке (она рядом с кнопкой), а не к первой; его высота подстраивается под число пунктов, но не выше окна «Пуска», дальше идёт прокрутка.
-
-### Version 14.3
-
-**Fixed**
-- Window thumbnails above a Dock icon no longer close when the pointer is a moment too slow to reach them: the panel stays for another third of a second after the pointer leaves the icon. Also, the panel no longer flickers or closes while the pointer rests on the icon: it used to vanish when the Dock was too slow to answer the query about what is under the pointer.
-
-**Changed**
-- Settings → “Screen recording”, with sending recordings to the converter on, now shows the folder Start is watching (set by the ⇧⌘5 utility). If you change the folder in the utility, recordings already in the new one are left alone.
-- The “Hotkeys” window is now narrower by default (560 instead of 640 points: just the width of the tabs); the previously saved window size is reset.
 
 ### Version 14.2
 
