@@ -64,6 +64,7 @@ enum SettingsIndex {
             e("interface", "Таймер, секундомер и напоминания", "Добавить на главную панель", "таймер секундомер напоминания timer stopwatch reminders"),
             e("interface", "Таймер, секундомер и напоминания", "Показывать в верхней панели", "таймер строка меню timer menu bar"),
             e("interface", "Значок «Пуска»", "Увеличение вместе с Dock", "иконка dock увеличение magnification"),
+            e("interface", "Значок «Пуска»", "Высота увеличения", "иконка dock увеличение высота насколько растёт magnification level height"),
             e("interface", "Значок «Пуска»", "Окантовка значка", "иконка dock рамка outline border"),
             e("control", "Горячие клавиши", "Открыть или скрыть «StartForMac»", "сочетание хоткей клавиши открыть hotkey shortcut"),
             e("control", "Горячие клавиши", "Свернуть все окна", "сочетание хоткей клавиши свернуть hotkey shortcut minimize"),

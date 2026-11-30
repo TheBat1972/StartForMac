@@ -88,6 +88,11 @@ final class DockButton {
         get { UserDefaults.standard.object(forKey: "dockButton.magnify") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "dockButton.magnify") }
     }
+    /// Высота увеличения: доля от наибольшего увеличения Dock, 0…1 (по умолчанию 1 — как сейчас; 0 — значок не растёт)
+    static var magnifyLevel: Double {
+        get { min(max(UserDefaults.standard.object(forKey: "dockButton.magnifyLevel") as? Double ?? 1, 0), 1) }
+        set { UserDefaults.standard.set(min(max(newValue, 0), 1), forKey: "dockButton.magnifyLevel") }
+    }
     /// Тонкая серая окантовка значка (по умолчанию включена)
     static var iconOutline: Bool {
         get { UserDefaults.standard.object(forKey: "dockButton.iconOutline") as? Bool ?? true }
@@ -103,7 +108,7 @@ final class DockButton {
         guard magnify, let d = UserDefaults(suiteName: "com.apple.dock"), d.bool(forKey: "magnification") else { return 1 }
         let tile = CGFloat(d.double(forKey: "tilesize")), large = CGFloat(d.double(forKey: "largesize"))
         guard tile > 0, large > tile else { return 1 }
-        return large / tile * magnifyCoef
+        return 1 + (large / tile * magnifyCoef - 1) * CGFloat(magnifyLevel)
     }
 
     /// Где открывать меню кнопки: 0 — над ней, 1 — справа (Dock слева), 2 — слева (Dock справа)
@@ -374,7 +379,7 @@ final class DockButton {
             // у горизонтального Dock курсор на кнопке или ниже неё (до края экрана) считается наведённым на кнопку
             let hot = geo.side == .bottom ? NSRect(x: current.minX, y: screen.minY, width: current.width, height: current.maxY - screen.minY) : current
             if tile > 0, large > tile {
-                let maxK = large / tile * Self.magnifyCoef
+                let maxK = Self.maxMagnification()       // с учётом настройки «Высота увеличения»
                 // зона, где увеличение действует: Dock, кнопка и всё между ними, плюс запас на затухание за кнопкой:
                 // курсор, вышедший из Dock в сторону кнопки, не должен сбрасывать увеличение кнопки (иначе она дёргалась)
                 var zone = geo.rect.union(hot).insetBy(dx: -8, dy: -8)

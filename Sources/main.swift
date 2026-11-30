@@ -6992,6 +6992,15 @@ struct SettingsView: View {
                                     Spacer()
                                 }
                                 toggleRow(T("Увеличение вместе с Dock"), mc.dockMagnify) { mc.setDockMagnify($0) }
+                                HStack {
+                                    Text(T("Высота увеличения"))
+                                    Slider(value: Binding(get: { mc.dockMagnifyLevel }, set: { mc.setDockMagnifyLevel($0) }), in: 0...1)
+                                        .frame(width: 180)
+                                    Text("\(Int((mc.dockMagnifyLevel * 100).rounded())) %")
+                                        .monospacedDigit().foregroundColor(.secondary).frame(width: 44, alignment: .trailing)
+                                }
+                                .disabled(!mc.dockMagnify)
+                                .opacity(mc.dockMagnify ? 1 : 0.55)
                                 toggleRow(T("Окантовка значка"), mc.dockIconOutline) { mc.setDockIconOutline($0) }
                                 HStack(spacing: 8) {
                                     Text(T("Рисунок значка"))

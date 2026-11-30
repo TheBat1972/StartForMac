@@ -184,6 +184,9 @@ enum SystemHotkeys {
         return d
     }()
 
+    /// Какие из известных сочетаний включены в системе по умолчанию
+    private static let onByDefault: Set<Int> = [27, 28, 29, 30, 31, 32, 33, 36, 52, 60, 64, 79, 81, 184]
+
     private static func all() -> [String: Any] {
         CFPreferencesAppSynchronize(domain)
         return (CFPreferencesCopyAppValue(key, domain) as? [String: Any]) ?? [:]
@@ -201,6 +204,13 @@ enum SystemHotkeys {
             if nm[id] == nil && p[1] == 65535 { continue }
             out.append(SysHotkey(id: id, name: nm[id] ?? Tf("Системное сочетание № %@", "\(id)"), enabled: enabled,
                                  ascii: p[0], code: p[1], mods: p[2], known: nm[id] != nil))
+        }
+        // Системные настройки записывают сочетание в файл только после первого изменения: до этого его в списке нет
+        // (например ⇧⌘5 «Снимки и запись экрана»). Для известных добавляем стандартное значение.
+        let present = Set(out.map { $0.id })
+        for (id, p) in defaults where !present.contains(id) && nm[id] != nil {
+            out.append(SysHotkey(id: id, name: nm[id] ?? "", enabled: onByDefault.contains(id),
+                                 ascii: p[0], code: p[1], mods: p[2], known: true))
         }
         return out.sorted { a, b in
             if a.obsolete != b.obsolete { return !a.obsolete }
@@ -233,7 +243,9 @@ enum SystemHotkeys {
         var a = all()
         var entry = (a[String(id)] as? [String: Any]) ?? [:]
         entry["enabled"] = enabled
-        if let p = params { entry["value"] = ["parameters": p, "type": "standard"] as [String: Any] }
+        if let p = params ?? (entry["value"] == nil ? defaults[id] : nil) {
+            entry["value"] = ["parameters": p, "type": "standard"] as [String: Any]
+        }
         a[String(id)] = entry
         CFPreferencesSetAppValue(key, a as CFDictionary, domain)
         CFPreferencesAppSynchronize(domain)

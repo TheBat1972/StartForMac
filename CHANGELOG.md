@@ -2,7 +2,19 @@
 
 ### Версия 14.4
 
+**Добавлено**
+- В «Настройках» → «Значок «Пуска»» ползунок «Высота увеличения»: от 0 % (значок не растёт) до 100 % (наибольшее увеличение, как было); действует вместе с «Увеличение вместе с Dock».
+
+**Исправлено**
+- В списке системных сочетаний появились стандартные сочетания, которых нет в настройках, пока их не меняли (например ⇧⌘5 «Снимки и запись экрана»): раньше они не показывались.
+
 ### Version 14.4
+
+**Added**
+- Settings → “Start icon” has a “Magnification height” slider: from 0 % (the icon does not grow) to 100 % (the largest magnification, as before); it works together with “Magnify with the Dock”.
+
+**Fixed**
+- The list of system shortcuts now includes standard shortcuts that are absent from the settings until changed (for example ⇧⌘5 “Screenshot and recording”): they used to be missing.
 
 ### Версия 14.3
 

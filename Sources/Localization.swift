@@ -369,6 +369,7 @@ private let translations: [String: String] = [
     "HTTP-серверы доступны только для чтения": "HTTP servers are read-only",
     "HTTP-серверы открываются как папки. Загрузка, удаление и новая папка работают, если сервер принимает PUT, DELETE и MKCOL (WebDAV или «Обмен файлами» «Пуска»).": "HTTP servers open as folders. Upload, delete and new folder work if the server accepts PUT, DELETE and MKCOL (WebDAV or Start’s “Network File Sharing”).",
     "Показать пароль": "Show password",
+    "Высота увеличения": "Magnification height",
     "Как в утилите": "As in the utility",
     "(как в утилите ⇧⌘5)": "(as set in the ⇧⌘5 utility)",
     "Папка слежения:": "Watched folder:",

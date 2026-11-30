@@ -714,6 +714,7 @@ final class MinimizeController: NSObject, ObservableObject {
     @Published var dockIconOutline = DockButton.iconOutline
     @Published var dockIconStyle = DockButton.iconStyle
     @Published var dockMagnify = DockButton.magnify
+    @Published var dockMagnifyLevel = DockButton.magnifyLevel
     @Published var dockGlyphColor = DockButton.glyphColorIndex
     /// Автоматический переключатель раскладки, его сочетание, исключения и флаг раскладки (по умолчанию всё выключено)
     @Published var layoutOn = LayoutSwitcher.enabled
@@ -896,6 +897,12 @@ final class MinimizeController: NSObject, ObservableObject {
     func setDockMagnify(_ on: Bool) {
         DockButton.magnify = on
         dockMagnify = on
+        DockButton.shared.refresh()
+    }
+
+    func setDockMagnifyLevel(_ v: Double) {
+        DockButton.magnifyLevel = v
+        dockMagnifyLevel = DockButton.magnifyLevel
         DockButton.shared.refresh()
     }
 
