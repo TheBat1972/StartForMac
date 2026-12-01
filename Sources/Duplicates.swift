@@ -512,20 +512,12 @@ struct DupPanel: View {
     }()
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Image(systemName: "square.on.square").font(.system(size: 26)).foregroundColor(.accentColor)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(T("Дубликаты и похожие фото")).font(.headline)
-                    Text(T("Найдите лишние копии файлов и похожие снимки; в Корзину уйдёт только то, что вы отметите"))
-                        .font(.caption).foregroundColor(.secondary)
-                }
-                Spacer()
-            }
-            .padding(14)
-            Divider()
-            content
+        VStack(spacing: 8) {
+            ToolHeaderCard(symbol: "square.on.square", title: T("Дубликаты и похожие фото"),
+                           subtitle: T("Найдите лишние копии файлов и похожие снимки; в Корзину уйдёт только то, что вы отметите"))
+            content.mZone()
         }
+        .padding(10)
         .frame(minWidth: 660, minHeight: 460)
         .background(Color(NSColor.windowBackgroundColor))
         .onDrop(of: [UTType.fileURL], isTargeted: $dropTargeted) { providers in dropFolder(providers) }
@@ -817,4 +809,12 @@ final class DupWindowController: NSObject, NSWindowDelegate {
     func close() { window?.close() }
 
     @objc private func languageChanged() { window?.title = T("Дубликаты и похожие фото") }
+
+    func windowWillClose(_ notification: Notification) {
+        DupModel.shared.cancel()      // идущий поиск прекращается
+        NotificationCenter.default.removeObserver(self, name: .languageChanged, object: nil)
+        let w = window
+        window = nil
+        unloadClosedWindow(w)
+    }
 }

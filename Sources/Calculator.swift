@@ -770,6 +770,10 @@ final class CalcWindowController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         if let m = monitor { NSEvent.removeMonitor(m); monitor = nil }
+        NotificationCenter.default.removeObserver(self, name: .languageChanged, object: nil)
+        let w = window
+        window = nil
+        unloadClosedWindow(w)
     }
 
     // MARK: клавиатура: цифры, действия, Enter, Esc, Backspace, ⌘C / ⌘V

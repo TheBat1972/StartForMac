@@ -92,7 +92,9 @@ struct SysInfoView: View {
     @State private var copied = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
+            ToolHeaderCard(symbol: "info.circle.fill", title: T("Сведения о системе"))
+            Group {
             if m.rows.isEmpty {
                 HStack(spacing: 8) { ProgressView().controlSize(.small); Text(T("Собираю сведения…")).foregroundColor(.secondary) }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -109,22 +111,27 @@ struct SysInfoView: View {
                             Divider()
                         }
                     }
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, 12).padding(.vertical, 4)
                 }
             }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .mZone()
             HStack {
                 Button(T("Скопировать для поддержки")) {
                     copyToPasteboard(m.asText)
                     copied = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
                 }
+                .buttonStyle(.borderedProminent)
                 .disabled(m.rows.isEmpty)
                 Button(T("Обновить")) { m.reload() }
                 if copied { Text(T("Скопировано")).font(.caption).foregroundColor(.green) }
                 Spacer()
             }
+            .padding(12).mZone()
         }
-        .padding(16)
+        .padding(10)
         .onAppear { if m.rows.isEmpty { m.reload() } }
     }
 }
@@ -153,4 +160,11 @@ final class SysInfoController: NSObject, NSWindowDelegate {
     }
 
     @objc private func languageChanged() { window?.title = T("Сведения о системе") }
+
+    func windowWillClose(_ notification: Notification) {
+        NotificationCenter.default.removeObserver(self, name: .languageChanged, object: nil)
+        let w = window
+        window = nil
+        unloadClosedWindow(w)
+    }
 }

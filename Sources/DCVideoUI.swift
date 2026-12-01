@@ -14,6 +14,7 @@ struct VideoView: View {
     var body: some View {
         SectionPage {
             VStack(alignment: .leading, spacing: 9) {
+                OptionRow(L("pre.title"), alignment: .center) { PresetBar(presets: c.presets) }
                 OptionRow(L("vid.sound")) {
                     Picker("", selection: $c.sound) {
                         ForEach(SoundMode.allCases) { Text($0.title).tag($0) }

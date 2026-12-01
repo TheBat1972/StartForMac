@@ -46,8 +46,9 @@ struct DCRootView: View {
             }
             .padding(10)
             .frame(width: 210)
-            .background(Color(NSColor.windowBackgroundColor))
-            Divider()
+            .frame(maxHeight: .infinity)
+            .mZone()
+            .padding(.leading, 10).padding(.vertical, 10)
             VStack(spacing: 0) {
                 ToolsBanner()
                 Group {
@@ -77,13 +78,16 @@ struct DCSidebarItem: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: icon).frame(width: 20)
-                Text(title)
+                    .foregroundColor(selected ? .accentColor : .secondary)
+                Text(title).fontWeight(selected ? .semibold : .regular)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .background(selected ? Color.accentColor.opacity(0.18) : Color.clear)
-            .cornerRadius(7)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(selected ? Color.accentColor.opacity(0.16) : Color.clear))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(selected ? Color.accentColor.opacity(0.35) : Color.clear, lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -93,6 +97,7 @@ struct DCSidebarItem: View {
 /// Состояние ffmpeg и yt-dlp: скачать заново или обновить
 struct DCComponentsView: View {
     @ObservedObject var tm = ToolsManager.shared
+    var ffmpegOnly = false          // монтажу нужен только ffmpeg
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -111,7 +116,7 @@ struct DCComponentsView: View {
                     .disabled(isDownloading || tm.isInUse)
                 }
             }
-            OptionRow("yt-dlp") {
+            if !ffmpegOnly { OptionRow("yt-dlp") {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(tm.ytDlpPath ?? L("set.notInstalled")).foregroundColor(.secondary)
                         .lineLimit(1).truncationMode(.middle)
@@ -132,7 +137,7 @@ struct DCComponentsView: View {
                         if let m = tm.ytDlpMessage { HintText(m) }
                     }
                 }
-            }
+            } }
             Spacer()
             HintText(L("set.toolsHint"))
         }
@@ -181,6 +186,19 @@ final class DCWindowController: NSObject, NSWindowDelegate {
     }
 
     @objc private func languageChanged() { window?.title = T("Загрузка и конвертация") }
+
+    func windowWillClose(_ notification: Notification) {
+        // идущие загрузки и конвертации завершаются вместе с окном
+        VideoConverter.shared.abortForQuit()
+        AudioConverter.shared.abortForQuit()
+        TextConverter.shared.abortForQuit()
+        ImageConverter.shared.abortForQuit()
+        Downloader.shared.cancel()
+        NotificationCenter.default.removeObserver(self, name: .languageChanged, object: nil)
+        let w = window
+        window = nil
+        unloadClosedWindow(w)
+    }
 
     var isBusy: Bool {
         VideoConverter.shared.isRunning || AudioConverter.shared.isRunning || TextConverter.shared.isRunning || ImageConverter.shared.isRunning || Downloader.shared.running

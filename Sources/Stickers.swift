@@ -1260,6 +1260,13 @@ final class StickersController: NSObject, NSWindowDelegate {
     }
 
     @objc private func languageChanged() { window?.title = T("Стикеры") }
+
+    func windowWillClose(_ notification: Notification) {
+        NotificationCenter.default.removeObserver(self, name: .languageChanged, object: nil)
+        let w = window
+        window = nil
+        unloadClosedWindow(w)
+    }
 }
 
 struct StickersListView: View {
@@ -1321,7 +1328,7 @@ struct StickersListView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Menu {
                     Button(T("Любого цвета")) { StickerManager.shared.newSticker() }
@@ -1336,6 +1343,9 @@ struct StickersListView: View {
                 Spacer()
                 Text(Tf("Всего стикеров: %@", "\(store.list.count)")).font(.caption).foregroundColor(.secondary)
             }
+            .padding(12).mZone()
+            VStack(alignment: .leading, spacing: 10) {
+            MZoneTitle(title: T("Настройки"), symbol: "slider.horizontal.3")
             Text(T("Наклеенный стикер лежит на рабочем столе там, куда вы его поставили, пока запущен «Пуск», и виден на всех рабочих столах. Потяните за шапку или за свободное место, чтобы передвинуть его. «×» на стикере убирает его с экрана, а здесь он сохраняется, пока вы его не удалите. Колокольчик на стикере — напомнить в нужное время: стикер сам появится на экране."))
                 .font(.caption).foregroundColor(.secondary)
             privacySection
@@ -1349,6 +1359,9 @@ struct StickersListView: View {
                     .font(.caption).foregroundColor(.secondary)
             }
             if Spaces.available { cleanSpacesSection.id(spaceTick) }
+            }
+            .padding(14).frame(maxWidth: .infinity, alignment: .leading).mZone()
+            Group {
             if store.list.isEmpty {
                 Spacer()
                 Text(T("Стикеров пока нет. Нажмите «Новый стикер»."))
@@ -1365,8 +1378,11 @@ struct StickersListView: View {
                     .onChange(of: focus.stamp) { _ in goToFocus(proxy) }
                 }
             }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .mZone()
         }
-        .padding(16)
+        .padding(10)
     }
 
     /// Переход к стикеру из поиска: прокрутка к строке и короткая подсветка

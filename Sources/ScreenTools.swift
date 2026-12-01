@@ -72,17 +72,23 @@ struct ScreenToolsView: View {
     @ObservedObject var m = ScreenToolsModel.shared
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 8) {
             Picker("", selection: $m.tab) {
-                Text(T("Пипетка")).tag(0)
-                Text(T("Линейка")).tag(1)
-                Text(T("Транспортир")).tag(2)
+                Label(T("Пипетка"), systemImage: "eyedropper").tag(0)
+                Label(T("Линейка"), systemImage: "ruler").tag(1)
+                Label(T("Транспортир"), systemImage: "angle").tag(2)
             }
-            .pickerStyle(.segmented).labelsHidden().frame(width: 330)
-            if m.tab == 0 { pipette } else if m.tab == 1 { ruler } else { protractor }
-            Spacer(minLength: 0)
+            .pickerStyle(.segmented).labelsHidden()
+            .padding(10).frame(maxWidth: .infinity).mZone()
+            VStack(spacing: 14) {
+                if m.tab == 0 { pipette } else if m.tab == 1 { ruler } else { protractor }
+                Spacer(minLength: 0)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .mZone()
         }
-        .padding(18)
+        .padding(10)
         .frame(width: 400, height: 440)
     }
 
@@ -112,6 +118,7 @@ struct ScreenToolsView: View {
                 Label(T("Выбрать цвет на экране"), systemImage: "eyedropper").frame(maxWidth: .infinity)
             }
             .controlSize(.large)
+            .buttonStyle(.borderedProminent)
             if !m.history.isEmpty {
                 HStack {
                     Text(T("Последние цвета")).font(.caption).foregroundColor(.secondary)
@@ -199,6 +206,13 @@ final class ScreenToolsController: NSObject, NSWindowDelegate {
     }
 
     @objc private func languageChanged() { window?.title = T("Пипетка и линейка") }
+
+    func windowWillClose(_ notification: Notification) {
+        NotificationCenter.default.removeObserver(self, name: .languageChanged, object: nil)
+        let w = window
+        window = nil
+        unloadClosedWindow(w)
+    }
 
     func startRuler(mode: Int = 0) {
         guard overlays.isEmpty else { return }

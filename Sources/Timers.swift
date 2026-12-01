@@ -25,7 +25,8 @@ struct TimerReminder: Identifiable, Codable, Equatable {
 final class TimerHub: ObservableObject {
     static let shared = TimerHub()
 
-    @Published var enabled = UserDefaults.standard.object(forKey: "timers.enabled") as? Bool ?? false
+    /// Таймер всегда работает; кнопку в верхней строке «Пуска» убирают в настройках («Кнопки в верхней строке»)
+    @Published var enabled = true
     @Published var inMenuBar = UserDefaults.standard.object(forKey: "timers.menubar") as? Bool ?? false
     /// Нужен для перерисовки секунд: обновляется только пока идёт таймер или секундомер
     @Published var now = Date()
@@ -57,7 +58,9 @@ final class TimerHub: ObservableObject {
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
     private var iconWasRed = false
-    private static let popoverHeight: CGFloat = 420
+    /// Панель открыта из меню значка «Пуска»: значок таймера показывается, пока она открыта
+    private var forceIcon = false
+    private static let popoverHeight: CGFloat = 456
 
     init() {
         if let d = UserDefaults.standard.data(forKey: "timers.reminders"),
@@ -65,7 +68,7 @@ final class TimerHub: ObservableObject {
             // то, что сработало до этого запуска и уже сохранено, считается принятым
             reminders = r.map { var x = $0; if x.fired && x.acked == nil { x.acked = true }; return x }
         }
-        if enabled { DispatchQueue.main.async { self.activate() } }
+        DispatchQueue.main.async { self.activate() }
     }
 
     // MARK: настройки
@@ -324,7 +327,7 @@ final class TimerHub: ObservableObject {
 
     /// Значок нужен, только пока идёт таймер (в том числе на паузе) или секундомер
     private var wantIcon: Bool {
-        enabled && inMenuBar && (iconOpen || timerRunning || timerPausedLeft != nil || timerFinished || reminderAlert || swRunning || swAccum > 0)
+        enabled && (forceIcon || inMenuBar) && (forceIcon || iconOpen || timerRunning || timerPausedLeft != nil || timerFinished || reminderAlert || swRunning || swAccum > 0)
     }
 
     private func applyMenuBar() {
@@ -394,6 +397,19 @@ final class TimerHub: ObservableObject {
             statusItem?.menu = nil
             return
         }
+        togglePopover()
+    }
+
+    /// Вызов из меню значка «Пуска» (работает и когда значок таймера не показывается)
+    func showFromMenu() {
+        guard enabled else { return }
+        if popover?.isShown == true { return }
+        forceIcon = true
+        applyMenuBar()
+        DispatchQueue.main.async { self.togglePopover() }
+    }
+
+    private func togglePopover() {
         if let p = popover, p.isShown { p.close(); return }
         if reminderAlert && !timerFinished { UserDefaults.standard.set(2, forKey: "timers.tab") }      // сразу к напоминаниям
         let p = NSPopover()
@@ -407,6 +423,11 @@ final class TimerHub: ObservableObject {
         p.contentViewController = host
         p.contentSize = NSSize(width: 400, height: Self.popoverHeight)
         popover = p
+        NotificationCenter.default.addObserver(forName: NSPopover.didCloseNotification, object: p, queue: .main) { [weak self] _ in
+            guard let self = self, self.forceIcon else { return }
+            self.forceIcon = false
+            self.applyMenuBar()
+        }
         if let b = statusItem?.button { p.show(relativeTo: b.bounds, of: b, preferredEdge: .minY) }
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -451,9 +472,12 @@ struct TimerPanelView: View {
             case 1: stopwatch
             default: reminders
             }
+            if onCloseAll != nil { Spacer(minLength: 0) }
+            Divider()
+            Toggle(T("Показывать значок в верхней панели"), isOn: Binding(get: { hub.inMenuBar }, set: { hub.setInMenuBar($0) }))
+                .toggleStyle(.switch).controlSize(.small)
+                .help(T("Значок таймера в строке меню: появляется, когда запущен таймер, секундомер или напоминание"))
             if let closeAll = onCloseAll {
-                Spacer(minLength: 0)
-                Divider()
                 HStack {
                     Text(T("Остановить всё и убрать значок из верхней панели")).font(.caption).foregroundColor(.secondary)
                     Spacer()

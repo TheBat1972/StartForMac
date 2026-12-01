@@ -185,7 +185,7 @@ final class ShareController: NSObject, NSWindowDelegate {
 
     func show() {
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 640),
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 720),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
             w.minSize = NSSize(width: 480, height: 560)
@@ -203,6 +203,13 @@ final class ShareController: NSObject, NSWindowDelegate {
     }
 
     @objc private func languageChanged() { window?.title = T("Обмен файлами по сети") }
+
+    func windowWillClose(_ notification: Notification) {
+        NotificationCenter.default.removeObserver(self, name: .languageChanged, object: nil)
+        let w = window
+        window = nil
+        unloadClosedWindow(w)
+    }
 }
 
 struct ShareView: View {
@@ -237,81 +244,91 @@ struct ShareView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(T("Папка по сети: заходите с телефона или другого компьютера через браузер или FTP-клиент"))
-                .font(.callout).foregroundColor(.secondary)
+        VStack(alignment: .leading, spacing: 8) {
+            ToolHeaderCard(symbol: "qrcode", title: T("Обмен файлами по сети"),
+                           subtitle: T("Папка по сети: заходите с телефона или другого компьютера через браузер или FTP-клиент"))
 
-            HStack {
-                Text(m.folder.isEmpty ? T("Папка не выбрана") : m.folder)
-                    .lineLimit(1).truncationMode(.middle)
-                    .foregroundColor(m.folder.isEmpty ? .secondary : .primary)
-                Spacer()
-                Button(T("Выбрать папку…")) { chooseFolder() }.disabled(m.running)
-            }
-
-            GroupBox {
-                VStack(alignment: .leading, spacing: 8) {
-                    Toggle(T("Разрешить загрузку, переименование и удаление файлов"), isOn: $m.allowUpload).disabled(m.running)
-                    HStack {
-                        Text(T("Пароль (необязательно)"))
-                        Group {
-                            if showPassword { TextField("", text: $m.password) } else { SecureField("", text: $m.password) }
-                        }
-                        .frame(maxWidth: 200).disabled(m.running)
-                        Button { showPassword.toggle() } label: {
-                            Image(systemName: showPassword ? "eye.slash" : "eye")
-                        }
-                        .buttonStyle(.borderless)
-                        .help(showPassword ? T("Скрыть пароль") : T("Показать пароль"))
-                    }
-                    HStack {
-                        Text(T("Порт веб"))
-                        TextField("", text: portBinding({ m.httpPort }, { m.httpPort = $0 })).frame(width: 70).disabled(m.running)
-                        Toggle(T("FTP-сервер"), isOn: $m.ftpOn).disabled(m.running).padding(.leading, 12)
-                        TextField("", text: portBinding({ m.ftpPort }, { m.ftpPort = $0 })).frame(width: 70).disabled(m.running || !m.ftpOn)
-                    }
+            VStack(alignment: .leading, spacing: 10) {
+                MZoneTitle(title: T("Настройки"), symbol: "slider.horizontal.3")
+                HStack {
+                    Image(systemName: "folder").foregroundColor(.accentColor)
+                    Text(m.folder.isEmpty ? T("Папка не выбрана") : m.folder)
+                        .lineLimit(1).truncationMode(.middle)
+                        .foregroundColor(m.folder.isEmpty ? .secondary : .primary)
+                    Spacer()
+                    Button(T("Выбрать папку…")) { chooseFolder() }.disabled(m.running)
                 }
-                .padding(6)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                Divider()
+                Toggle(T("Разрешить загрузку, переименование и удаление файлов"), isOn: $m.allowUpload).disabled(m.running)
+                HStack {
+                    Text(T("Пароль (необязательно)"))
+                    Group {
+                        if showPassword { TextField("", text: $m.password) } else { SecureField("", text: $m.password) }
+                    }
+                    .frame(maxWidth: 200).disabled(m.running)
+                    Button { showPassword.toggle() } label: {
+                        Image(systemName: showPassword ? "eye.slash" : "eye")
+                    }
+                    .buttonStyle(.borderless)
+                    .help(showPassword ? T("Скрыть пароль") : T("Показать пароль"))
+                }
+                HStack {
+                    Text(T("Порт веб"))
+                    TextField("", text: portBinding({ m.httpPort }, { m.httpPort = $0 })).frame(width: 70).disabled(m.running)
+                    Toggle(T("FTP-сервер"), isOn: $m.ftpOn).disabled(m.running).padding(.leading, 12)
+                    TextField("", text: portBinding({ m.ftpPort }, { m.ftpPort = $0 })).frame(width: 70).disabled(m.running || !m.ftpOn)
+                }
             }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .mZone()
 
-            HStack {
+            HStack(spacing: 10) {
                 Button(m.running ? T("Выключить") : T("Включить")) {
                     if m.running { m.stop() } else { m.start() }
                 }
+                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!m.running && m.folder.isEmpty)
                 if m.running {
                     Label(T("Работает"), systemImage: "checkmark.circle.fill").foregroundColor(.green)
                 }
+                if !m.error.isEmpty {
+                    Text(m.error).foregroundColor(.red).font(.callout)
+                }
+                Spacer()
             }
-
-            if !m.error.isEmpty {
-                Text(m.error).foregroundColor(.red).font(.callout)
-            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .mZone()
 
             if m.running {
-                HStack(alignment: .top, spacing: 16) {
-                    if let q = QRCode.image(m.httpURL, side: 180) {
-                        Image(nsImage: q).interpolation(.none).resizable().frame(width: 180, height: 180)
-                            .padding(8).background(Color.white).cornerRadius(8)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .top, spacing: 16) {
+                        if let q = QRCode.image(m.httpURL, side: 180) {
+                            Image(nsImage: q).interpolation(.none).resizable().frame(width: 180, height: 180)
+                                .padding(8).background(Color.white).cornerRadius(8)
+                        }
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(T("Наведите камеру телефона на QR-код или введите адрес")).font(.callout).foregroundColor(.secondary)
+                            addressRow("Web", m.httpURL)
+                            if m.ftpOn { addressRow("FTP", m.ftpURL) }
+                        }
                     }
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(T("Наведите камеру телефона на QR-код или введите адрес")).font(.callout).foregroundColor(.secondary)
-                        addressRow("Web", m.httpURL)
-                        if m.ftpOn { addressRow("FTP", m.ftpURL) }
-                    }
+                    Text(m.password.isEmpty
+                         ? T("Пароля нет: любой в вашей сети откроет эту папку. Не включайте без пароля в чужих сетях.")
+                         : T("Пароль: любое имя пользователя и ваш пароль. Внимание: соединение не шифруется."))
+                        .font(.footnote).foregroundColor(.secondary)
+                    Text(T("Сервер работает, пока запущен «Пуск», и сам включается после его перезапуска. Выключенный вручную остаётся выключенным."))
+                        .font(.footnote).foregroundColor(.secondary)
                 }
-                Text(m.password.isEmpty
-                     ? T("Пароля нет: любой в вашей сети откроет эту папку. Не включайте без пароля в чужих сетях.")
-                     : T("Пароль: любое имя пользователя и ваш пароль. Внимание: соединение не шифруется."))
-                    .font(.footnote).foregroundColor(.secondary)
-                Text(T("Сервер работает, пока запущен «Пуск», и сам включается после его перезапуска. Выключенный вручную остаётся выключенным."))
-                    .font(.footnote).foregroundColor(.secondary)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .mZone()
             }
             Spacer(minLength: 0)
         }
-        .padding(16)
+        .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }

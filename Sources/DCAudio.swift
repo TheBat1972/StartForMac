@@ -253,6 +253,7 @@ struct AudioView: View {
     var body: some View {
         SectionPage {
             VStack(alignment: .leading, spacing: 9) {
+                OptionRow(L("pre.title"), alignment: .center) { PresetBar(presets: c.presets) }
                 OptionRow(L("common.format")) {
                     Picker("", selection: $c.format) {
                         ForEach(AudioFormat.allCases) { Text($0.title).tag($0) }

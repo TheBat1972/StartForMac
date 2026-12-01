@@ -107,10 +107,10 @@ func chooseFolder() -> URL? {
     return p.runModal() == .OK ? p.url : nil
 }
 
-func chooseMediaFiles(prompt: String) -> [URL] {
+func chooseMediaFiles(prompt: String, directories: Bool = true) -> [URL] {
     let p = NSOpenPanel()
     p.allowsMultipleSelection = true
-    p.canChooseDirectories = true
+    p.canChooseDirectories = directories
     p.canChooseFiles = true
     p.message = L("common.chooseFilesMessage")
     p.prompt = prompt
@@ -142,10 +142,23 @@ func cleanDropTemp() {
 /// Тип, в котором «Пуск» отдаёт путь к настоящему файлу при перетаскивании из поиска (виден только самой программе)
 let startMenuFilePathType = "ru.local.startmenu.file-path"
 
+/// Что происходило при последнем перетаскивании: показывается в сообщении, если путь получить не удалось
+var dropDiag: [String] = []
+private let dropDiagQueue = DispatchQueue(label: "dropdiag")
+func dropNote(_ s: String) { dropDiagQueue.sync { dropDiag.append(s) } }
+func dropDiagQueue_snapshot() -> String { dropDiagQueue.sync { dropDiag.joined(separator: "\n") } }
+/// Имя для сравнения: без различий в юникод-записи, пробелах (в «Запись экрана … 5.30 PM» бывает узкий неразрывный) и регистре
+func dropNameKey(_ s: String) -> String {
+    var r = s.precomposedStringWithCanonicalMapping
+    for ch in ["\u{202F}", "\u{00A0}", "\u{2009}"] { r = r.replacingOccurrences(of: ch, with: " ") }
+    return r.lowercased()
+}
+
 /// Достаёт файл из перетащенного элемента: из Finder, из результатов поиска «Пуска», из других программ.
 /// Сначала ссылка на файл (в любом из видов, в каком её отдают), запасной путь — копия файла во временную папку.
 func loadDroppedFile(_ p: NSItemProvider, _ done: @escaping (URL) -> Void) {
     func fallback() {
+        dropNote("копия: типы \(p.registeredTypeIdentifiers.joined(separator: ","))")
         let types = p.registeredTypeIdentifiers.filter { id in
             guard let t = UTType(id) else { return false }
             return t.conforms(to: .data) || t.conforms(to: .item)
@@ -200,13 +213,17 @@ private func loadDroppedFileURL(_ p: NSItemProvider, fallback: @escaping () -> V
         if let d = item as? Data { url = URL(dataRepresentation: d, relativeTo: nil) }
         else if let u = item as? URL { url = u }
         else if let u = item as? NSURL { url = u as URL }
-        if let u = url, let r = real(u) { done(r) } else { viaObject() }
+        if let u = url, let r = real(u) { done(r) } else {
+            dropNote("fileURL: \(url?.absoluteString ?? "нет") exists=\(url.map { FileManager.default.fileExists(atPath: ($0 as NSURL).filePathURL?.path ?? $0.path) } ?? false)")
+            viaObject()
+        }
     }
 }
 
 extension View {
     func fileDrop(targeted: Binding<Bool>, _ handler: @escaping ([URL]) -> Void) -> some View {
         onDrop(of: [UTType.fileURL, UTType.item], isTargeted: targeted) { providers in
+            dropDiagQueue.sync { dropDiag = [] }
             // Сначала настоящие пути прямо из буфера перетаскивания: так Finder отдаёт сами файлы, а не их копии
             let real = (NSPasteboard(name: .drag).readObjects(forClasses: [NSURL.self],
                         options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? [])
@@ -216,9 +233,19 @@ extension View {
             // берём его, только если имя файла совпадает с тем, что отдают providers этого дропа
             // suggestedName бывает и с расширением, и без: сравниваем с обоими вариантами имени (в имени могут быть точки,
             // как в «Запись экрана … 12.56.52.mov», поэтому расширение нельзя просто отрезать у suggestedName)
-            let names = Set(providers.compactMap { $0.suggestedName })
-            let current = real.filter { names.contains($0.lastPathComponent) || names.contains($0.deletingPathExtension().lastPathComponent) }
-            let useBoard = !names.isEmpty && current.count == real.count && current.count >= providers.count
+            let names = Set(providers.compactMap { $0.suggestedName }.map(dropNameKey))
+            dropNote("буфер: \(real.map { $0.lastPathComponent }) имена: \(providers.compactMap { $0.suggestedName })")
+            let current = real.filter { names.contains(dropNameKey($0.lastPathComponent)) || names.contains(dropNameKey($0.deletingPathExtension().lastPathComponent)) }
+            var useBoard = !names.isEmpty && current.count == real.count && current.count >= providers.count
+            // Finder иногда отдаёт элементы вообще без имени и без ссылки (только тип файла): тогда сверяем количество и тип
+            if !useBoard && names.isEmpty && !real.isEmpty && real.count == providers.count {
+                let kinds = real.compactMap { try? $0.resourceValues(forKeys: [.contentTypeKey]).contentType }
+                let offered = providers.map { $0.registeredTypeIdentifiers.compactMap { UTType($0) } }
+                if kinds.count == real.count && zip(kinds, offered).allSatisfy({ k, o in o.contains { k.conforms(to: $0) || $0.conforms(to: k) } }) {
+                    useBoard = true
+                    dropNote("буфер принят по типу файла")
+                }
+            }
             if !real.isEmpty && useBoard {
                 DispatchQueue.main.async { handler(real) }
                 return true
@@ -247,33 +274,42 @@ struct SectionPage<Options: View, Content: View, Bottom: View>: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            options
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Divider()
+        // три зоны-карточки: настройки сверху, файлы в середине, кнопки действия внизу
+        VStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
+                MZoneTitle(title: T("Настройки"), symbol: "slider.horizontal.3")
+                options
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .mZone()
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Divider()
+                .mZone()
             bottom
                 .padding(12)
+                .mZone()
         }
+        .padding(10)
     }
 }
 
 /// Строка опции: подпись справа в колонке одинаковой ширины, дальше элементы управления
 struct OptionRow<Content: View>: View {
     let title: String
+    let alignment: VerticalAlignment
     let content: Content
 
-    init(_ title: String, @ViewBuilder content: () -> Content) {
+    init(_ title: String, alignment: VerticalAlignment = .firstTextBaseline, @ViewBuilder content: () -> Content) {
         self.title = title
+        self.alignment = alignment
         self.content = content()
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(title).frame(width: 96, alignment: .trailing)
+        HStack(alignment: alignment, spacing: 10) {
+            Text(title).lineLimit(2).multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+                .frame(width: 96, alignment: .trailing)
             content
             Spacer(minLength: 0)
         }
@@ -321,11 +357,15 @@ struct DropZone: View {
         .foregroundColor(targeted ? .accentColor : .primary)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
-            RoundedRectangle(cornerRadius: 14)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(targeted ? Color.accentColor.opacity(0.08) : Color.clear)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
                 .foregroundColor(targeted ? Color.accentColor : Color.secondary.opacity(0.5))
         )
-        .padding(16)
+        .padding(12)
     }
 }
 
@@ -483,4 +523,149 @@ struct ToolsBanner: View {
             }
         }
     }
+}
+
+
+// MARK: - Предустановки
+
+/// Готовый набор настроек: нажатие выставляет формат, качество и размер сразу
+struct ConvPreset: Identifiable {
+    let id: String
+    let symbol: String
+    let title: String
+    let hint: String
+    let apply: () -> Void
+    let isActive: () -> Bool
+}
+
+/// Ряд кнопок с предустановками (значок и подпись); текущая выделена, если настройки совпадают с ней
+struct PresetBar: View {
+    let presets: [ConvPreset]
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(presets) { p in
+                    let on = p.isActive()
+                    Button(action: p.apply) {
+                        VStack(spacing: 3) {
+                            Image(systemName: p.symbol).font(.system(size: 20)).frame(height: 24)
+                            Text(p.title).font(.system(size: 10, weight: .medium)).lineLimit(2).multilineTextAlignment(.center)
+                        }
+                        .frame(width: 84, height: 54)
+                        .foregroundColor(on ? .accentColor : .secondary)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(on ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.05)))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(p.hint)
+                }
+            }
+            .padding(.vertical, 1)
+        }
+    }
+}
+
+extension VideoSettingsHolder {
+    private func preset(_ id: String, _ symbol: String, _ f: VideoFormat, _ codec: Codec, _ q: VideoQuality, _ size: VideoSize) -> ConvPreset {
+        ConvPreset(id: id, symbol: symbol, title: L("pre.v." + id), hint: L("pre.v." + id + ".hint"),
+                   apply: { [self] in
+                       format = f; self.codec = codec; quality = q; self.size = size; sound = .both
+                   },
+                   isActive: { [self] in
+                       format == f && (!f.usesCodecChoice || self.codec == codec) && quality == q && self.size == size && sound == .both
+                   })
+    }
+
+    var presets: [ConvPreset] {
+        [
+            preset("apple", "appletv", .mp4, .hevc, .transparent, .p1080),
+            preset("mac", "desktopcomputer", .mov, .hevc, .transparent, .original),
+            preset("tv", "tv", .mp4, .h264, .transparent, .p1080),
+            preset("youtube", "play.rectangle", .mp4, .h264, .best, .original),
+            preset("messenger", "paperplane", .mp4, .h264, .small, .p720),
+            preset("mail", "envelope", .mp4, .h264, .small, .p480),
+            preset("web", "globe", .webm, .h264, .transparent, .p1080),
+            preset("gif", "photo.on.rectangle", .gif, .h264, .transparent, .original),
+            preset("archive", "archivebox", .mkv, .hevc, .best, .original),
+            ConvPreset(id: "mp3", symbol: "music.note", title: L("pre.v.mp3"), hint: L("pre.v.mp3.hint"),
+                       apply: { [self] in sound = .only; audioFormat = .mp3; audioKbps = 192 },
+                       isActive: { [self] in sound == .only && audioFormat == .mp3 && audioKbps == 192 })
+        ]
+    }
+}
+
+extension AudioConverter {
+    private func preset(_ id: String, _ symbol: String, _ f: AudioFormat, _ kbps: Int) -> ConvPreset {
+        ConvPreset(id: id, symbol: symbol, title: L("pre.a." + id), hint: L("pre.a." + id + ".hint"),
+                   apply: { [self] in format = f; bitrate = kbps },
+                   isActive: { [self] in format == f && (!f.isLossy || bitrate == kbps) })
+    }
+
+    var presets: [ConvPreset] {
+        [
+            preset("mp3best", "music.note", .mp3, 320),
+            preset("mp3", "music.note.list", .mp3, 192),
+            preset("mp3small", "arrow.down.right.and.arrow.up.left", .mp3, 128),
+            preset("apple", "iphone", .m4a, 256),
+            preset("flac", "waveform", .flac, 0),
+            preset("wav", "opticaldisc", .wav, 0),
+            preset("voice", "mic", .opus, 128),
+            preset("ogg", "antenna.radiowaves.left.and.right", .ogg, 192)
+        ]
+    }
+}
+
+extension ImageConverter {
+    private func preset(_ id: String, _ symbol: String, _ f: ImgFormat, side: Int, q: Int, strip: Bool) -> ConvPreset {
+        ConvPreset(id: id, symbol: symbol, title: L("pre.i." + id), hint: L("pre.i." + id + ".hint"),
+                   apply: { [self] in format = f; sizeChoice = side; quality = q; stripMeta = strip },
+                   isActive: { [self] in
+                       format == f && sizeChoice == side && stripMeta == strip && (!f.isLossy || quality == q)
+                   })
+    }
+
+    var presets: [ConvPreset] {
+        [
+            preset("mail", "envelope", .jpeg, side: 1600, q: 80, strip: true),
+            preset("web", "globe", .jpeg, side: 1920, q: 80, strip: true),
+            preset("social", "paperplane", .jpeg, side: 1280, q: 75, strip: true),
+            preset("thumb", "square.grid.3x3", .jpeg, side: 640, q: 70, strip: true),
+            preset("apple", "applelogo", .heic, side: 0, q: 80, strip: false),
+            preset("best", "star", .jpeg, side: 0, q: 100, strip: false),
+            preset("png", "square.on.square", .png, side: 0, q: 80, strip: false)
+        ]
+    }
+}
+
+extension TextConverter {
+    private func preset(_ id: String, _ symbol: String, _ f: TextFormat, scan: Bool = false) -> ConvPreset {
+        ConvPreset(id: id, symbol: symbol, title: L("pre.t." + id), hint: L("pre.t." + id + ".hint"),
+                   apply: { [self] in format = f; if scan { ocr = true } },
+                   isActive: { [self] in format == f && (scan ? ocr : !ocr) })
+    }
+
+    var presets: [ConvPreset] {
+        [
+            preset("fb2", "book.closed", .fb2),
+            preset("epub", "books.vertical", .epub),
+            preset("docx", "doc.text", .docx),
+            preset("doc", "doc", .doc),
+            preset("odt", "doc.richtext", .odt),
+            preset("rtf", "textformat", .rtf),
+            preset("pdf", "printer", .pdf),
+            preset("html", "safari", .html),
+            preset("md", "number", .md),
+            preset("txt", "text.justify", .txt),
+            preset("scantxt", "doc.text.viewfinder", .txt, scan: true),
+            preset("scandocx", "doc.viewfinder", .docx, scan: true)
+        ]
+    }
+}
+
+
+/// Окно инструмента закрыто — его содержимое выгружается из памяти (следующее открытие соберёт окно заново; положение окна запоминается само)
+func unloadClosedWindow(_ w: NSWindow?) {
+    DispatchQueue.main.async { w?.delegate = nil; w?.contentView = nil }
 }

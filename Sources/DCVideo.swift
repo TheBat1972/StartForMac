@@ -547,31 +547,10 @@ final class VideoConverter: ObservableObject {
         }
 
         args += maps
-        switch f {
-        case .gif:
-            args += ["-loop", "0"]
-        case .avi:
-            args += ["-c:v", "mpeg4", "-q:v", "\(s.quality.mpeg4Q)", "-vtag", "xvid"]
-        case .webm:
-            args += ["-c:v", "libvpx-vp9", "-crf", "\(s.quality.vp9CRF)", "-b:v", "0",
-                     "-row-mt", "1", "-deadline", "good", "-cpu-used", "2"]
-        default:
-            if s.codec == .hevc {
-                args += ["-c:v", "libx265", "-preset", "slow", "-crf", "\(s.quality.crf(.hevc))"]
-                // hvc1 — метка, без которой Apple не воспроизводит HEVC в MP4 и MOV
-                if f != .mkv { args += ["-tag:v", "hvc1"] }
-                args += ["-x265-params", "log-level=error"]
-            } else {
-                args += ["-c:v", "libx264", "-preset", "slow", "-crf", "\(s.quality.crf(.h264))", "-profile:v", "high"]
-            }
-        }
+        args += VideoConverter.videoEncodeArgs(f, codec: s.codec, quality: s.quality)
         args += color
         if audio {
-            switch f {
-            case .webm: args += ["-c:a", "libopus", "-b:a", "128k"]
-            case .avi: args += ["-c:a", "libmp3lame", "-b:a", s.quality.audioBitrate]
-            default: args += ["-c:a", "aac", "-b:a", s.quality.audioBitrate]
-            }
+            args += VideoConverter.audioEncodeArgs(f, quality: s.quality)
         } else {
             args += ["-an"]
         }

@@ -252,6 +252,19 @@ final class Store: ObservableObject, @unchecked Sendable {
     @Published var menuShowHotkeys = UserDefaults.standard.object(forKey: "menu.showHotkeys") as? Bool ?? false {
         didSet { UserDefaults.standard.set(menuShowHotkeys, forKey: "menu.showHotkeys") }
     }
+    // кнопки в верхней строке главного окна (рядом с шестерёнкой): по умолчанию все показаны
+    @Published var headerShowAwake = UserDefaults.standard.object(forKey: "header.showAwake") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(headerShowAwake, forKey: "header.showAwake") }
+    }
+    @Published var headerShowTimer = UserDefaults.standard.object(forKey: "header.showTimer") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(headerShowTimer, forKey: "header.showTimer") }
+    }
+    @Published var headerShowCalc = UserDefaults.standard.object(forKey: "header.showCalc") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(headerShowCalc, forKey: "header.showCalc") }
+    }
+    @Published var headerShowClip = UserDefaults.standard.object(forKey: "header.showClip") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(headerShowClip, forKey: "header.showClip") }
+    }
     @Published var menuShowLock = UserDefaults.standard.object(forKey: "menu.showLock") as? Bool ?? false {
         didSet { UserDefaults.standard.set(menuShowLock, forKey: "menu.showLock") }
     }
@@ -1215,7 +1228,17 @@ enum Uninstaller {
         }
         guard !safe.isEmpty else { return false }
 
-        return Admin.run(tool: "/bin/rm", args: ["-rf", "--"] + safe).ok
+        // не удаляем насовсем, а переносим в Корзину пользователя (с правами администратора) и возвращаем файлы пользователю,
+        // чтобы Корзина потом очищалась без пароля
+        let script = """
+        uid="$1"; trash="$2"; shift 2
+        for p in "$@"; do
+          n=$(/usr/bin/basename "$p"); d="$trash/$n"
+          if [ -e "$d" ] || [ -L "$d" ]; then d="$trash/$n $(/bin/date +%H.%M.%S)"; fi
+          /bin/mv -f "$p" "$d" && /usr/sbin/chown -R "$uid" "$d"
+        done
+        """
+        return Admin.run(tool: "/bin/sh", args: ["-c", script, "sh", String(getuid()), home + "/.Trash"] + safe).ok
     }
 
     static func size(of url: URL) -> Int64 {
@@ -1380,7 +1403,7 @@ struct UninstallOverlay: View {
                 .foregroundColor(model.failed.isEmpty ? .green : .orange)
             Text(Tf("Перемещено в Корзину: %@", "\(model.trashedCount)")).font(.title3.bold())
             if model.adminRemoved > 0 {
-                Text(Tf("Удалено с паролем администратора (без Корзины): %@", "\(model.adminRemoved)"))
+                Text(Tf("Из них с паролем администратора: %@", "\(model.adminRemoved)"))
                     .font(.callout).foregroundColor(.secondary)
             }
             if !model.failed.isEmpty {
@@ -1771,6 +1794,15 @@ enum Junk {
         make("installers", T("Установщики в «Загрузках»"), "shippingbox",
              T("Файлы .dmg, .pkg и .iso. Проверьте список: вдруг что-то ещё нужно."), installers, selected: false)
 
+        // Кэш видео монтажа: собранные куски просмотра (пересоберутся сами)
+        let montageCache = MontageModel.cacheDir
+        let montageFiles = children(montageCache.path)
+        if !montageFiles.isEmpty {
+            make("montage", T("Кэш видео монтажа"), "film",
+                 T("Собранные куски просмотра инструмента «Видео монтаж». Они соберутся заново, проект не затрагивается."),
+                 montageFiles, selected: true)
+        }
+
         // 7. Остатки удалённых приложений
         progress(T("Остатки удалённых приложений"))
         var orphans: [URL] = []
@@ -1871,20 +1903,12 @@ struct CleanOverlay: View {
     var body: some View {
         ZStack {
             ToolScrim()
-            VStack(spacing: 0) {
-                HStack(spacing: 12) {
-                    Image(systemName: "sparkles").font(.system(size: 28)).foregroundColor(.accentColor)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(T("Очистка мусора")).font(.headline)
-                        Text(T("Кэши, логи, Корзина, временные файлы Xcode")).font(.caption).foregroundColor(.secondary)
-                    }
-                    Spacer()
-                }
-                .padding(14)
-                Divider()
-                content
+            VStack(spacing: 8) {
+                ToolHeaderCard(symbol: "sparkles", title: T("Очистка мусора"), subtitle: T("Кэши, логи, Корзина, временные файлы Xcode"))
+                content.mZone()
             }
-            .frame(width: 560, height: 410)
+            .padding(10)
+            .frame(width: 560, height: 440)
             .background(RoundedRectangle(cornerRadius: 12).fill(Color(NSColor.windowBackgroundColor)))
             .shadow(radius: 20)
         }
@@ -3256,20 +3280,12 @@ struct DiskPanel: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Image(systemName: "chart.pie.fill").font(.system(size: 26)).foregroundColor(.accentColor)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(T("Анализатор диска")).font(.headline)
-                    Text(T("Что занимает место: нажмите на сектор или папку, чтобы заглянуть внутрь"))
-                        .font(.caption).foregroundColor(.secondary)
-                }
-                Spacer()
-            }
-            .padding(14)
-            Divider()
-            content
+        VStack(spacing: 8) {
+            ToolHeaderCard(symbol: "chart.pie.fill", title: T("Анализатор диска"),
+                           subtitle: T("Что занимает место: нажмите на сектор или папку, чтобы заглянуть внутрь"))
+            content.mZone()
         }
+        .padding(10)
         .frame(minWidth: 640, minHeight: 440)
         .background(Color(NSColor.windowBackgroundColor))
         .onDrop(of: [UTType.fileURL], isTargeted: $dropTargeted) { providers in dropFolder(providers) }
@@ -4469,24 +4485,16 @@ struct FormatOverlay: View {
     var body: some View {
         ZStack {
             ToolScrim()
-            VStack(spacing: 0) {
-                HStack(spacing: 12) {
-                    Image(systemName: "externaldrive.fill").font(.system(size: 26)).foregroundColor(.accentColor)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(T("Внешние диски")).font(.headline)
-                        Text(model.tab == .speed
-                             ? T("Измеряет последовательную скорость записи и чтения и сравнивает с типичными устройствами")
-                             : model.tab == .info
-                             ? T("Формат и всё, что известно о диске")
-                             : T("Стирает диск и создаёт файловую систему, которую поймут любые устройства"))
-                            .font(.caption).foregroundColor(.secondary)
-                    }
-                    Spacer()
-                }
-                .padding(.horizontal, 14).padding(.vertical, 8)
-                Divider()
-                content
+            VStack(spacing: 8) {
+                ToolHeaderCard(symbol: "externaldrive.fill", title: T("Внешние диски"),
+                               subtitle: model.tab == .speed
+                               ? T("Измеряет последовательную скорость записи и чтения и сравнивает с типичными устройствами")
+                               : model.tab == .info
+                               ? T("Формат и всё, что известно о диске")
+                               : T("Стирает диск и создаёт файловую систему, которую поймут любые устройства"))
+                content.mZone()
             }
+            .padding(10)
             .frame(width: 540, height: 640)
             .background(RoundedRectangle(cornerRadius: 12).fill(Color(NSColor.windowBackgroundColor)))
             .shadow(radius: 20)
@@ -4696,7 +4704,7 @@ enum ToolKind: String {
     var size: NSSize {
         switch self {
         case .fmt: return NSSize(width: 540, height: 640)
-        default: return NSSize(width: 560, height: 410)
+        default: return NSSize(width: 560, height: 440)
         }
     }
 }
@@ -4875,20 +4883,12 @@ struct QuitAllOverlay: View {
     var body: some View {
         ZStack {
             Color.black.opacity(0.4).contentShape(Rectangle()).onTapGesture { }
-            VStack(spacing: 0) {
-                HStack(spacing: 12) {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 26)).foregroundColor(.accentColor)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(T("Закрыть все программы")).font(.headline)
-                        Text(T("Если в программе есть несохранённые данные, она сама спросит, что делать"))
-                            .font(.caption).foregroundColor(.secondary)
-                    }
-                    Spacer()
-                }
-                .padding(14)
-                Divider()
-                content
+            VStack(spacing: 8) {
+                ToolHeaderCard(symbol: "xmark.circle.fill", title: T("Закрыть все программы"),
+                               subtitle: T("Если в программе есть несохранённые данные, она сама спросит, что делать"))
+                content.mZone()
             }
+            .padding(10)
             .frame(width: 460, height: 440)
             .background(RoundedRectangle(cornerRadius: 12).fill(Color(NSColor.windowBackgroundColor)))
             .shadow(radius: 20)
@@ -4968,17 +4968,10 @@ struct MaintenanceOverlay: View {
     var body: some View {
         ZStack {
             ToolScrim()
-            VStack(spacing: 0) {
-                HStack(spacing: 12) {
-                    Image(systemName: "wrench.and.screwdriver.fill").font(.system(size: 26)).foregroundColor(.accentColor)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(T("Обслуживание")).font(.headline)
-                        Text(T("Отметьте нужные задачи — каждая выполняется отдельно")).font(.caption).foregroundColor(.secondary)
-                    }
-                    Spacer()
-                }
-                .padding(14)
-                Divider()
+            VStack(spacing: 8) {
+                ToolHeaderCard(symbol: "wrench.and.screwdriver.fill", title: T("Обслуживание"),
+                               subtitle: T("Отметьте нужные задачи — каждая выполняется отдельно"))
+                VStack(spacing: 0) {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach($model.tasks) { $t in row($t); Divider() }
@@ -4995,8 +4988,11 @@ struct MaintenanceOverlay: View {
                         .disabled(model.running || model.selectedCount == 0)
                 }
                 .padding(12)
+                }
+                .mZone()
             }
-            .frame(width: 560, height: 410)
+            .padding(10)
+            .frame(width: 560, height: 440)
             .background(RoundedRectangle(cornerRadius: 12).fill(Color(NSColor.windowBackgroundColor)))
             .shadow(radius: 20)
         }
@@ -5132,20 +5128,12 @@ struct BigFilesOverlay: View {
     var body: some View {
         ZStack {
             ToolScrim()
-            VStack(spacing: 0) {
-                HStack(spacing: 12) {
-                    Image(systemName: "archivebox").font(.system(size: 26)).foregroundColor(.accentColor)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(T("Большие и старые файлы")).font(.headline)
-                        Text(T("Домашняя папка, кроме Библиотеки")).font(.caption).foregroundColor(.secondary)
-                    }
-                    Spacer()
-                }
-                .padding(14)
-                Divider()
-                content
+            VStack(spacing: 8) {
+                ToolHeaderCard(symbol: "archivebox", title: T("Большие и старые файлы"), subtitle: T("Домашняя папка, кроме Библиотеки"))
+                content.mZone()
             }
-            .frame(width: 560, height: 410)
+            .padding(10)
+            .frame(width: 560, height: 440)
             .background(RoundedRectangle(cornerRadius: 12).fill(Color(NSColor.windowBackgroundColor)))
             .shadow(radius: 20)
         }
@@ -6607,7 +6595,6 @@ enum AppInfo {
 struct SettingsView: View {
     let store: Store
     @ObservedObject var mc: MinimizeController
-    @ObservedObject private var timerHub = TimerHub.shared
     let resetPlacement: () -> Void
     @State private var confirmReset = false
     private func scrollTo(_ proxy: ScrollViewProxy, _ id: String) {
@@ -6914,11 +6901,13 @@ struct SettingsView: View {
                             toggleRow(T("Выключить / Перезагрузить"), store.menuShowPower) { store.menuShowPower = $0 }
                         }
                         sep()
-                        section(T("Таймер, секундомер и напоминания")) {
-                            Text(T("Кнопка рядом с чашкой в верхней строке «Пуска»: таймер обратного отсчёта, секундомер и напоминания на выбранное время. Напоминания срабатывают, пока «Пуск» запущен."))
+                        section(T("Кнопки в верхней строке")) {
+                            Text(T("Кнопки справа от заголовка списка, рядом с шестерёнкой. Скрытая кнопка не отключает саму функцию: чашка продолжает работать, если «Не давать компьютеру уснуть» уже включено, а умный буфер обмена по-прежнему вызывается по ⇧⌘V."))
                                 .font(.caption).foregroundColor(.secondary)
-                            toggleRow(T("Добавить на главную панель"), timerHub.enabled) { timerHub.setEnabled($0) }
-                            toggleRow(T("Показывать в верхней панели"), timerHub.inMenuBar, disabled: !timerHub.enabled) { timerHub.setInMenuBar($0) }
+                            toggleRow(T("Не давать компьютеру уснуть"), store.headerShowAwake) { store.headerShowAwake = $0 }
+                            toggleRow(T("Таймер, секундомер и напоминания"), store.headerShowTimer) { store.headerShowTimer = $0 }
+                            toggleRow(T("Калькулятор"), store.headerShowCalc) { store.headerShowCalc = $0 }
+                            toggleRow(T("Умный буфер обмена"), store.headerShowClip, disabled: !mc.clipOn) { store.headerShowClip = $0 }
                         }
                         sep()
                         section(T("Значок «Пуска»")) {
@@ -7467,14 +7456,15 @@ struct RootView: View {
     private var toolEntries: [ToolEntry] {
         [
             ToolEntry(title: T("Файл менеджер"), symbol: "rectangle.split.2x1", words: "двухпанельный две панели копировать переместить папки файлы sftp ftp ssh удалённый two pane file manager commander") { TPWindowController.shared.show() },
-            ToolEntry(title: T("Очистка мусора"), symbol: "sparkles", words: "кэш кеш мусор остатки удалённых программ журналы корзина освободить место clean junk cache") { store.beginClean() },
+            ToolEntry(title: T("Очистка мусора"), symbol: "sparkles", words: "кэш кеш мусор остатки удалённых программ журналы корзина освободить место монтаж видео кэш просмотра clean junk cache video montage preview") { store.beginClean() },
             ToolEntry(title: T("Большие и старые файлы"), symbol: "archivebox", words: "большие старые файлы место диск найти крупные давно не открывали big old files") { store.beginBig() },
             ToolEntry(title: T("Дубликаты и похожие фото"), symbol: "square.on.square", words: "дубликаты одинаковые копии похожие фото повторы duplicates similar photos") { store.beginDups() },
             ToolEntry(title: T("UnRAR, UnZip, 7z, GZ…"), symbol: "doc.zipper", words: "архив распаковать разархиватор rar zip 7z gz tar unrar unzip extract archive") { store.beginUnrar() },
             ToolEntry(title: T("Обслуживание"), symbol: "wrench.and.screwdriver", words: "обслуживание dns кэш перестроить spotlight launch services права диска maintenance") { store.beginMaint() },
             ToolEntry(title: T("Анализатор диска"), symbol: "chart.pie", words: "диск место занято папки размер анализ disk analyzer space usage") { store.beginDisk() },
             ToolEntry(title: T("Внешние диски"), symbol: "externaldrive", words: "флешка внешний диск форматировать стереть извлечь usb external drive format erase") { store.beginFormat() },
-            ToolEntry(title: T("Загрузка и конвертация"), symbol: "arrow.down.circle", words: "скачать видео ютуб youtube mp3 аудио конвертер конвертировать формат изображения download convert ffmpeg") { DCWindowController.shared.show(store: store) },
+            ToolEntry(title: T("Загрузка и конвертация"), symbol: "arrow.down.circle", words: "скачать видео ютуб youtube mp3 аудио конвертер конвертировать формат изображения предустановки пресеты готовые настройки киндл kindle читалка fb2 epub книга word docx pdf скан распознавание ocr iphone ipad apple tv youtube telegram whatsapp почта сайт gif download convert presets ffmpeg") { DCWindowController.shared.show(store: store) },
+            ToolEntry(title: T("Видео монтаж"), symbol: "film.stack", words: "монтаж видео редактор склеить склейка нарезка дорожки таймлайн переходы вспышка наложение растворение титры текст звук музыка громкость обрезать разрезать картинка в картинке кеинг хромакей вырезание фона зелёный экран пипетка экспорт chroma key green screen keying video editor montage timeline tracks transitions titles cut trim merge") { MontageWindowController.shared.show() },
             ToolEntry(title: T("Диспетчер задач"), symbol: "chart.bar.xaxis", words: "процессы завершить программу нагрузка процессор память cpu ram task manager activity monitor") { TMWindowController.shared.show() },
             ToolEntry(title: T("Пипетка и линейка"), symbol: "eyedropper", words: "цвет пипетка линейка транспортир угол пиксели hex rgb color picker ruler protractor") { ScreenToolsController.shared.show() },
             ToolEntry(title: T("Сетевые инструменты"), symbol: "network", words: "ip адрес ping пинг трассировка порты dns hosts whois wifi вайфай wi-fi сканер сеть wake on lan соединения network tools traceroute") { NetToolsController.shared.show() },
@@ -7768,6 +7758,7 @@ struct RootView: View {
                     .hoverHighlight(6)
                     .foregroundColor(.secondary)
                     .help(T("Настройки StartForMac"))
+                    if store.headerShowAwake {
                     Button { store.setKeepAwake(!store.keepAwake) } label: {
                         Image(systemName: store.keepAwake ? "cup.and.saucer.fill" : "cup.and.saucer")
                             .padding(5).contentShape(Rectangle())
@@ -7776,7 +7767,9 @@ struct RootView: View {
                     .hoverHighlight(6)
                     .foregroundColor(store.keepAwake ? .accentColor : .secondary)
                     .help(store.keepAwake ? T("Компьютер не уснёт — нажмите, чтобы отключить") : T("Не давать компьютеру уснуть"))
-                    TimersHeaderButton(open: $showTimers)
+                    }
+                    if store.headerShowTimer { TimersHeaderButton(open: $showTimers) }
+                    if store.headerShowCalc {
                     Button { CalcWindowController.shared.show() } label: {
                         Image(systemName: "plusminus.circle")
                             .padding(5).contentShape(Rectangle())
@@ -7785,7 +7778,8 @@ struct RootView: View {
                     .hoverHighlight(6)
                     .foregroundColor(.secondary)
                     .help(T("Калькулятор"))
-                    if clipHist.enabled {
+                    }
+                    if clipHist.enabled && store.headerShowClip {
                         Button { showClip.toggle() } label: {
                             Image(systemName: "doc.on.clipboard")
                                 .padding(5).contentShape(Rectangle())
@@ -8461,6 +8455,10 @@ struct RootView: View {
                 showTools = false
                 DCWindowController.shared.show(store: store)
             }
+            ToolRow(title: T("Видео монтаж"), symbol: "film.stack") {
+                showTools = false
+                MontageWindowController.shared.show()
+            }
             ToolRow(title: T("Диспетчер задач"), symbol: "chart.bar.xaxis") {
                 showTools = false
                 TMWindowController.shared.show()
@@ -8692,6 +8690,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let b = m.addItem(withTitle: T("Не давать компьютеру уснуть"), action: #selector(dockToggleAwake), keyEquivalent: "")
         b.target = self
         b.state = minimize.awakeOn ? .on : .off
+        m.addItem(withTitle: T("Калькулятор"), action: #selector(minimize.showCalcItem), keyEquivalent: "").target = minimize
+        m.addItem(withTitle: T("Таймер, секундомер и напоминания"), action: #selector(minimize.showTimerItem), keyEquivalent: "").target = minimize
+        if ClipboardHistory.shared.enabled {
+            m.addItem(withTitle: T("Умный буфер обмена"), action: #selector(minimize.showClipItem), keyEquivalent: "").target = minimize
+        }
         if let c = FinderNew.shared.createMenuItem() { m.addItem(.separator()); m.addItem(c) }
         return m
     }

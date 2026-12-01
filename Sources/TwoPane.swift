@@ -1641,7 +1641,7 @@ struct TPPaneView: View {
                 .help(T("Скрытые файлы"))
             }
             .padding(6)
-            .background(isActive ? Color.accentColor.opacity(0.15) : Color.clear)
+            .background(isActive ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.04))
 
             if !pane.offDisk {
                 HStack(spacing: 6) {
@@ -1666,6 +1666,7 @@ struct TPPaneView: View {
                 sortButton(.date, T("Изменён"), width: 112)
             }
             .padding(.horizontal, 8).frame(height: 20)
+            .background(Color.primary.opacity(0.04))
             Divider()
 
             ScrollViewReader { proxy in
@@ -1695,8 +1696,9 @@ struct TPPaneView: View {
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 8).frame(height: 22)
+                .background(Color.primary.opacity(0.04))
         }
-        .overlay(RoundedRectangle(cornerRadius: 2)
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
             .stroke(Color.accentColor, lineWidth: dropTargeted ? 3 : 0))
         .onDrop(of: [UTType.fileURL, UTType.item], isTargeted: $dropTargeted) { providers in
             st.handleDrop(providers, into: pane)
@@ -1723,32 +1725,41 @@ struct TPRootView: View {
         }
     }
 
+    private func paneCard(_ i: Int) -> some View {
+        TPPaneView(st: st, pane: st.panes[i], search: st.panes[i].search, index: i)
+            .mZone()
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.accentColor.opacity(st.active == i ? 0.6 : 0), lineWidth: 1.5)
+                .allowsHitTesting(false))
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                TPPaneView(st: st, pane: st.panes[0], search: st.panes[0].search, index: 0)
-                Divider()
-                TPPaneView(st: st, pane: st.panes[1], search: st.panes[1].search, index: 1)
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                paneCard(0)
+                paneCard(1)
             }
-            Divider()
-            HStack(spacing: 6) {
-                if st.busy { ProgressView().scaleEffect(0.5).frame(width: 16, height: 16) }
-                Text(st.status).font(.caption).foregroundColor(.secondary).lineLimit(1)
-                Spacer()
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    if st.busy { ProgressView().scaleEffect(0.5).frame(width: 16, height: 16) }
+                    Text(st.status).font(.caption).foregroundColor(.secondary).lineLimit(1)
+                    Spacer()
+                }
+                .frame(height: 16)
+                HStack(spacing: 6) {
+                    button("F2", T("Переименовать")) { st.renameSelected() }
+                    button("F3", T("Просмотр")) { st.quickLook() }.disabled(st.src.mtp != nil)
+                    button("F4", T("Правка")) { st.editFile() }.disabled(st.src.offDisk)
+                    button("F5", T("Копировать")) { st.copyMove(move: false) }
+                    button("F6", T("Переместить")) { st.copyMove(move: true) }.disabled(st.src.offDisk || st.dst.offDisk)
+                    button("F7", T("Новая папка")) { st.newFolder() }.disabled(st.src.mtp != nil)
+                    button("F8", T("Удалить")) { st.deleteSelected() }
+                }
             }
-            .padding(.horizontal, 8).frame(height: 22)
-            Divider()
-            HStack(spacing: 6) {
-                button("F2", T("Переименовать")) { st.renameSelected() }
-                button("F3", T("Просмотр")) { st.quickLook() }.disabled(st.src.mtp != nil)
-                button("F4", T("Правка")) { st.editFile() }.disabled(st.src.offDisk)
-                button("F5", T("Копировать")) { st.copyMove(move: false) }
-                button("F6", T("Переместить")) { st.copyMove(move: true) }.disabled(st.src.offDisk || st.dst.offDisk)
-                button("F7", T("Новая папка")) { st.newFolder() }.disabled(st.src.mtp != nil)
-                button("F8", T("Удалить")) { st.deleteSelected() }
-            }
-            .padding(8)
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .mZone()
         }
+        .padding(10)
     }
 }
 

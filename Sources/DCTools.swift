@@ -45,6 +45,24 @@ final class Buffer {
         guard !text.isEmpty else { return nil }
         return text.split(separator: "\n").suffix(n).joined(separator: "\n")
     }
+    /// Причина сбоя: первые строки с настоящей ошибкой (вывод ffmpeg кончается общими фразами вроде «Task finished with error»)
+    /// и последние строки
+    func diagnosis(tail n: Int) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let lines = text.split(separator: "\n").map { String($0).trimmingCharacters(in: .whitespaces) }
+        let noise = ["Task finished", "Terminating thread", "Nothing was written", "Conversion failed", "Could not open encoder before EOF"]
+        let keys = ["rror", "nvalid", "No such", "Unable", "annot", "ailed", "not found", "Unknown", "too many", "Option"]
+        var cause: [String] = []
+        for l in lines where keys.contains(where: { l.contains($0) }) && !noise.contains(where: { l.contains($0) }) {
+            let short = l.count > 220 ? String(l.prefix(220)) + "…" : l
+            if !cause.contains(short) { cause.append(short) }
+            if cause.count >= 4 { break }
+        }
+        let tail = lines.suffix(n).filter { !cause.contains($0) }
+        return (cause + tail).joined(separator: "\n")
+    }
 }
 
 final class LineSplitter {
@@ -89,12 +107,21 @@ struct MediaInfo {
     var transfer: String?
     var primaries: String?
     var colorSpace: String?
+    var width: Int?
+    var height: Int?
+    var rotation: Double = 0
+    /// Пропорции кадра с учётом поворота (у снятого на телефон видео)
+    var aspect: Double? {
+        guard let w = width, let h = height, w > 0, h > 0 else { return nil }
+        let r = Int(abs(rotation).rounded()) % 180
+        return r == 90 ? Double(h) / Double(w) : Double(w) / Double(h)
+    }
     var isHDR: Bool { transfer == "smpte2084" || transfer == "arib-std-b67" }
 
     static func probe(_ t: FFTools, _ url: URL) -> MediaInfo {
         var info = MediaInfo()
         let v = capture(t.ffprobe, ["-v", "error", "-select_streams", "v:0",
-                                    "-show_entries", "stream=color_transfer,color_primaries,color_space:format=duration",
+                                    "-show_entries", "stream=width,height,color_transfer,color_primaries,color_space:stream_side_data=rotation:format=duration",
                                     "-of", "default=nw=1", url.path]).text
         for line in v.split(separator: "\n") {
             let kv = line.split(separator: "=", maxSplits: 1).map { String($0).trimmingCharacters(in: .whitespaces) }
@@ -104,6 +131,9 @@ struct MediaInfo {
             case "color_transfer": info.transfer = kv[1]
             case "color_primaries": info.primaries = kv[1]
             case "color_space": info.colorSpace = kv[1]
+            case "width": info.width = Int(kv[1])
+            case "height": info.height = Int(kv[1])
+            case "rotation": info.rotation = Double(kv[1]) ?? 0
             default: break
             }
         }
@@ -159,7 +189,7 @@ enum FFmpegRunner {
         out.fileHandleForReading.readabilityHandler = nil
         err.fileHandleForReading.readabilityHandler = nil
         errors.append(err.fileHandleForReading.readDataToEndOfFile())
-        return (p.terminationStatus, errors.lastLines(4))
+        return (p.terminationStatus, p.terminationStatus == 0 ? errors.lastLines(4) : errors.diagnosis(tail: 3))
     }
 }
 

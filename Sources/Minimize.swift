@@ -1150,6 +1150,11 @@ final class MinimizeController: NSObject, ObservableObject {
         let awake = m.addItem(withTitle: T("Не давать компьютеру уснуть"), action: #selector(toggleAwakeItem), keyEquivalent: "")
         awake.target = self
         awake.state = awakeOn ? .on : .off
+        m.addItem(withTitle: T("Калькулятор"), action: #selector(showCalcItem), keyEquivalent: "").target = self
+        m.addItem(withTitle: T("Таймер, секундомер и напоминания"), action: #selector(showTimerItem), keyEquivalent: "").target = self
+        if ClipboardHistory.shared.enabled {
+            m.addItem(withTitle: T("Умный буфер обмена"), action: #selector(showClipItem), keyEquivalent: "").target = self
+        }
         if let c = FinderNew.shared.createMenuItem() { m.addItem(.separator()); m.addItem(c) }
         m.addItem(.separator())
         m.addItem(withTitle: T("Закрыть «Пуск»"), action: #selector(quit), keyEquivalent: "q").target = self
@@ -1161,6 +1166,9 @@ final class MinimizeController: NSObject, ObservableObject {
     @objc func openStartMenu() { openStart?() }
     @objc func openSettingsItem() { (NSApp.delegate as? AppDelegate)?.openSettings() }
     @objc func toggleAwakeItem() { toggleAwake?() }
+    @objc func showCalcItem() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { CalcWindowController.shared.show() } }
+    @objc func showTimerItem() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { TimerHub.shared.showFromMenu() } }
+    @objc func showClipItem() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { ClipPanelController.shared.toggle() } }
     @objc func showHotkeysItem() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { HotkeysTool.showApp() } }
     @objc func showStickersItem() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { StickerManager.shared.beginSpotlight() } }
     @objc func quit() { NSApp.terminate(nil) }

@@ -11,6 +11,7 @@ import Darwin
 final class NetBlocks { var a: [String]; init(_ n: Int) { a = [String](repeating: "", count: n) } }
 
 final class NetRunner: ObservableObject {
+    deinit { stopWork = true; if let p = process, p.isRunning { p.terminate() } }     // окно закрыто — запущенная проверка завершается
     @Published var output = ""
     @Published var running = false
     private var process: Process?
@@ -458,14 +459,16 @@ struct NetToolsView: View {
                 Spacer()
             }
             .padding(10).frame(width: 200)
-            Divider()
+            .frame(maxHeight: .infinity)
+            .mZone()
+            .padding(.leading, 10).padding(.vertical, 10)
             if tab == .wifi {
-                WiFiView().padding(14)
+                WiFiView().padding(14).mZone().padding(10)
             } else if tab == .hosts {
-                HostsView().padding(14)
+                HostsView().padding(14).mZone().padding(10)
             } else {
-                VStack(spacing: 10) {
-                    controls
+                VStack(spacing: 8) {
+                    controls.padding(12).frame(maxWidth: .infinity, alignment: .leading).mZone()
                     ScrollViewReader { sp in
                         ScrollView {
                             NetOutputText(text: r.output)
@@ -485,8 +488,9 @@ struct NetToolsView: View {
                         Button(T("Копировать")) { copyToPasteboard(r.output) }.disabled(r.output.isEmpty)
                         Button(T("Очистить")) { r.clear() }.disabled(r.output.isEmpty || r.running)
                     }
+                    .padding(12).mZone()
                 }
-                .padding(14)
+                .padding(10)
             }
         }
         .frame(minWidth: 860, minHeight: 520)
@@ -541,7 +545,7 @@ struct NetToolsView: View {
             }
             if r.running { Button(T("Стоп")) { r.stop() } }
             else if tab != .ip {
-                Button(goTitle) { go() }.keyboardShortcut(.defaultAction)
+                Button(goTitle) { go() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
             }
             Spacer(minLength: 0)
         }
@@ -787,4 +791,11 @@ final class NetToolsController: NSObject, NSWindowDelegate {
     }
 
     @objc private func languageChanged() { window?.title = T("Сетевые инструменты") }
+
+    func windowWillClose(_ notification: Notification) {
+        NotificationCenter.default.removeObserver(self, name: .languageChanged, object: nil)
+        let w = window
+        window = nil
+        unloadClosedWindow(w)
+    }
 }

@@ -1062,25 +1062,32 @@ struct HotkeysView: View {
     @ObservedObject private var m = HotkeysModel.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             Picker("", selection: $m.tab) {
-                Text(T("Нажми и узнай")).tag(0)
-                Text(T("Справочник")).tag(3)
-                Text(T("Текущая программа")).tag(2)
+                Label(T("Нажми и узнай"), systemImage: "keyboard").tag(0)
+                Label(T("Справочник"), systemImage: "books.vertical").tag(3)
+                Label(T("Текущая программа"), systemImage: "app.badge").tag(2)
             }
             .pickerStyle(SegmentedPickerStyle())
             .labelsHidden()
+            .padding(10).frame(maxWidth: .infinity).mZone()
             .onChange(of: m.tab) { _ in m.refreshRecording() }
-            switch m.tab {
-            case 0: pressTab
-            case 1: systemTab
-            case 2: AppShortcutsListView(model: m.app, canAddToReference: true)
-            default: referenceTab
+            Group {
+                switch m.tab {
+                case 0: pressTab
+                case 1: systemTab
+                case 2: AppShortcutsListView(model: m.app, canAddToReference: true)
+                default: referenceTab
+                }
             }
+            .padding(12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .mZone()
             Text(Tf("Горячая клавиша %@: сочетания программы, которая сейчас на переднем плане, окошком поверх всех окон (Esc — закрыть).", HotkeysTool.combo.title))
                 .font(.caption).foregroundColor(.secondary)
+                .padding(.horizontal, 4)
         }
-        .padding(16)
+        .padding(10)
         .onAppear { m.appear() }
         .onDisappear { m.disappear() }
     }
@@ -1247,7 +1254,13 @@ final class HotkeysController: NSObject, NSWindowDelegate {
 
     func windowDidResignKey(_ notification: Notification) { ChordRecorder.shared.stop(); HotkeysModel.shared.editing = nil }
     func windowDidBecomeKey(_ notification: Notification) { HotkeysModel.shared.refreshRecording() }
-    func windowWillClose(_ notification: Notification) { ChordRecorder.shared.stop(); HotkeysModel.shared.editing = nil }
+    func windowWillClose(_ notification: Notification) {
+        ChordRecorder.shared.stop(); HotkeysModel.shared.editing = nil
+        NotificationCenter.default.removeObserver(self, name: .languageChanged, object: nil)
+        let w = window
+        window = nil
+        unloadClosedWindow(w)
+    }
 }
 
 enum HotkeysTool {

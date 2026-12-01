@@ -370,66 +370,76 @@ struct UnRarPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             Picker("", selection: $model.packMode) {
-                Text(T("Распаковка")).tag(false)
-                Text(T("Упаковка")).tag(true)
+                Label(T("Распаковка"), systemImage: "arrow.up.bin").tag(false)
+                Label(T("Упаковка"), systemImage: "shippingbox").tag(true)
             }
-            .pickerStyle(.segmented).labelsHidden().frame(width: 260)
-            .padding(.vertical, 8)
+            .pickerStyle(.segmented).labelsHidden().frame(width: 300)
+            .padding(.vertical, 10)
             Divider()
             if model.packMode {
                 PackView(engine: model, pack: PackModel.shared, footer: AnyView(footer))
+                    .padding(.top, 10)
             } else {
                 unpackBody
             }
         }
-        .frame(minWidth: 560, minHeight: 380)
+        .frame(minWidth: 560, minHeight: 540)
         .onAppear { model.ensureEngine() }
     }
 
     private var unpackBody: some View {
-        VStack(spacing: 0) {
-            header
-            Divider()
+        // порядок как на вкладке упаковки и в конверторе: настройки сверху, файлы в середине, действия внизу
+        VStack(spacing: 8) {
+            header.mZone()
             ZStack {
                 if model.jobs.isEmpty { dropHint } else { list }
                 if targeted {
-                    RoundedRectangle(cornerRadius: 10).stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6]))
+                    RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6]))
                         .padding(8).allowsHitTesting(false)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, minHeight: 110, maxHeight: .infinity)
+            .mZone()
             .onDrop(of: ["public.file-url"], isTargeted: $targeted) { model.handleDrop($0) }
-            Divider()
+            actions.mZone()
             footer
         }
+        .padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 4)
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Button(T("Добавить архивы…")) { model.choose() }
-                Spacer()
-                if model.jobs.contains(where: { $0.state == .done || $0.state == .failed }) {
-                    Button(T("Убрать завершённые")) { model.clearFinished() }
-                }
-            }
-            HStack(spacing: 10) {
+            MZoneTitle(title: T("Настройки"), symbol: "slider.horizontal.3")
+            OptionRow(T("Куда")) {
                 Picker("", selection: $model.useCustom) {
                     Text(T("Рядом с архивом")).tag(false)
                     Text(T("В выбранную папку")).tag(true)
                 }
-                .pickerStyle(.segmented).labelsHidden().frame(width: 280)
+                .pickerStyle(.segmented).labelsHidden().frame(width: 330)
                 if model.useCustom {
                     Button(model.customDir?.lastPathComponent ?? T("Выбрать папку…")) { model.chooseDestination() }
                         .lineLimit(1)
                 }
-                Spacer()
             }
-            HStack(spacing: 18) {
+            OptionRow(T("Результат")) {
                 Toggle(T("В папку с именем архива"), isOn: $model.subfolder)
                 Toggle(T("Показать результат в Finder"), isOn: $model.reveal)
             }
             .toggleStyle(.checkbox)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Нижняя строка действий — на месте кнопки «Упаковать» вкладки упаковки
+    private var actions: some View {
+        HStack(spacing: 8) {
+            Button { model.choose() } label: { Label(T("Добавить архивы…"), systemImage: "plus") }
+                .buttonStyle(.borderedProminent)
+            if model.jobs.contains(where: { $0.state == .done || $0.state == .failed }) {
+                Button(T("Убрать завершённые")) { model.clearFinished() }
+            }
+            Spacer()
         }
         .padding(12)
     }
@@ -471,7 +481,7 @@ struct UnRarPanel: View {
             }
             Spacer()
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
+        .padding(.horizontal, 12).padding(.vertical, 6)
     }
 }
 

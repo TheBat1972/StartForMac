@@ -1560,5 +1560,9 @@ final class TMWindowController: NSObject, NSWindowDelegate {
         TMSampler.shared.windowVisible = false
         TMJournal.shared.save()
         if !TMExtras.keepRunning { TMSampler.shared.stop() }
+        NotificationCenter.default.removeObserver(self, name: .languageChanged, object: nil)
+        let w = window
+        window = nil
+        unloadClosedWindow(w)
     }
 }

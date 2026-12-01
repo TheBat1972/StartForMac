@@ -317,23 +317,23 @@ struct PackView: View {
     private var zipBadPassword: Bool { pack.format == .zip && pack.password.contains { !$0.isASCII } }
 
     var body: some View {
-        VStack(spacing: 0) {
+        // тот же порядок, что на вкладке распаковки и в конверторе: настройки сверху, файлы в середине, действия внизу
+        VStack(spacing: 8) {
+            options.mZone()
             ZStack {
                 if pack.items.isEmpty { hint } else { list }
                 if targeted {
-                    RoundedRectangle(cornerRadius: 10).stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6]))
+                    RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6]))
                         .padding(8).allowsHitTesting(false)
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 110, maxHeight: .infinity)
+            .mZone()
             .onDrop(of: ["public.file-url"], isTargeted: $targeted) { pack.handleDrop($0) }
-            Divider()
-            options
-            Divider()
-            bottom
-            Divider()
+            bottom.mZone()
             footer
         }
+        .padding(.horizontal, 10).padding(.bottom, 4)
     }
 
     private var hint: some View {
@@ -369,15 +369,12 @@ struct PackView: View {
     }
 
     private func row<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(title).frame(width: 110, alignment: .trailing)
-            content()
-            Spacer(minLength: 0)
-        }
+        OptionRow(title, content: content)
     }
 
     private var options: some View {
         VStack(alignment: .leading, spacing: 8) {
+            MZoneTitle(title: T("Настройки"), symbol: "slider.horizontal.3")
             row(T("Формат")) {
                 Picker("", selection: $pack.format) {
                     ForEach(PackFormat.allCases) { Text($0.title).tag($0) }
@@ -444,7 +441,8 @@ struct PackView: View {
                 }
             }
         }
-        .padding(12)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .disabled(pack.state == .running)
     }
 
@@ -467,13 +465,16 @@ struct PackView: View {
                 if pack.state == .running {
                     Button(T("Остановить")) { pack.stop() }
                 } else {
-                    Button(T("Упаковать")) { if let e = engine.engine { pack.start(exe: e) } else { engine.ensureEngine() } }
+                    Button { if let e = engine.engine { pack.start(exe: e) } else { engine.ensureEngine() } } label: {
+                        Label(T("Упаковать"), systemImage: "shippingbox.fill")
+                    }
+                        .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
                         .disabled(pack.items.isEmpty || engine.engine == nil
                                   || (pack.volumes && pack.format.rich && pack.volumeValue == nil) || zipBadPassword)
                 }
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
+        .padding(12)
     }
 }

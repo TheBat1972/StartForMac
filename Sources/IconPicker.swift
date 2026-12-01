@@ -177,5 +177,9 @@ final class IconPickerController: NSObject, NSWindowDelegate {
         }
     }
 
-    func windowWillClose(_ notification: Notification) { window = nil }
+    func windowWillClose(_ notification: Notification) {
+        let w = window
+        window = nil
+        unloadClosedWindow(w)
+    }
 }
