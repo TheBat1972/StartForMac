@@ -30,7 +30,9 @@ final class MontageThumbs: ObservableObject {
     func ensure(_ c: MClip) {
         guard !c.path.isEmpty else { return }
         switch c.kind {
-        case .video: askedVideo[c.path] = max(0.1, c.srcDuration)
+        case .video:
+            askedVideo[c.path] = max(0.1, c.srcDuration)
+            if c.hasAudio { askedAudio.insert(c.path) }      // форма звука нужна для индикатора уровня
         case .image: askedImage.insert(c.path)
         case .audio: askedAudio.insert(c.path)
         case .title: return
@@ -188,6 +190,7 @@ final class MontageThumbs: ObservableObject {
             p.standardError = FileHandle.nullDevice
             var peaks: [Float] = []
             if (try? p.run()) != nil {
+                setpriority(PRIO_PROCESS, id_t(p.processIdentifier), 15)
                 let data = out.fileHandleForReading.readDataToEndOfFile()
                 p.waitUntilExit()
                 let per = Int(2000 / MontageThumbs.waveRate)          // отсчётов в одной полоске

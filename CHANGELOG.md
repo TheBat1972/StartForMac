@@ -1,5 +1,43 @@
 # Что нового / What's new
 
+### Версия 15.1
+
+**Исправлено**
+- «Видео монтаж», просмотр: остановка звука и картинки на стыке кусков. Уже собранные подряд идущие куски теперь склеиваются плеером в один элемент (до двух минут вперёд), поэтому внутри такого отрезка стыков нет совсем; стык остаётся там, где следующий кусок ещё не собран, и по одному на каждые две минуты; если следующие куски уже собраны, они включаются в первый элемент уже при старте воспроизведения.
+- «Видео монтаж», просмотр: звук и картинка на долю секунды вставали посреди воспроизведения, всегда в одних и тех же местах (там, где окно перерисовывалось дольше обычного). Устаревшее положение маркера принималось за перемотку пользователем, и плеер перематывался назад. Теперь положение сверяется с актуальным.
+- Окна приложений над значками в Dock (миниатюры) не показывались, пока окно «Пуска» (например, «Видео монтаж») развёрнуто на весь экран: курсор над краем экрана считался находящимся над окном «Пуска», хотя сверху лежит Dock (теперь запрос к Dock над окном «Пуска» идёт в главном потоке, а не пропускается), а окна других приложений остаются на другом рабочем столе и в списке отсутствовали (теперь, если на текущем столе окон приложения нет, берутся окна с других рабочих столов; то же для переключателя окон).
+- «Видео монтаж», просмотр: заикание на стыках кусков (особенно после переходов). Звук в кусках просмотра теперь несжатый (у AAC на краях кусков своя «подушка» тишины, она и давала щелчок или паузу), следующий кусок заранее читается плеером, а не разбирается в момент стыка (то же в полноэкранном просмотре, где раньше на каждом стыке подменялся плеер); фоновая сборка занимает не больше двух потоков, чтобы не отнимать у воспроизведения процессор. Ранее собранные куски пересоберутся в фоне один раз.
+- «Видео монтаж», просмотр: периодические подёргивания посреди куска, сильнее после перехода. Фоновая сборка запускается с пониженным приоритетом процесса (как и расчёт формы звука), пока играет просмотр, лишние куски впрок не собираются (нужные следующие плеер запрашивает сам), кадры кусков сводятся к ровной частоте проекта, индикаторы уровня обновляются реже.
+- «Видео монтаж»: индикатор звука в ячейке видеодорожки (V1, V2…) не показывал уровень у видео со звуком — форма звука считалась только для аудиофайлов.
+
+**Изменено**
+- «Видео монтаж», кеинг: настройки по умолчанию теперь такие: допуск 5%, мягкость края 8%, подавление отсвета 10%, сжатие края 0 px, растушёвка 0. Кнопка сброса у ползунков возвращает к этим значениям. Уже настроенные клипы не меняются.
+
+**Добавлено**
+- «Видео монтаж»: индикатор предсборки просмотра внизу списка файлов (вместо подсказки про щелчок): «Просмотр собирается: 14 из 22», а когда всё готово — «Просмотр собран». Под индикатором флажок «Собирать и при воспроизведении» (по умолчанию включён): выключите, если на слабом компьютере воспроизведение подтормаживает.
+- «Видео монтаж»: клип с переходом, стоящий на дорожке сразу за другим клипом, можно мышкой задвинуть на предыдущий, но не глубже длины перехода: нахлёст и есть переход; дальше клип упирается, а не отскакивает.
+- «Видео монтаж», стол: масштаб меняется колесом мыши с зажатым ⌃ (Control) — от середины видимой части, как щипок на трекпаде.
+- «Видео монтаж», переходы: переход теперь идёт по нахлёсту с предыдущим клипом не только на одной дорожке, но и между клипами на разных дорожках (клип начинается поверх другого, и тот кончается внутри него; длина перехода — длина нахлёста). На одной дорожке нахлёст делается в свойствах перехода кнопкой «Сделать нахлёст…» у клипа, стоящего встык: «Сдвинуть назад» (клип и всё правее сдвигаются влево) или «За счёт запаса предыдущего клипа» (длина проекта не меняется).
+
+### Version 15.1
+
+**Fixed**
+- Video Editor, preview: sound and picture stopped at the seam between chunks. Already built consecutive chunks are now joined by the player into one item (up to two minutes ahead), so there are no seams at all inside such a stretch; a seam remains where the next chunk is not built yet, and one per two minutes; if the next chunks are already built they are included in the first item right at the start of playback.
+- Video Editor, preview: sound and picture froze for a fraction of a second in the middle of playback, always in the same places (where the window took longer than usual to redraw). A stale marker position was taken for the user's seek, and the player was rewound. The position is now compared with the current one.
+- The window previews above the Dock icons were not shown while a «Пуск» window (for example, the Video Editor) was maximized to full screen: a cursor at the screen edge was taken to be over the «Пуск» window although the Dock lies on top (the query to the Dock over a «Пуск» window now runs on the main thread instead of being skipped), and other apps' windows stay on another Space and were missing from the list (now, if the app has no windows on the current Space, its windows from other Spaces are used; the same for the window switcher).
+- Video Editor, preview: stutter at the seams between chunks (especially after transitions). Chunk audio is now uncompressed (AAC has its own silence padding at chunk edges, which caused the click or gap), the next chunk is loaded by the player ahead of time instead of at the seam (the same in full-screen preview, which used to swap the player at every seam); background building uses at most two threads so it does not take the CPU from playback. Previously built chunks are rebuilt once in the background.
+- Video Editor, preview: periodic jerks in the middle of a chunk, stronger after a transition. Background building now runs at a lowered process priority (as does the sound-shape calculation); while the preview plays, no extra chunks are built ahead (the player requests the next ones itself); chunk frames are brought to the project's steady frame rate; the level meters refresh less often.
+- Video Editor: the sound indicator in a video track's label cell (V1, V2…) showed nothing for video with sound — the sound shape was calculated for audio files only.
+
+**Changed**
+- Video Editor, keying: the default settings are now tolerance 5%, edge softness 8%, spill suppression 10%, edge shrink 0 px, feather 0. The reset button of the sliders returns to these values. Clips that are already set up do not change.
+
+**Added**
+- Video Editor: a progress bar of the preview pre-build at the bottom of the file list (in place of the click hint): “Building preview: 14 of 22”, and “Preview is ready” when everything is built. Under it a checkbox “Also build while playing” (on by default): turn it off if playback stutters on a slow computer.
+- Video Editor: a clip with a transition that follows another clip on the track can be dragged onto the previous one, but no deeper than the transition length: the overlap is the transition; beyond that the clip stops instead of bouncing back.
+- Video Editor, timeline: the zoom changes with the mouse wheel while ⌃ (Control) is held — around the middle of the visible part, like the trackpad pinch.
+- Video Editor, transitions: a transition now runs over the overlap with the previous clip not only on one track but also between clips on different tracks (the clip starts over another one that ends inside it; the transition length is the overlap length). On one track make the overlap with “Make overlap…” in the transition properties of a clip that follows another directly: “Pull back” (the clip and everything to its right move left) or “Use spare footage of the previous clip” (the project length stays the same).
+
 ### Версия 15.0
 
 **Добавлено**

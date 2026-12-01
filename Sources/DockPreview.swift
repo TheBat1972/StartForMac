@@ -102,13 +102,16 @@ final class DockPreview {
         guard !probing, now.timeIntervalSince(lastProbe) > 0.05 else { lastPoint = NSPoint(x: -1, y: -1); return }
         lastProbe = now
         // Над собственными окнами AppKit обходит доступность внутри процесса — из фонового потока это падает
+        let gen = generation
+        let h = NSScreen.screens.first?.frame.height ?? 0
         if NSApp.windows.contains(where: { $0.isVisible && $0.frame.contains(p) }) {
-            if panel != nil { hide() } else { cancelPending() }
+            // Окно «Пуска» (например, развёрнутый на весь экран «Видео монтаж») лежит и под Dock. Запрос доступности над своим окном
+            // из фонового потока падает, поэтому здесь он идёт в главном потоке (там это безопасно)
+            let r = autoreleasepool { DockPreview.dockApp(at: p, screenHeight: h) }
+            decide(r.hit, failed: r.failed)
             return
         }
         probing = true
-        let gen = generation
-        let h = NSScreen.screens.first?.frame.height ?? 0
         probeQueue.async { [weak self] in
             let r = autoreleasepool { DockPreview.dockApp(at: p, screenHeight: h) }
             DispatchQueue.main.async {

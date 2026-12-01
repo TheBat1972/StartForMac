@@ -83,7 +83,6 @@ final class FinderNew {
             return t.hasPrefix("сортировать") || t.hasPrefix("sort by")
         }), let sortMenu = kids(sortItem).first else { return }
         let items = kids(sortMenu).filter { !title($0).isEmpty }
-        if FinderNew.debugSort { NSLog("Sort menu: %@", items.map { title($0) }.joined(separator: " | ")) }
         // «Дата создания» не должна совпасть с «Дата изменения» и т. п. — ищем по самой специфичной части названия
         // «Без сортировки» — всегда первый пункт подменю, как бы он ни назывался
         if k == "none", let first = items.first {
@@ -97,7 +96,6 @@ final class FinderNew {
             AXUIElementPerformAction(hit, kAXPressAction as CFString)
         }
     }
-    static var debugSort = true
 
     private var appexPath: String { Bundle.main.bundlePath + "/Contents/PlugIns/StartFinderExt.appex" }
 

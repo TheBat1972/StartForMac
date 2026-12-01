@@ -662,13 +662,38 @@ struct MediaBin: View {
                 }
                 }
                 Divider()
-                Text(T("Щелчок показывает исходник, двойной кладёт на дорожку, можно перетащить на нужную"))
-                    .font(.caption).foregroundColor(.secondary).padding(8)
+                PrepProgress(m: m)
             }
         }
         .sheet(isPresented: Binding(get: { m.notesMedia != nil }, set: { if !$0 { m.notesMedia = nil } })) {
             if let id = m.notesMedia { MediaNotesSheet(m: m, id: id) }
         }
+    }
+}
+
+/// Предсборка просмотра: сколько кусков уже собрано (собранные не пересобираются, пока их не меняли)
+struct PrepProgress: View {
+    @ObservedObject var m: MontageModel
+    @AppStorage("montagePrepWhilePlaying") private var whilePlaying = true
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if m.prepTotal > 0 {
+                let done = min(m.prepDone, m.prepTotal)
+                ProgressView(value: Double(done), total: Double(max(1, m.prepTotal)))
+                    .progressViewStyle(.linear)
+                Text(done >= m.prepTotal ? T("Просмотр собран") : Tf("Просмотр собирается: %@ из %@", "\(done)", "\(m.prepTotal)"))
+                    .font(.caption).foregroundColor(.secondary)
+            } else {
+                Text(T("Просмотр соберётся, когда на дорожках появятся клипы")).font(.caption).foregroundColor(.secondary)
+            }
+            Toggle(T("Собирать и при воспроизведении"), isOn: $whilePlaying)
+                .toggleStyle(.checkbox).font(.caption)
+                .help(T("Включено: куски собираются впрок и пока играет просмотр. Выключите, если на слабом компьютере воспроизведение подтормаживает"))
+                .onChange(of: whilePlaying) { _ in m.schedulePrep(delay: 0.5) }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .help(T("Предсборка просмотра: пока вы монтируете, в фоне собираются куски по 10 секунд. Что не менялось, не пересобирается"))
     }
 }
 
@@ -918,15 +943,63 @@ struct MPlayerView: NSViewRepresentable {
         var model: MontageModel?
         var playing = true
 
-        func enqueue(_ url: URL, base: Double, len: Double) {
-            let it = AVPlayerItem(url: url)
+        private func insertItem(_ it: AVPlayerItem, base: Double, len: Double, url: URL, then: (() -> Void)?) {
             bases[ObjectIdentifier(it)] = (base, len, url)
             // предыдущий кусок уже доигран и убран из очереди — вставка «после него» не сработала бы, ставим в конец
             let after = lastItem.flatMap { l in player.items().contains(l) ? l : nil }
             player.insert(it, after: after)
             lastItem = it
-            loadedEnd = base + len
             if player.items().count == 1, playing { player.play() }   // очередь успела опустеть — запускаем снова
+            then?()
+        }
+
+        func enqueue(_ url: URL, base: Double, len: Double, preload: Bool = false, then: (() -> Void)? = nil) {
+            loadedEnd = base + len
+            guard preload else { insertItem(AVPlayerItem(url: url), base: base, len: len, url: url, then: then); return }
+            // следующий кусок заранее читается (дорожки, длительность), и на стыке плеер не ждёт разбора файла
+            let asset = AVURLAsset(url: url)
+            asset.loadValuesAsynchronously(forKeys: ["playable", "duration", "tracks"]) { [weak self] in
+                DispatchQueue.main.async {
+                    guard let self = self, !self.stopped else { return }
+                    self.insertItem(AVPlayerItem(asset: asset), base: base, len: len, url: url, then: then)
+                }
+            }
+        }
+
+        /// Несколько уже собранных подряд идущих кусков склеиваются в один элемент: внутри него стыков для плеера нет,
+        /// поэтому нет и остановок. Стык остаётся только между такими элементами
+        func enqueueRun(_ run: [(url: URL, from: Double, len: Double)], then: @escaping () -> Void) {
+            guard let first = run.first, let last = run.last else { then(); return }
+            let base = first.from, end = last.from + last.len
+            loadedEnd = end
+            let assets = run.map { AVURLAsset(url: $0.url) }
+            let group = DispatchGroup()
+            for a in assets {
+                group.enter()
+                a.loadValuesAsynchronously(forKeys: ["playable", "duration", "tracks"]) { group.leave() }
+            }
+            group.notify(queue: .main) { [weak self] in
+                guard let self = self, !self.stopped else { return }
+                // Дорожки вставляются по отдельности, каждая в пределах своей длины: звук в куске бывает на несколько миллисекунд
+                // короче видео, и вставка всего куска целиком тогда не удаётся — на 10 секунд оставалась чёрная дыра без звука
+                let comp = AVMutableComposition()
+                let cv = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
+                let ca = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+                var cursor = CMTime.zero
+                for a in assets {
+                    let d = a.duration
+                    let whole = CMTimeRange(start: .zero, duration: d)
+                    for (src, dst) in [(a.tracks(withMediaType: .video).first, cv), (a.tracks(withMediaType: .audio).first, ca)] {
+                        guard let t = src, let dt = dst else { continue }
+                        let r = CMTimeRangeGetIntersection(t.timeRange, otherRange: whole)
+                        guard r.duration > .zero else { continue }
+                        do { try dt.insertTimeRange(r, of: t, at: CMTimeAdd(cursor, r.start)) }
+                        catch {}
+                    }
+                    cursor = CMTimeAdd(cursor, d)
+                }
+                self.insertItem(AVPlayerItem(asset: comp), base: base, len: end - base, url: first.url, then: then)
+            }
         }
 
         var current: (base: Double, len: Double, url: URL)? {
@@ -946,15 +1019,22 @@ struct MPlayerView: NSViewRepresentable {
             let pos = position() ?? loadedEnd
             guard loadedEnd - pos < 25 else { return }
             if Date() < retryAt { return }
+            let run = m.cachedRun(after: loadedEnd, maxSpan: 120)
+            if run.count >= 2 {
+                fetching = true
+                enqueueRun(run) { [weak self] in self?.fetching = false; self?.topUp() }
+                return
+            }
             fetching = true
             m.fetchChunk(after: loadedEnd, failed: { [weak self] in
                 self?.fetching = false
                 self?.retryAt = Date().addingTimeInterval(3)     // не получилось (идёт другая сборка) — попробуем чуть позже
             }) { [weak self] url, from, len in
                 guard let self = self, !self.stopped else { return }
-                self.fetching = false
-                self.enqueue(url, base: from, len: len)
-                self.topUp()
+                self.enqueue(url, base: from, len: len, preload: true) { [weak self] in
+                    self?.fetching = false
+                    self?.topUp()
+                }
             }
         }
 
@@ -1024,9 +1104,22 @@ struct MPlayerView: NSViewRepresentable {
         v.controlsStyle = .none
         v.wantsLayer = true
         v.layer?.backgroundColor = NSColor.clear.cgColor
-        co.enqueue(url, base: base, len: len)
         let off = max(0, start - base)
-        if off > 0.05 { co.player.seek(to: CMTime(seconds: off, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) }
+        // если следующие куски уже собраны, первый элемент сразу включает и их: стыков не будет и в начале воспроизведения
+        let run0 = [(url: url, from: base, len: len)] + model.cachedRun(after: base + len, maxSpan: 110)
+        if run0.count >= 2 {
+            co.fetching = true
+            co.enqueueRun(run0) { [weak co] in
+                guard let co = co else { return }
+                if off > 0.05 { co.player.seek(to: CMTime(seconds: off, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) }
+                co.fetching = false
+                if playing { co.player.play() }
+                co.topUp()
+            }
+        } else {
+            co.enqueue(url, base: base, len: len)
+            if off > 0.05 { co.player.seek(to: CMTime(seconds: off, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) }
+        }
         co.token = co.player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.1, preferredTimescale: 600), queue: .main) { [weak co] _ in
             guard let co = co, !co.userSeeking, let c = co.current, let pos = co.position() else { return }
             co.lastPublished = pos
@@ -1048,10 +1141,14 @@ struct MPlayerView: NSViewRepresentable {
         if playing, co.player.rate == 0, co.player.currentItem != nil, co.position().map({ $0 < (co.loadedEnd - 0.05) }) ?? true { co.player.play() }
         if !playing, co.player.rate != 0 { co.player.pause() }
         // маркер передвинули рукой: перематываем, а если такого места ещё нет в очереди — собираем просмотр заново с него
+        // сравниваем с актуальным положением маркера, а не со значением, с которым строился экран: если главный поток
+        // замешкался, то старое значение отстаёт от плеера больше чем на 0,35 с и ошибочно принималось за перемотку пользователем
+        // (плеер перематывался назад — звук и картинка на долю секунды вставали)
+        let ph = model.playhead
         if co.userSeeking {
-            if abs(playhead - co.userTarget) > 0.001 { co.userMoved(to: playhead) }
-        } else if let lp = co.lastPublished, abs(playhead - lp) > 0.35 {
-            co.userMoved(to: playhead)
+            if abs(ph - co.userTarget) > 0.001 { co.userMoved(to: ph) }
+        } else if let lp = co.lastPublished, abs(ph - lp) > 0.35 {
+            co.userMoved(to: ph)
         }
     }
 
@@ -1443,6 +1540,7 @@ final class MontageFullscreen: NSObject {
             return
         }
         let was = p.rate != 0
+        prefetched = nil
         p.pause()
         func load() {
             m.fetchChunk(at: t, failed: { [weak self] in
@@ -1466,12 +1564,40 @@ final class MontageFullscreen: NSObject {
         fsState.playing = p.rate != 0
     }
 
-    /// Кусок кончился — берём следующий (он обычно уже собран, пока шёл этот)
+    private var prefetched: (item: AVPlayerItem, from: Double, len: Double)?
+
+    /// Следующий кусок собирается и читается заранее, пока идёт этот: на стыке остаётся только подменить его
+    private func prefetchNext() {
+        prefetched = nil
+        guard let b = base, let l = len, let m = model else { return }
+        m.fetchChunk(after: b + l) { [weak self] url, from, nl in
+            guard let self = self, self.window != nil, self.base == b else { return }
+            let asset = AVURLAsset(url: url)
+            asset.loadValuesAsynchronously(forKeys: ["playable", "duration", "tracks"]) {
+                DispatchQueue.main.async {
+                    guard self.window != nil, self.base == b else { return }
+                    self.prefetched = (AVPlayerItem(asset: asset), from, nl)
+                }
+            }
+        }
+    }
+
+    /// Кусок кончился — берём следующий (он обычно уже собран и прочитан, пока шёл этот)
     private func watchEnd() {
         if let o = endObserver { NotificationCenter.default.removeObserver(o); endObserver = nil }
         guard let item = player?.currentItem else { return }
+        prefetchNext()
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             guard let self = self, let b = self.base, let l = self.len, let m = self.model else { return }
+            if let pf = self.prefetched, abs(pf.from - (b + l)) < 0.01, let p = self.player {
+                self.prefetched = nil
+                self.base = pf.from
+                self.len = pf.len
+                p.replaceCurrentItem(with: pf.item)
+                p.play()
+                self.watchEnd()
+                return
+            }
             m.fetchChunk(after: b + l) { [weak self] url, from, nl in
                 guard let self = self, let p = self.player, self.window != nil else { return }
                 self.base = from
@@ -1714,6 +1840,7 @@ struct MontageTimeline: View {
     @State private var rulerDrag = false
     @AppStorage("montageFollowMarker") private var followMarker = false
     @State private var pinchStart: Double? = nil
+    @State private var wheelMonitor = MWheelMonitor()
     @State private var marquee: CGRect? = nil        // рамка выделения клипов мышкой
     @State private var marqueeBase: [UUID] = []
     @State private var openMark: UUID? = nil     // закладка, чья надпись показана щелчком при скрытых подписях
@@ -1840,6 +1967,20 @@ struct MontageTimeline: View {
                 .onEnded { _ in pinchStart = nil })
         }
         .onChange(of: m.total) { _ in fitMinZoom() }
+        .onAppear {
+            // ⌃ + колесо мыши (или прокрутка двумя пальцами) над столом: масштаб от середины видимого, как щипок
+            guard wheelMonitor.token == nil else { return }
+            let lk = link, mm = m
+            wheelMonitor.token = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak lk, weak mm] e in
+                guard e.modifierFlags.contains(.control), let sv = lk?.horizontal, let mm = mm, e.window === sv.window,
+                      sv.bounds.contains(sv.convert(e.locationInWindow, from: nil)) else { return e }
+                let dy = Double(e.scrollingDeltaY) * (e.hasPreciseScrollingDeltas ? 0.012 : 0.1)
+                guard abs(dy) > 0.0001 else { return nil }
+                mm.pps = min(max(mm.pps * exp(dy), mm.minPps), mm.maxPps)
+                return nil
+            }
+        }
+        .onDisappear { if let t = wheelMonitor.token { NSEvent.removeMonitor(t); wheelMonitor.token = nil } }
         .onChange(of: followMarker) { on in if on { centerOn(m.playhead) } }      // включили слежение: сразу ставим маркер на середину
         .onAppear {
             // перед каждой сменой масштаба запоминаем середину видимой шкалы: масштаб идёт от неё в стороны
@@ -2663,9 +2804,9 @@ struct MontageInspector: View {
                     .pickerStyle(.segmented).labelsHidden()
                     .help(T("По цветности (YUV) лучше для видео с зелёным или синим экраном. RGB — для ровных цветных фонов и картинок."))
                 }
-                keySlider(c, T("Допуск"), \.similarity, 0.01...0.5, 0.15, help: T("Насколько цвет может отличаться от выбранного и всё равно вырезаться. Больше — вырезается больше, но можно задеть предмет."))
+                keySlider(c, T("Допуск"), \.similarity, 0.01...0.5, 0.05, help: T("Насколько цвет может отличаться от выбранного и всё равно вырезаться. Больше — вырезается больше, но можно задеть предмет."))
                 keySlider(c, T("Мягкость края"), \.blend, 0...0.5, 0.08, help: T("Плавный переход между вырезанным и оставшимся: убирает рваный край."))
-                keySlider(c, T("Подавление отсвета"), \.despill, 0...1, 0, help: T("Убирает зелёный или синий отсвет фона на краях и волосах предмета."))
+                keySlider(c, T("Подавление отсвета"), \.despill, 0...1, 0.10, help: T("Убирает зелёный или синий отсвет фона на краях и волосах предмета."))
                 keyBlock(T("Сжатие края")) {
                     Stepper(value: Binding(get: { keyingOf(c)?.shrink ?? 0 }, set: { v in setKeying { $0.shrink = v } }), in: 0...6) {
                         Text("\(k.shrink) px").monospacedDigit().font(.caption)
@@ -3030,8 +3171,21 @@ struct MontageInspector: View {
                                           set: { v in m.editSelected { $0.transitionDur = v } }), in: 0.2...3)
                     Text(String(format: "%.1f", c.transitionDur ?? 0.6)).monospacedDigit().font(.caption).frame(width: 28)
                 }
-                Text(T("Переход идёт в начале клипа поверх того, что лежит ниже на других дорожках (или поверх чёрного). Для плавной смены кадров положите клип на дорожку выше, чтобы он начинался чуть раньше конца нижнего."))
+                Text(T("Переход идёт по нахлёсту с предыдущим клипом — на этой или на другой дорожке (клип начинается поверх другого и тот кончается внутри него). Без нахлёста переход идёт поверх того, что лежит ниже, или поверх чёрного."))
                     .font(.caption).foregroundColor(.secondary)
+                if sel.count == 1, let _ = m.abutPrevious(of: c) {
+                    row(T("Стык")) {
+                        Menu {
+                            Button(T("Сдвинуть назад (проект короче)")) { m.makeJunction(c.id, pullBack: true) }
+                            Button(T("За счёт запаса предыдущего клипа")) { m.makeJunction(c.id, pullBack: false) }
+                        } label: { Text(T("Сделать нахлёст…")) }
+                            .menuStyle(.borderlessButton).fixedSize()
+                            .help(T("Клип стоит встык с предыдущим: сделать нахлёст на длину перехода. «Сдвинуть назад» — клип и всё правее сдвигаются влево; «За счёт запаса» — предыдущий клип удлиняется, длина проекта не меняется (нужен запас в файле после его конца)."))
+                    }
+                } else if sel.count == 1, m.overlapWithPrevious(of: c) > 0.05 {
+                    Text(T("Нахлёст с предыдущим клипом:") + " " + String(format: "%.1f", m.overlapWithPrevious(of: c)) + " " + T("с") + " — " + T("так задаётся длина перехода"))
+                        .font(.caption).foregroundColor(.secondary)
+                }
             }
             }
             Divider()
@@ -3300,7 +3454,7 @@ struct MLevelBar: View {
     @State private var hold = MLevelHold()
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 20)) { ctx in
+        TimelineView(.animation(minimumInterval: 1.0 / 12)) { ctx in
             let playing = m.playerURL != nil && m.isPlaying && m.rendering == nil
             let now = playing ? m.estimatedPlayhead(ctx.date) : m.playhead
             let raw: Float = playing ? (track.map { m.trackLevel($0, at: now) } ?? m.masterLevel(at: now)) : 0
@@ -3339,3 +3493,7 @@ struct MMasterControl: View {
         .help(T("Общая громкость проекта и уровень звука (примерный). В просмотре меняется сразу, в готовый файл попадает при выводе."))
     }
 }
+
+
+/// Хранит обработчик колеса мыши стола, чтобы его можно было снять
+final class MWheelMonitor { var token: Any? }

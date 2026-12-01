@@ -141,8 +141,30 @@ enum WindowTools {
                                   title: (w[kCGWindowName as String] as? String) ?? "", bounds: rect,
                                   icon: app.icon, thumb: thumbs ? thumb(num, live: isStill(num, before, after)) : nil))
         }
-        if AXIsProcessTrusted() { out += minimized(pid: pid, app: app, thumbs: thumbs, shown: Set(out.map { $0.id }), timeout: 1.0) }
-        return out
+        let mins = AXIsProcessTrusted() ? minimized(pid: pid, app: app, thumbs: thumbs, shown: Set(out.map { $0.id }), timeout: 1.0) : []
+        if out.isEmpty {
+            // На этом рабочем столе окон приложения нет (например, «Пуск» развёрнут на весь экран — это отдельный рабочий стол):
+            // берём окна с других рабочих столов, чтобы панель не пропадала
+            let hidden = Set(mins.map { $0.id })
+            let named = CGPreflightScreenCaptureAccess()          // без разрешения имён окон не видно — тогда отбираем по размеру
+            let all = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+            for w in all {
+                guard (w[kCGWindowOwnerPID as String] as? Int32) == pid,
+                      (w[kCGWindowLayer as String] as? Int) == 0,
+                      (w[kCGWindowAlpha as String] as? Double ?? 1) > 0.01,
+                      let b = w[kCGWindowBounds as String] as? [String: CGFloat],
+                      (b["Width"] ?? 0) > 200, (b["Height"] ?? 0) > 120,
+                      let numInt = w[kCGWindowNumber as String] as? Int else { continue }
+                let title = (w[kCGWindowName as String] as? String) ?? ""
+                if named && title.isEmpty { continue }
+                let num = CGWindowID(numInt)
+                if hidden.contains(num) { continue }
+                let rect = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+                out.append(SwitchItem(id: num, pid: pid, appName: app.localizedName ?? "", title: title, bounds: rect,
+                                      icon: app.icon, thumb: thumbs ? thumb(num) : nil))
+            }
+        }
+        return out + mins
     }
 
     static func axWindow(for it: SwitchItem) -> AXUIElement? {

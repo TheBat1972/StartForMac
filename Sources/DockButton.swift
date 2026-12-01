@@ -15,9 +15,6 @@ final class DockButton {
         get { UserDefaults.standard.object(forKey: "dockButton.enabled") as? Bool ?? false }
         set { UserDefaults.standard.set(newValue, forKey: "dockButton.enabled") }
     }
-    /// Журнал найденных окон Dock (~/Library/Logs/Pusk-dockbtn.log): пока альфа, нужен для подбора
-    static let debugLog = true
-
     /// Размер кнопки: 0,6…1,6 (по умолчанию 1 — штатный размер кнопки, 1,35 значка Dock)
     static var sizeScale: Double {
         get { min(max(UserDefaults.standard.object(forKey: "dockButton.size") as? Double ?? 1, 0.6), 1.6) }
@@ -164,8 +161,6 @@ final class DockButton {
     private var generation = 0
     private var lastRect = NSRect.zero
     private var lastChange = Date.distantPast
-    private var lastLog = ""
-    private var lastLogTime = Date.distantPast
 
     func setEnabled(_ on: Bool) { on ? start() : stop() }
 
@@ -229,7 +224,6 @@ final class DockButton {
     private func findDock() -> Geo? {
         guard AXIsProcessTrusted(),
               let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else {
-            if Self.debugLog { log(["нет доступа Accessibility или нет процесса Dock"], chosen: nil) }
             return nil
         }
         let screens = NSScreen.screens
@@ -238,12 +232,10 @@ final class DockButton {
         var ch: CFTypeRef?
         guard AXUIElementCopyAttributeValue(app, kAXChildrenAttribute as CFString, &ch) == .success,
               let kids = ch as? [AXUIElement] else {
-            if Self.debugLog { log(["у Dock нет дочерних элементов AX"], chosen: nil) }
             return nil
         }
         var best: NSRect?
         var bestKid: AXUIElement?
-        var desc: [String] = []
         for k in kids {
             var role: CFTypeRef?
             AXUIElementCopyAttributeValue(k, kAXRoleAttribute as CFString, &role)
@@ -254,12 +246,10 @@ final class DockButton {
                   let pvv = pv, let svv = sv else { continue }
             var pt = CGPoint.zero, sz = CGSize.zero
             guard AXValueGetValue(pvv as! AXValue, .cgPoint, &pt), AXValueGetValue(svv as! AXValue, .cgSize, &sz) else { continue }
-            desc.append("AXList x=\(Int(pt.x)) y=\(Int(pt.y)) w=\(Int(sz.width)) h=\(Int(sz.height))")
             guard sz.width >= 20, sz.height >= 20 else { continue }
             let r = NSRect(x: pt.x, y: primary.frame.height - (pt.y + sz.height), width: sz.width, height: sz.height)   // координаты Cocoa
             if best == nil || r.width * r.height > best!.width * best!.height { best = r; bestKid = k }
         }
-        if Self.debugLog { log(desc, chosen: best) }
         guard let r = best else { return nil }
         let c = NSPoint(x: r.midX, y: r.midY)
         guard let screen = screens.first(where: { $0.frame.contains(c) }) ?? screens.first(where: { $0.frame.intersects(r) }) else { return nil }
@@ -286,20 +276,6 @@ final class DockButton {
             }
         }
         return geo
-    }
-
-    private func log(_ desc: [String], chosen: NSRect?) {
-        let text = desc.joined(separator: " | ") + " => " + (chosen.map { "\($0)" } ?? "none")
-        guard text != lastLog, Date().timeIntervalSince(lastLogTime) > 0.5 else { return }
-        lastLog = text
-        lastLogTime = Date()
-        let url = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/Pusk-dockbtn.log")
-        let line = "\(Date()) \(text)\n"
-        if let h = try? FileHandle(forWritingTo: url) {
-            h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
-        } else {
-            try? line.write(to: url, atomically: true, encoding: .utf8)
-        }
     }
 
     // MARK: кнопка
@@ -847,13 +823,6 @@ private final class DockButtonView: NSView {
         backdrop.frame = bounds
         backdrop.autoresizingMask = [.width, .height]
         addSubview(backdrop)
-        if DockButton.debugLog {
-            let v = ProcessInfo.processInfo.operatingSystemVersion
-            let line = "\(Date()) подложка: \(type(of: backdrop!)), стекло=\(DockButton.usesGlass), macOS \(v.majorVersion).\(v.minorVersion)\n"
-            let url = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/Pusk-dockbtn.log")
-            if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
-            else { try? line.write(to: url, atomically: true, encoding: .utf8) }
-        }
         restFrame = frameRect
         glyph.frame = bounds
         glyph.autoresizingMask = [.width, .height]

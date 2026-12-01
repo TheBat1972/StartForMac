@@ -154,6 +154,7 @@ struct MediaInfo {
 enum FFmpegRunner {
     static func run(_ ffmpeg: URL, args: [String], duration: Double?,
                     register: (Process?) -> Void,
+                    lowPriority: Bool = false,
                     progress: @escaping (Double) -> Void) -> (status: Int32, error: String?) {
         let p = Process()
         p.executableURL = ffmpeg
@@ -183,6 +184,7 @@ enum FFmpegRunner {
             err.fileHandleForReading.readabilityHandler = nil
             return (-1, error.localizedDescription)
         }
+        if lowPriority { setpriority(PRIO_PROCESS, id_t(p.processIdentifier), 15) }     // фоновая работа не должна отнимать процессор у воспроизведения
         register(p)
         p.waitUntilExit()
         register(nil)

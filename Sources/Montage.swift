@@ -159,9 +159,9 @@ struct MKeying: Codable, Equatable {
     var on: Bool = false             // вырезание включено; настройки хранятся и при выключенном
     var color: String = "00B140"     // вырезаемый цвет, RRGGBB
     var rgbMode: Bool = false        // false — по цветности (YUV, лучше для видео), true — по RGB
-    var similarity: Double = 0.15    // допуск: насколько цвет может отличаться от выбранного
+    var similarity: Double = 0.05    // допуск: насколько цвет может отличаться от выбранного
     var blend: Double = 0.08         // мягкость границы между вырезанным и оставшимся
-    var despill: Double = 0          // подавление цветного отсвета фона на краях предмета, 0…1
+    var despill: Double = 0.10       // подавление цветного отсвета фона на краях предмета, 0…1
     var shrink: Int = 0              // сжатие края, пиксели
     var feather: Double = 0          // растушёвка края, пиксели
     var showMask: Bool = false       // показать маску: белое остаётся, чёрное вырезано
@@ -551,22 +551,36 @@ enum MontageRender {
         var srcSpan: Double
     }
 
+    /// Клип, поверх которого идёт переход: на той же дорожке, а если там никого нет — на другой дорожке видео или картинка,
+    /// которая началась раньше и закончилась внутри этого клипа (переход идёт по всему их нахлёсту)
+    private static func transitionPrev(_ c: MClip, among all: [MClip]) -> MClip? {
+        if let p = all.filter({ $0.track == c.track && $0.isVisual && $0.id != c.id && $0.start < c.start && $0.end > c.start + 0.001 })
+            .max(by: { $0.start < $1.start }) { return p }
+        guard c.kind == .video || c.kind == .image else { return nil }
+        return all.filter { $0.id != c.id && $0.track != c.track && ($0.kind == .video || $0.kind == .image)
+                && $0.start < c.start - 0.001 && $0.end > c.start + 0.05 && $0.end <= c.end + 0.001 }
+            .max(by: { $0.end < $1.end })
+    }
+
     /// Переход в начале клипа: тип, длительность и клип, поверх которого он идёт (если есть)
-    private static func transitionIn(_ c: MClip, among same: [MClip]) -> (type: MTransition, d: Double, prev: MClip?)? {
+    private static func transitionIn(_ c: MClip, among all: [MClip]) -> (type: MTransition, d: Double, prev: MClip?)? {
         guard c.isVisual, c.transition != .none else { return nil }
-        let prev = same.filter { $0.id != c.id && $0.start < c.start && $0.end > c.start + 0.001 }
-            .max { $0.start < $1.start }
+        let prev = transitionPrev(c, among: all)
         let d: Double
         if let p = prev { d = min(3.0, min(p.end, c.end) - c.start) } else { d = min(c.transitionDur ?? 0.6, c.duration / 2) }
         guard d >= 0.05 else { return nil }
         return (c.transition, d, prev)
     }
 
-    /// Следующий клип на той же дорожке, который перекрывает конец этого и имеет переход
-    private static func transitionOut(_ c: MClip, among same: [MClip]) -> (next: MClip, type: MTransition, d: Double)? {
-        let nexts = same.filter { $0.id != c.id && $0.start > c.start && $0.start < c.end - 0.001 && $0.transition != .none && $0.isVisual }
-        guard let b = nexts.min(by: { $0.start < $1.start }), let tr = transitionIn(b, among: same), tr.prev?.id == c.id else { return nil }
-        return (b, tr.type, tr.d)
+    /// Следующий клип, который перекрывает конец этого и имеет переход
+    private static func transitionOut(_ c: MClip, among all: [MClip]) -> (next: MClip, type: MTransition, d: Double)? {
+        let nexts = all.filter { $0.id != c.id && $0.start > c.start && $0.start < c.end - 0.001 && $0.transition != .none && $0.isVisual }
+        let hits = nexts.compactMap { b -> (MClip, (type: MTransition, d: Double, prev: MClip?))? in
+            guard let tr = transitionIn(b, among: all), tr.prev?.id == c.id else { return nil }
+            return (b, tr)
+        }
+        guard let h = hits.min(by: { $0.0.start < $1.0.start }) else { return nil }
+        return (h.0, h.1.type, h.1.d)
     }
 
     static func plan(_ project: MProject, tools t: FFTools, from t0: Double, to t1: Double, mode: Mode, tempDir: URL) throws -> Plan {
@@ -604,7 +618,12 @@ enum MontageRender {
         var inputs: [String] = []
         var inputCount = 0
         var temps: [URL] = []
-        let sorted = project.clips.sorted { ($0.track, $0.start) < ($1.track, $1.start) }
+        // порядок наложения: по дорожкам снизу вверх; клип, у которого переход идёт поверх клипа с дорожки выше, рисуется сразу после того клипа
+        func drawKey(_ c: MClip) -> (Int, Double, Int) {
+            if c.transition != .none, let p = transitionPrev(c, among: project.clips), p.track > c.track { return (p.track, p.start, 1) }
+            return (c.track, c.start, 0)
+        }
+        let sorted = project.clips.sorted { drawKey($0) < drawKey($1) }
         for c in sorted where c.end > a + 0.001 && c.start < b - 0.001 {
             let cs = max(c.start, a), ce = min(c.end, b)
             var v = VC(c: c, index: -1, s: cs - a, e: ce - a, cs: cs,
@@ -644,7 +663,6 @@ enum MontageRender {
             let toneMap = "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
             for v in vcs where v.c.isVisual {
                 let c = v.c
-                let same = project.clips.filter { $0.track == c.track && $0.isVisual }
                 step += 1
                 let next = "o\(step)"
                 if c.kind == .title {
@@ -898,7 +916,7 @@ enum MontageRender {
                 if startsHere && c.fadeIn > 0.01 {
                     filters.append("fade=t=in:st=0:d=\(n(min(c.fadeIn, dur))):alpha=1")
                 }
-                if let tin = transitionIn(c, among: same), startsHere {
+                if let tin = transitionIn(c, among: project.clips), startsHere {
                     let d = min(tin.d, dur)
                     switch tin.type {
                     case .dissolve:
@@ -931,7 +949,7 @@ enum MontageRender {
                         if let sd = tin.type.side { slideIn = (v.s, d, sd.dx, sd.dy, tin.type.pushes) }
                     }
                 }
-                if let tout = transitionOut(c, among: same) {
+                if let tout = transitionOut(c, among: project.clips) {
                     let bs = tout.next.start - a
                     let d = tout.d
                     switch tout.type {
@@ -1029,7 +1047,6 @@ enum MontageRender {
                 let c = v.c
                 let tn = MTracks.name(c.track)
                 if soloSet.isEmpty ? muteSet.contains(tn) : !soloSet.contains(tn) { continue }
-                let same = project.clips.filter { $0.track == c.track && $0.isVisual }
                 var af: [String] = c.isRev ? ["asetpts=PTS-STARTPTS", "areverse", "asetpts=PTS-STARTPTS"] : ["asetpts=PTS-STARTPTS"]
                 af += tempoChain(c.speed)
                 if let vx = c.voice, vx.isActive {
@@ -1067,10 +1084,10 @@ enum MontageRender {
                 let dur = v.e - v.s
                 let startsHere = c.start >= a - 0.0001
                 if startsHere && c.fadeIn > 0.01 { af.append("afade=t=in:st=0:d=\(n(min(c.fadeIn, dur)))") }
-                if startsHere, let tin = transitionIn(c, among: same), tin.prev != nil {
+                if startsHere, let tin = transitionIn(c, among: project.clips), tin.prev != nil {
                     af.append("afade=t=in:st=0:d=\(n(min(tin.d, dur)))")
                 }
-                if let tout = transitionOut(c, among: same) {
+                if let tout = transitionOut(c, among: project.clips) {
                     af.append("afade=t=out:st=\(n(max(0, tout.next.start - v.cs))):d=\(n(tout.d))")
                 }
                 if c.fadeOut > 0.01 {
@@ -1135,9 +1152,10 @@ enum MontageRender {
             args += ["-map", "[vout]"]
             if haveAudio { args += ["-map", "[aout]"] }
             args += ["-ss", n(skip), "-t", n(b - t0),
-                     "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30", "-pix_fmt", "yuv420p"]
-            args += haveAudio ? ["-c:a", "aac", "-b:a", "128k"] : ["-an"]
-            args += ["-movflags", "+faststart", "-progress", "pipe:1", "-nostats", "-loglevel", "error", "-f", "mp4", "__OUTPUT__"]
+                     "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30", "-pix_fmt", "yuv420p", "-r", "\(fps)"]
+            // звук без сжатия: у AAC в начале и конце каждого куска есть «подушка», которая даёт щелчок или паузу на стыке кусков
+            args += haveAudio ? ["-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2"] : ["-an"]
+            args += ["-movflags", "+faststart", "-progress", "pipe:1", "-nostats", "-loglevel", "error", "-f", "mov", "__OUTPUT__"]
             return Plan(args: args, duration: b - t0, temp: temps)
         }
         // вывод
@@ -2688,6 +2706,57 @@ final class MontageModel: ObservableObject {
         selection = x.id; extra = []
     }
 
+    // MARK: переход на стыке клипов одной дорожки
+    /// Предыдущий клип на той же дорожке, стоящий встык (без нахлёста)
+    func abutPrevious(of c: MClip) -> MClip? {
+        project.clips.filter { $0.id != c.id && $0.track == c.track && $0.isVisual && abs($0.end - c.start) < 0.05 }.max(by: { $0.end < $1.end })
+    }
+
+    /// Нахлёст с предыдущим клипом, если он уже есть
+    func overlapWithPrevious(of c: MClip) -> Double {
+        let p = project.clips.filter { $0.id != c.id && $0.track == c.track && $0.isVisual && $0.start < c.start && $0.end > c.start + 0.05 }.max(by: { $0.start < $1.start })
+        return p.map { min($0.end, c.end) - c.start } ?? 0
+    }
+
+    /// Делает переход на стыке: клип заходит на предыдущий на dur секунд.
+    /// pullBack — второй клип и всё правее сдвигаются влево (проект становится короче); иначе предыдущий клип удлиняется за счёт запаса в файле
+    func makeJunction(_ id: UUID, pullBack: Bool) {
+        guard let c = clip(id), let p = abutPrevious(of: c), c.transition != .none else { return }
+        let d = min(3.0, c.transitionDur ?? 0.6, p.duration - 0.1, c.duration / 2)
+        guard d >= 0.1 else { message = T("Клипы слишком короткие для такого перехода"); return }
+        if pullBack {
+            checkpoint()
+            var g = group(of: c.id)
+            if !g.contains(where: { $0.id == c.id }) { g.append(c) }
+            let tracks = Set(g.map { $0.track })
+            let from = c.start
+            for i in project.clips.indices where tracks.contains(project.clips[i].track) && project.clips[i].start >= from - 0.001 {
+                project.clips[i].start = max(0, project.clips[i].start - d)
+            }
+        } else {
+            // предыдущий клип (и его звук из того же файла) тянется вперёд на запасе файла
+            let mates = group(of: p.id).filter { $0.id == p.id || ($0.path == p.path && abs($0.end - p.end) < 0.02 && $0.kind != .title) }
+            for m in mates {
+                guard let i = project.clips.firstIndex(where: { $0.id == m.id }) else { continue }
+                let need = d * m.speed
+                if m.kind == .image { continue }
+                if m.isRev {
+                    if project.clips[i].inPoint - need < -0.001 { message = T("У предыдущего клипа нет запаса в файле — выберите «Сдвинуть назад»"); return }
+                } else if m.srcDuration > 0 && m.outPoint + need > m.srcDuration + 0.001 {
+                    message = T("У предыдущего клипа нет запаса в файле — выберите «Сдвинуть назад»"); return
+                }
+            }
+            checkpoint()
+            for m in mates {
+                guard let i = project.clips.firstIndex(where: { $0.id == m.id }) else { continue }
+                if m.kind == .image { project.clips[i].outPoint += d }
+                else if m.isRev { project.clips[i].inPoint -= d * m.speed }
+                else { project.clips[i].outPoint += d * m.speed }
+                project.clips[i].fadeOut = 0
+            }
+        }
+    }
+
     /// Убирает стоп-кадр: то, что правее, сдвигается назад, а разрезанные им половинки клипа склеиваются обратно
     func removeFreeze(_ id: UUID) {
         guard let f = clip(id), f.freeze == true else { return }
@@ -3198,7 +3267,18 @@ final class MontageModel: ObservableObject {
             let lowest = p.clips.filter { moving.contains($0.id) }.map { $0.start }.min() ?? 0
             want = max(start, c.start - lowest)
         }
-        if dT == 0, let x = p.clips.first(where: { !moving.contains($0.id) && $0.track == tr && $0.start < want - 0.001 && $0.end > want + 0.001 }) {
+        // клип с переходом можно задвинуть на предыдущий клип этой дорожки, но не глубже длины перехода: нахлёст и есть переход;
+        // дальше он просто упирается и не отскакивает
+        var allowPrev: UUID?
+        if dT == 0, c.transition != .none, c.isVisual {
+            let dMax = min(3.0, c.transitionDur ?? 0.6, c.duration / 2)
+            if let a = p.clips.first(where: { !moving.contains($0.id) && $0.track == tr && $0.isVisual && $0.start < c.start - 0.001
+                && $0.start < want - 0.001 && $0.end > want + 0.001 && $0.duration - dMax >= 0.1 }) {
+                want = max(want, a.end - dMax)
+                allowPrev = a.id
+            }
+        }
+        if dT == 0, allowPrev == nil, let x = p.clips.first(where: { !moving.contains($0.id) && $0.track == tr && $0.start < want - 0.001 && $0.end > want + 0.001 }) {
             want = want < x.start + (x.end - x.start) / 2 ? x.start : x.end
         }
         let delta = want - c.start
@@ -3238,7 +3318,7 @@ final class MontageModel: ObservableObject {
         for t in Set(p.clips.filter { moving.contains($0.id) }.map { $0.track }) {
             let mem = p.clips.filter { moving.contains($0.id) && $0.track == t }
             guard let lo = mem.map({ $0.start }).min(), let hi = mem.map({ $0.end }).max() else { continue }
-            let rest = p.clips.filter { !moving.contains($0.id) && $0.track == t }.sorted { $0.start < $1.start }
+            let rest = p.clips.filter { !moving.contains($0.id) && $0.track == t && $0.id != allowPrev }.sorted { $0.start < $1.start }
             guard let first = rest.first(where: { $0.start < hi - 0.001 && $0.end > lo + 0.001 }) else { continue }
             let shift = hi - first.start
             for k in p.clips.indices where !moving.contains(p.clips[k].id) && p.clips[k].track == t && p.clips[k].start >= first.start - 0.001 {
@@ -3259,7 +3339,12 @@ final class MontageModel: ObservableObject {
             }
             var cursor = -Double.infinity
             for k in idx {
-                if !moving.contains(p.clips[k].id) && p.clips[k].start < cursor - 0.001 { p.clips[k].start = cursor }
+                if !moving.contains(p.clips[k].id) && p.clips[k].start < cursor - 0.001 {
+                    // нахлёст, который держит переход клипа (не глубже его длины), остаётся: его не выталкивает ни перенос соседей, ни раздвижка
+                    let q = p.clips[k]
+                    let keep = q.isVisual && q.transition != .none && cursor - q.start <= min(3.0, q.transitionDur ?? 0.6, q.duration / 2) + 0.001
+                    if !keep { p.clips[k].start = cursor }
+                }
                 cursor = max(cursor, p.clips[k].end)
             }
         }
@@ -3389,6 +3474,7 @@ final class MontageModel: ObservableObject {
         p.media = p.media.filter { used.contains($0.path) }.map { var m = $0; m.bookmark = nil; return m }     // список библиотеки на сборку не влияет
         let e = JSONEncoder(); e.outputFormatting = .sortedKeys
         var h = SHA256()
+        h.update(data: Data("fmt2-pcm".utf8))          // формат кусков: прежние куски (со сжатым звуком) пересоберутся
         h.update(data: (try? e.encode(p)) ?? Data(UUID().uuidString.utf8))
         // исходные файлы: если файл заменили, отпечаток меняется и старый кусок не используется
         for path in used.sorted() {
@@ -3454,6 +3540,32 @@ final class MontageModel: ObservableObject {
         savePreviewIndex()
     }
 
+    /// Предсборка просмотра: сколько кусков сетки уже собрано (для индикатора в списке файлов)
+    /// Собирать куски впрок и во время воспроизведения (по умолчанию да; выключить, если на слабом Маке просмотр подтормаживает)
+    static var prepWhilePlaying: Bool { UserDefaults.standard.object(forKey: "montagePrepWhilePlaying") as? Bool ?? true }
+    @Published var prepDone = 0
+    @Published var prepTotal = 0
+    @Published var prepBusy = false
+
+    func refreshPrepStatus() {
+        let vTotal = total
+        guard vTotal >= 0.2, !project.clips.isEmpty else { if prepTotal != 0 { prepTotal = 0; prepDone = 0 }; return }
+        let vp = viewProject
+        let grid = Int((vTotal / Self.chunkLen).rounded(.up))
+        var done = 0, all = 0
+        for i in 0..<grid {
+            let from = Double(i) * Self.chunkLen, to = min(vTotal, from + Self.chunkLen)
+            guard to - from > 0.1 else { continue }
+            all += 1
+            let key = chunkKey(vp, from, to)
+            if previewCache.contains(where: { $0.key == key && FileManager.default.fileExists(atPath: $0.url.path) }) { done += 1 }
+        }
+        let busy = !chunkBuilding.isEmpty || prepRunning
+        if done != prepDone { prepDone = done }
+        if all != prepTotal { prepTotal = all }
+        if busy != prepBusy { prepBusy = busy }
+    }
+
     private var prepWork: DispatchWorkItem?
     private var prepRunning = false
     private var prepFailed = Set<String>()
@@ -3469,7 +3581,9 @@ final class MontageModel: ObservableObject {
 
     private func prepNext() {
         guard ToolsManager.shared.tools != nil, total >= 0.2, !prepRunning else { return }
-        guard scrubTime == nil, rendering == nil, exporting == nil, chunkBuilding.isEmpty else { schedulePrep(delay: 3); return }   // занято — попробуем позже
+        refreshPrepStatus()
+        // пока играет просмотр, лишнего впрок не собираем (нужные следующие куски плеер запрашивает сам): процессор нужен воспроизведению
+        guard scrubTime == nil, rendering == nil, exporting == nil, chunkBuilding.isEmpty, !(playerURL != nil && isPlaying && !Self.prepWhilePlaying) else { schedulePrep(delay: 3); return }   // занято — попробуем позже
         let vp = viewProject
         let vTotal = total
         let grid = Int((vTotal / Self.chunkLen).rounded(.up))
@@ -3499,14 +3613,20 @@ final class MontageModel: ObservableObject {
         if foreground { rendering = 0; stopRequested = false } else if rendering != nil { completion(nil, nil); return }
         chunkBuilding[key] = [completion]
         let dir = Self.projectDir
-        let out = Self.cacheDir.appendingPathComponent("pv-" + key.replacingOccurrences(of: "@", with: "_").replacingOccurrences(of: ".", with: "p") + ".mp4")
+        let out = Self.cacheDir.appendingPathComponent("pv-" + key.replacingOccurrences(of: "@", with: "_").replacingOccurrences(of: ".", with: "p") + ".mov")
         DispatchQueue.global(qos: foreground ? .userInitiated : .utility).async {
             var failure: String?
             do {
                 var plan = try MontageRender.plan(vp, tools: t, from: from, to: to, mode: .preview(width: 640), tempDir: dir)
                 plan.args = plan.args.map { $0 == "__OUTPUT__" ? out.path : $0 }
+                if !foreground, let i = plan.args.lastIndex(of: out.path) {
+                    // фоновая сборка не должна отнимать у воспроизведения все ядра: иначе кадры и звук идут рывками (особенно на переходах)
+                    plan.args.insert(contentsOf: ["-threads", "2"], at: i)
+                    plan.args.insert(contentsOf: ["-filter_complex_threads", "2"], at: 1)
+                }
                 let r = FFmpegRunner.run(t.ffmpeg, args: plan.args, duration: plan.duration,
                                          register: { if foreground { self.setProcess($0) } },
+                                         lowPriority: !foreground,
                                          progress: { v in if foreground { DispatchQueue.main.async { self.rendering = v } } })
                 plan.cleanup()
                 if r.status != 0 { failure = r.error ?? T("Не удалось собрать просмотр") }
@@ -3527,6 +3647,7 @@ final class MontageModel: ObservableObject {
                 self.previewCache.removeAll { $0.key == key }
                 self.previewCache.append((key: key, from: from, len: to - from, url: out))
                 self.trimPreviewCache()
+                self.refreshPrepStatus()
                 waiters.forEach { $0(out, nil) }
             }
         }
@@ -3672,6 +3793,19 @@ final class MontageModel: ObservableObject {
         buildChunk(vp, from: span.from, to: span.to, foreground: false) { url, _ in
             if let u = url { done(u, span.from, span.to - span.from) } else { failed?() }
         }
+    }
+
+    /// Уже собранные подряд идущие куски после времени time (ничего не собирает): плеер склеивает их в один элемент без стыков
+    func cachedRun(after time: Double, maxSpan: Double) -> [(url: URL, from: Double, len: Double)] {
+        let vp = viewProject
+        var out: [(url: URL, from: Double, len: Double)] = []
+        var t = time
+        while t - time < maxSpan, let span = chunkSpan(vp, at: t + 0.01), abs(span.from - t) < 0.02 || out.isEmpty,
+              let hit = cachedChunk(chunkKey(vp, span.from, span.to)) {
+            out.append((hit.url, span.from, span.to - span.from))
+            t = span.to
+        }
+        return out
     }
 
     /// Скрывает просмотр; собранный отрезок остаётся в кеше и пригодится, если проект не меняли
