@@ -299,11 +299,13 @@ final class MGradeWindow: NSObject, NSWindowDelegate {
             w.makeKeyAndOrderFront(nil)
             return
         }
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 720),
+        // по умолчанию — узкое высокое окно: первичная коррекция, колёса и кривые в одной колонке (ширина ряда ползунков — 340 pt и больше)
+        let maxH = (NSScreen.main?.visibleFrame.height ?? 900) - 60
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 370, height: min(752, maxH)),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         w.title = T("Цветокоррекция")
         w.contentView = NSHostingView(rootView: MGradeView(m: m))
-        w.minSize = NSSize(width: 560, height: 480)
+        w.minSize = NSSize(width: 340, height: 480)
         w.isReleasedWhenClosed = false
         w.level = .floating
         w.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]

@@ -392,6 +392,10 @@ struct MClip: Identifiable, Codable, Equatable {
     var flipV: Bool? = nil        // зеркально сверху вниз
     var reversed: Bool? = nil     // клип играется задом наперёд в своих границах (обрезка и место на столе те же)
     var keying: MKeying? = nil    // настройки вырезания фона по цвету; действуют, только если keying.on
+    var outline: Double? = nil    // контур букв титра: толщина в долях размера текста (nil — без контура)
+    var outlineColor: String? = nil   // цвет контура титра
+    var boxColor: String? = nil   // плашка под текстом титра (цвет ffmpeg, например 0xC8102E@0.9); nil — без плашки
+    var linearKeys: Bool? = nil   // движение титра по ключам с постоянной скоростью, без замедления у ключей (бегущая строка, прокрутка)
 
     var animVol: Bool { keys?.contains { $0.vol != nil } == true }
     var animBri: Bool { kind != .title && keys?.contains { $0.bri != nil } == true }
@@ -805,8 +809,8 @@ enum MontageRender {
                     if !titleKeys.isEmpty {
                         let o = c.start - a
                         let lt = o >= 0 ? "(t-\(n(o)))" : "(t+\(n(-o)))"
-                        x = "\(24 * ss)+(w-text_w-\(48 * ss))*" + keyExpr(titleKeys, local: lt, ease: true) { $0.x }
-                        y = "\(24 * ss)+(h-text_h-\(48 * ss))*" + keyExpr(titleKeys, local: lt, ease: true) { $0.y }
+                        x = "\(24 * ss)+(w-text_w-\(48 * ss))*" + keyExpr(titleKeys, local: lt, ease: c.linearKeys != true) { $0.x }
+                        y = "\(24 * ss)+(h-text_h-\(48 * ss))*" + keyExpr(titleKeys, local: lt, ease: c.linearKeys != true) { $0.y }
                     }
                     var alpha = ""
                     let fi = min(c.fadeIn, c.duration / 2), fo = min(c.fadeOut, c.duration / 2)
@@ -823,11 +827,20 @@ enum MontageRender {
                     if c.animSize, let ks = c.keys {
                         let o = c.start - a
                         let lt = o >= 0 ? "(t-\(n(o)))" : "(t+\(n(-o)))"
-                        sizeStr = "'max(\(8 * ss),(\(keyExpr(ks, local: lt, ease: true) { $0.tsize ?? c.textSize }))*\(H * ss))'"
+                        sizeStr = "'max(\(8 * ss),(\(keyExpr(ks, local: lt, ease: c.linearKeys != true) { $0.tsize ?? c.textSize }))*\(H * ss))'"
                     }
                     let shadow = c.shadow == false ? "" : ":shadowcolor=black@0.7:shadowx=\(2 * ss):shadowy=\(2 * ss)"
                     let align = c.textAlign == 1 ? ":text_align=center" : (c.textAlign == 2 ? ":text_align=right" : "")
-                    let draw = "drawtext=fontfile='\(font)':textfile='\(file.path)':fontsize=\(sizeStr):fontcolor=\(c.textColor)\(shadow)\(align):x='\(x)':y='\(y)'\(alpha)"
+                    // контур и плашка (художественные титры из библиотеки)
+                    var extra = ""
+                    if let ow = c.outline, ow > 0 {
+                        let bw = max(1, Int((Double(H) * c.textSize * Double(ss) * ow).rounded()))
+                        extra += ":borderw=\(bw):bordercolor=\(mtSafeFFColor(c.outlineColor ?? "black"))"
+                    }
+                    if let bc = c.boxColor {
+                        extra += ":box=1:boxcolor=\(mtSafeFFColor(bc)):boxborderw=\(max(1, Int(Double(H) * c.textSize * Double(ss) * 0.25)))"
+                    }
+                    let draw = "drawtext=fontfile='\(font)':textfile='\(file.path)':fontsize=\(sizeStr):fontcolor=\(c.textColor)\(shadow)\(extra)\(align):x='\(x)':y='\(y)'\(alpha)"
                     if rotated {
                         // повёрнутый титр: текст рисуется по центру крупного прозрачного холста, холст поворачивается вокруг центра,
                         // а потом накладывается так, чтобы центр текста встал на своё место
@@ -836,14 +849,14 @@ enum MontageRender {
                         let model = MontageModel.shared
                         let ref = model.titleTextSize(c, size: 0.1)
                         let aw = Double(ref.width) / 0.1, ah = Double(ref.height) / 0.1
-                        let szE = c.animSize ? keyExpr(titleKeys, local: lt, ease: true) { $0.tsize ?? c.textSize } : n(c.textSize)
-                        let fxE = titleKeys.isEmpty ? n(c.tx ?? Double(c.textPos % 3) / 2) : keyExpr(titleKeys, local: lt, ease: true) { $0.x }
-                        let fyE = titleKeys.isEmpty ? n(c.ty ?? Double(c.textPos / 3) / 2) : keyExpr(titleKeys, local: lt, ease: true) { $0.y }
+                        let szE = c.animSize ? keyExpr(titleKeys, local: lt, ease: c.linearKeys != true) { $0.tsize ?? c.textSize } : n(c.textSize)
+                        let fxE = titleKeys.isEmpty ? n(c.tx ?? Double(c.textPos % 3) / 2) : keyExpr(titleKeys, local: lt, ease: c.linearKeys != true) { $0.x }
+                        let fyE = titleKeys.isEmpty ? n(c.ty ?? Double(c.textPos / 3) / 2) : keyExpr(titleKeys, local: lt, ease: c.linearKeys != true) { $0.y }
                         let wE = "(\(n(aw))*(\(szE)))", hE = "(\(n(ah))*(\(szE)))"
                         let cxE = "(24+(\(W)-\(wE)-48)*(\(fxE))+\(wE)/2)"
                         let cyE = "(24+(\(H)-\(hE)-48)*(\(fyE))+\(hE)/2)"
-                        let angE = c.animAng ? "((\(keyExpr(titleKeys, local: lt, ease: true) { $0.ang ?? 0 }))*PI/180)" : n((c.angle ?? 0) * Double.pi / 180)
-                        let drawC = "drawtext=fontfile='\(font)':textfile='\(file.path)':fontsize=\(sizeStr):fontcolor=\(c.textColor)\(shadow)\(align):x='(w-text_w)/2':y='(h-text_h)/2'\(alpha)"
+                        let angE = c.animAng ? "((\(keyExpr(titleKeys, local: lt, ease: c.linearKeys != true) { $0.ang ?? 0 }))*PI/180)" : n((c.angle ?? 0) * Double.pi / 180)
+                        let drawC = "drawtext=fontfile='\(font)':textfile='\(file.path)':fontsize=\(sizeStr):fontcolor=\(c.textColor)\(shadow)\(extra)\(align):x='(w-text_w)/2':y='(h-text_h)/2'\(alpha)"
                         parts.append("color=c=black@0:s=\(W * ss)x\(H * ss):r=\(fps):d=\(n(D)),format=rgba,\(drawC),rotate=a='\(angE)':ow=iw:oh=ih:c=none,scale=\(W):\(H):flags=area[tt\(step)]")
                         parts.append("[\(cur)][tt\(step)]overlay=x='\(cxE)-\(W)/2':y='\(cyE)-\(H)/2':eval=frame:eof_action=pass:enable='gte(t,\(n(v.s)))*lt(t,\(n(v.e)))'[\(next)]")
                     } else if ss > 1 {
@@ -1501,7 +1514,7 @@ final class MontageModel: ObservableObject {
 
     /// Доворот клипа на маркере: у клипа с ключами — значение ключа под маркером (ключ создаётся, если его нет), иначе — обычный угол
     func angleAt(_ c: MClip) -> Double {
-        if let ks = c.keys, !ks.isEmpty { return c.animAng ? mkInterp(ks, keyLocal(c), ease: true) { $0.ang ?? 0 } : 0 }
+        if let ks = c.keys, !ks.isEmpty { return c.animAng ? mkInterp(ks, keyLocal(c), ease: c.linearKeys != true) { $0.ang ?? 0 } : 0 }
         return c.angle ?? 0
     }
 
@@ -1888,8 +1901,8 @@ final class MontageModel: ObservableObject {
     func titleState(_ c: MClip, local: Double) -> (fx: Double, fy: Double, size: Double) {
         let ks = c.keys ?? []
         if !ks.isEmpty {
-            return (mkInterp(ks, local, ease: true) { $0.x }, mkInterp(ks, local, ease: true) { $0.y },
-                    c.animSize ? mkInterp(ks, local, ease: true) { $0.tsize ?? c.textSize } : c.textSize)
+            return (mkInterp(ks, local, ease: c.linearKeys != true) { $0.x }, mkInterp(ks, local, ease: c.linearKeys != true) { $0.y },
+                    c.animSize ? mkInterp(ks, local, ease: c.linearKeys != true) { $0.tsize ?? c.textSize } : c.textSize)
         }
         return (c.tx ?? Double(c.textPos % 3) / 2, c.ty ?? Double(c.textPos / 3) / 2, c.textSize)
     }
@@ -1973,14 +1986,14 @@ final class MontageModel: ObservableObject {
         let ks = c.keys ?? []
         if c.kind == .title {
             if !ks.isEmpty {
-                k.x = mkInterp(ks, local, ease: true) { $0.x }
-                k.y = mkInterp(ks, local, ease: true) { $0.y }
+                k.x = mkInterp(ks, local, ease: c.linearKeys != true) { $0.x }
+                k.y = mkInterp(ks, local, ease: c.linearKeys != true) { $0.y }
             } else {
                 k.x = c.tx ?? Double(c.textPos % 3) / 2
                 k.y = c.ty ?? Double(c.textPos / 3) / 2
             }
-            k.tsize = c.animSize ? mkInterp(ks, local, ease: true) { $0.tsize ?? c.textSize } : c.textSize
-            k.ang = c.animAng ? mkInterp(ks, local, ease: true) { $0.ang ?? 0 } : (ks.isEmpty ? c.angle : nil)
+            k.tsize = c.animSize ? mkInterp(ks, local, ease: c.linearKeys != true) { $0.tsize ?? c.textSize } : c.textSize
+            k.ang = c.animAng ? mkInterp(ks, local, ease: c.linearKeys != true) { $0.ang ?? 0 } : (ks.isEmpty ? c.angle : nil)
         } else if c.kind == .video || c.kind == .image {
             var tmp = c
             tmp.keys = ks
@@ -2211,14 +2224,15 @@ final class MontageModel: ObservableObject {
                 c.opacity = o < 0.999 ? o : nil
             }
             if c.kind == .title, !ks.isEmpty {
-                let x = mkInterp(ks, local, ease: true) { $0.x }
-                let y = mkInterp(ks, local, ease: true) { $0.y }
+                let x = mkInterp(ks, local, ease: c.linearKeys != true) { $0.x }
+                let y = mkInterp(ks, local, ease: c.linearKeys != true) { $0.y }
                 c.textPos = min(2, Int((y * 2).rounded())) * 3 + min(2, Int((x * 2).rounded()))
                 c.tx = x; c.ty = y
-                if c.animSize { c.textSize = mkInterp(ks, local, ease: true) { $0.tsize ?? c.textSize } }
+                if c.animSize { c.textSize = mkInterp(ks, local, ease: c.linearKeys != true) { $0.tsize ?? c.textSize } }
             }
             c.keys = nil
             c.keyEase = nil
+            c.linearKeys = nil
         }
     }
 
@@ -2866,13 +2880,47 @@ final class MontageModel: ObservableObject {
         c.outPoint = 4
         c.fadeIn = 0.4; c.fadeOut = 0.4
         // титры — на самую верхнюю свободную дорожку видео
-        c.track = MTracks.videoTracks.reversed().first { tr in
+        guard let tr = MTracks.videoTracks.reversed().first(where: { tr in
             !project.clips.contains(where: { $0.track == tr && $0.start < t0 + 4 - 0.01 && $0.end > t0 + 0.01 })
-        } ?? MTracks.video - 1
-        if let s0 = settle(c.start, dur: c.duration, track: c.track, id: c.id) { c.start = s0 }
+        }) else { message = T("Дорожка занята — титр не добавлен"); return }
+        c.track = tr
         checkpoint()
         project.clips.append(c)
         selection = c.id
+    }
+
+    /// Художественный титр из библиотеки: один клип или два связанных (заголовок и подзаголовок).
+    /// track — дорожка, на которую бросили (если это видеодорожка), иначе берётся самая верхняя свободная
+    func addTitleTemplate(_ tpl: MTitleTemplate, at time: Double? = nil, track: Int? = nil, text: String? = nil, sub: String? = nil) {
+        let t0 = max(0, time ?? playhead)
+        let made = tpl.makeClips(text: text, sub: sub, frame: CGSize(width: CGFloat(project.width), height: CGFloat(project.height)))
+        guard !made.isEmpty else { return }
+        let link: UUID? = made.count > 1 ? UUID() : nil
+        var used = Set<Int>()
+        var placed: [MClip] = []
+        // титр встаёт только на свободное место: если хоть для одного слоя нет свободной дорожки, добавление отменяется целиком
+        for (i, var c) in made.enumerated() {
+            c.start = t0 + c.start
+            c.linkID = link
+            let cs = c.start, ce = c.start + c.duration
+            func free(_ tr: Int) -> Bool {
+                !used.contains(tr) && !project.clips.contains(where: { $0.track == tr && $0.start < ce - 0.01 && $0.end > cs + 0.01 })
+            }
+            if i == 0, let tr = track, MTracks.isVideo(tr) {
+                guard free(tr) else { message = T("Дорожка занята — титр не добавлен"); return }
+                c.track = tr
+            } else {
+                guard let tr = MTracks.videoTracks.reversed().first(where: { free($0) }) else {
+                    message = T("Дорожка занята — титр не добавлен"); return
+                }
+                c.track = tr
+            }
+            used.insert(c.track)
+            placed.append(c)
+        }
+        checkpoint()
+        project.clips.append(contentsOf: placed)
+        selection = placed[0].id
     }
 
     func split() {
@@ -3389,6 +3437,7 @@ final class MontageModel: ObservableObject {
         if s.kind == .title, t.kind == .title {
             t.textSize = s.textSize; t.textColor = s.textColor; t.textPos = s.textPos; t.tx = s.tx; t.ty = s.ty; t.fontName = s.fontName
             t.bold = s.bold; t.italic = s.italic; t.shadow = s.shadow; t.textAlign = s.textAlign; t.angle = s.angle
+            t.outline = s.outline; t.outlineColor = s.outlineColor; t.boxColor = s.boxColor
             t.fadeIn = s.fadeIn; t.fadeOut = s.fadeOut
         }
     }
@@ -3610,38 +3659,49 @@ final class MontageModel: ObservableObject {
         // клип с переходом можно задвинуть на предыдущий клип этой дорожки, но не глубже длины перехода: нахлёст и есть переход;
         // дальше он просто упирается и не отскакивает
         var allowPrev: UUID?
-        if dT == 0, c.transition != .none, c.isVisual {
-            let dMax = min(3.0, c.transitionDur ?? 0.6, c.duration / 2)
-            if let a = p.clips.first(where: { !moving.contains($0.id) && $0.track == tr && $0.isVisual && $0.start < c.start - 0.001
-                && $0.start < want - 0.001 && $0.end > want + 0.001 && $0.duration - dMax >= 0.1 }) {
-                want = max(want, a.end - dMax)
-                allowPrev = a.id
-            }
-        }
-        if dT == 0, allowPrev == nil, let x = p.clips.first(where: { !moving.contains($0.id) && $0.track == tr && $0.start < want - 0.001 && $0.end > want + 0.001 }) {
-            want = want < x.start + (x.end - x.start) / 2 ? x.start : x.end
-        }
-        // прилипание: клип притягивается к первому препятствию слева — к концу ближайшего клипа дорожки или к её началу;
-        // если у клипа включён переход, он заезжает на левый клип на длину перехода. Без прилипания клип остаётся там, куда его поставили
-        if snap {
-            let left = p.clips.filter { !moving.contains($0.id) && $0.track == tr && $0.start < want - 0.001 }.max(by: { $0.start < $1.start })
-            if let l = left {
-                var target = l.end
-                if c.isVisual && c.transition != .none && l.isVisual {
-                    let d = min(3.0, c.transitionDur ?? 0.6, l.duration - 0.1, c.duration / 2)
-                    if d >= 0.1 { target = l.end - d }
+        let want0 = want
+        // Нахлёст на левый клип (переход) возможен, только если он помещается у всех двигаемых клипов: если связанный звук
+        // наехал бы на соседний звук, нахлёст отключается и клип ведёт себя как без перехода — просто упирается в соседа
+        func place(useTr: Bool) {
+            want = want0
+            allowPrev = nil
+            if useTr, dT == 0, c.transition != .none, c.isVisual {
+                let dMax = min(3.0, c.transitionDur ?? 0.6, c.duration / 2)
+                if let a = p.clips.first(where: { !moving.contains($0.id) && $0.track == tr && $0.isVisual && $0.start < c.start - 0.001
+                    && $0.start < want - 0.001 && $0.end > want + 0.001 && $0.duration - dMax >= 0.1 }) {
+                    want = max(want, a.end - dMax)
+                    allowPrev = a.id
                 }
-                want = max(0, target)
-            } else {
-                want = 0
             }
+            if dT == 0, allowPrev == nil, let x = p.clips.first(where: { !moving.contains($0.id) && $0.track == tr && $0.start < want - 0.001 && $0.end > want + 0.001 }) {
+                want = want < x.start + (x.end - x.start) / 2 ? x.start : x.end
+            }
+            // Клип с переходом, поставленный у конца левого соседа (в пределах привязки), сам заезжает на него на длину перехода.
+            // На титры это не действует
+            if useTr, snap, c.kind != .title, c.isVisual, c.transition != .none {
+                let thr = 9.0 / max(pps, 1)
+                if let l = p.clips.filter({ !moving.contains($0.id) && $0.track == tr && $0.isVisual && $0.start < want - 0.001 }).max(by: { $0.start < $1.start }) {
+                    let d = min(3.0, c.transitionDur ?? 0.6, l.duration - 0.1, c.duration / 2)
+                    if d >= 0.1, want >= l.end - d - thr, want <= l.end + thr { want = max(0, l.end - d) }
+                }
+            }
+        }
+        place(useTr: true)
+        if want < want0 - 0.0005 || allowPrev != nil {
+            let shift = max(0, want) - c.start
+            let clash = p.clips.contains { m in
+                guard moving.contains(m.id), !m.isVisual else { return false }
+                let s = max(0, m.start + shift), e = s + m.duration
+                return p.clips.contains { q in !moving.contains(q.id) && q.track == m.track && !q.isVisual && q.start < e - 0.001 && q.end > s + 0.001 }
+            }
+            if clash { place(useTr: false) }
         }
         // при включённом прилипании клипы, что идут следом, едут за двигаемым влево, пока впереди есть место.
         // Следом едут только клипы дорожки двигаемого клипа, все на одно расстояние; связанные с ними обрабатываются ниже, как раньше
         var delta = want - c.start
         var linkShift: [UUID: Double] = [:]
         var pushed = Set<UUID>()
-        if snap && delta < -0.0005 && dT == 0 {
+        if snap && c.kind != .title && delta < -0.0005 && dT == 0 {
             var follow = Set<UUID>()
             // едут следом только клипы той дорожки, на которой лежит двигаемый клип (все, что правее него)
             if let hi = p.clips.filter({ moving.contains($0.id) && $0.track == c.track }).map({ $0.end }).max() {
@@ -3721,6 +3781,19 @@ final class MontageModel: ObservableObject {
         trimLeftOne(id, to: newStart)
         guard let c = clip(id), c.kind != .title else { return }
         for o in group(of: id) where o.id != id && o.path == c.path && o.kind != .title { trimLeftOne(o.id, to: c.start) }
+    }
+
+    /// Изменение длины нескольких клипов разом (выбранные и связанные, в том числе слои художественного титра): каждый край
+    /// сдвигается на то же время, что у главного клипа; у кого длина кончилась (файл, соседний клип) — тот просто перестаёт
+    func trimMates(_ id: UUID, left: Bool, delta: Double, origs: [MClip]) {
+        guard let c = clip(id) else { return }
+        let linked = Set(group(of: id).map { $0.id })
+        for o in origs {
+            if o.id == id { continue }
+            // видео и его звук из того же файла уже обрезаны вместе с главным клипом
+            if c.kind != .title, o.kind != .title, o.path == c.path, linked.contains(o.id) { continue }
+            if left { trimLeftOne(o.id, to: o.start + delta) } else { trimRightOne(o.id, to: o.end + delta) }
+        }
     }
 
     func trimRight(_ id: UUID, to newEnd: Double) {

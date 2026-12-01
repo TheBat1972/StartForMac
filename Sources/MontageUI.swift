@@ -369,9 +369,12 @@ struct MontageTimelineZone: View {
                         .disabled(m.selection == nil).help(T("Удалить клип (⌫); ⇧⌫ — удалить и сдвинуть остальные"))
                     }
                     MToolGroup {
-                    Button { m.addTitle() } label: { MLabel(T("Титры"), "textformat", .purple) }
-                        .buttonStyle(.borderless)
-                        .help(T("Добавить текстовый титр на место указателя"))
+                    Menu {
+                        Button(T("Обычный титр")) { m.addTitle() }
+                        Button(T("Художественные титры…")) { MontageTitleLibraryController.shared.show() }
+                    } label: { Text(T("Титры")) }
+                        .menuStyle(.borderlessButton).fixedSize().mMenuIcon("textformat", .purple)
+                        .help(T("Обычный титр — текст на месте указателя; «Художественные титры» открывают окно готовых шаблонов, которые можно перетащить на монтажный стол"))
                     }
                     MToolGroup {
                     Menu {
@@ -1945,7 +1948,22 @@ struct MontageDrop: DropDelegate {
         let loc = info.location
         let pps = m.pps
         _ = p.loadObject(ofClass: NSString.self) { obj, _ in
-            guard let s = obj as? NSString, let id = UUID(uuidString: s as String) else { return }
+            guard let s = obj as? NSString else { return }
+            let str = s as String
+            if str.hasPrefix("mtitle:") {
+                // художественный титр из окна библиотеки титров
+                DispatchQueue.main.async {
+                    guard let tpl = MTitleTemplates.byID[String(str.dropFirst(7))] else { return }
+                    let row = min(max(Int((loc.y - rulerH) / rowH), 0), MTracks.count - 1)
+                    let t = max(0, Double(loc.x) / pps)          // на титры прилипание не действует: встают точно куда бросили
+                    let tr = MTracks.order[row]
+                    let st = MTitleLibraryState.shared
+                    m.addTitleTemplate(tpl, at: t, track: MTracks.isVideo(tr) ? tr : nil,
+                                       text: st.text.isEmpty ? nil : st.text, sub: st.sub.isEmpty ? nil : st.sub)
+                }
+                return
+            }
+            guard let id = UUID(uuidString: str) else { return }
             DispatchQueue.main.async {
                 guard let media = m.project.media.first(where: { $0.id == id }) else { return }
                 let row = min(max(Int((loc.y - rulerH) / rowH), 0), MTracks.count - 1)
@@ -2466,6 +2484,7 @@ struct MClipView: View {
     let rulerH: CGFloat
     @State private var orig: MClip?
     @State private var trimOrig: MClip?
+    @State private var trimMates: [MClip] = []
 
     private var color: Color {
         switch clip.kind {
@@ -2516,8 +2535,7 @@ struct MClipView: View {
                 shape.fill(Color.red.opacity(0.35))
                 shape.stroke(Color.red, lineWidth: 2)
             }
-            shape.stroke(selected ? Color.yellow : Color.black.opacity(0.3), lineWidth: selected ? 3 : 1)
-            if selected { shape.stroke(Color.black.opacity(0.5), lineWidth: 1).padding(3) }
+            if !selected { shape.stroke(Color.black.opacity(0.3), lineWidth: 1) }
             if partner { shape.stroke(Color.red, style: StrokeStyle(lineWidth: 3, dash: [6, 3])) }
             if let lc = linkColor, selected || partner {      // красная связь видна только у выбранного клипа и его связанных
                 VStack(spacing: 0) {
@@ -2525,6 +2543,32 @@ struct MClipView: View {
                     Spacer(minLength: 0)
                 }
                 .clipShape(shape)
+            }
+            // выделение — синяя рамка с белой каймой внутри (видна и на светлых, и на тёмных клипах), поверх красного
+            if selected {
+                shape.stroke(Color(red: 0.1, green: 0.42, blue: 1.0), lineWidth: 3)
+                shape.stroke(Color.white.opacity(0.9), lineWidth: 1).padding(3)
+            }
+            // появление и затухание: серый длинный треугольник на соответствующем краю клипа
+            if clip.fadeIn > 0.01 || clip.fadeOut > 0.01 {
+                GeometryReader { g in
+                    let fi = min(CGFloat(clip.fadeIn) * CGFloat(m.pps), g.size.width / 2)
+                    let fo = min(CGFloat(clip.fadeOut) * CGFloat(m.pps), g.size.width / 2)
+                    Path { p in
+                        if clip.fadeIn > 0.01 {
+                            p.move(to: CGPoint(x: 0, y: g.size.height)); p.addLine(to: CGPoint(x: fi, y: g.size.height))
+                            p.addLine(to: CGPoint(x: fi, y: 0)); p.closeSubpath()
+                        }
+                        if clip.fadeOut > 0.01 {
+                            let x0 = g.size.width - fo
+                            p.move(to: CGPoint(x: x0, y: 0)); p.addLine(to: CGPoint(x: x0, y: g.size.height))
+                            p.addLine(to: CGPoint(x: g.size.width, y: g.size.height)); p.closeSubpath()
+                        }
+                    }
+                    .fill(Color.gray.opacity(0.6))
+                }
+                .clipShape(shape)
+                .allowsHitTesting(false)
             }
             if clip.kind != .title {
                 VStack(alignment: .leading, spacing: 0) {
@@ -2625,8 +2669,9 @@ struct MClipView: View {
                     if orig == nil { orig = clip; m.checkpoint(); m.touch(clip.id); m.beginDrag() }
                     guard let o = orig else { return }
                     var ns = max(0, o.start + Double(v.translation.width) / m.pps)
-                    let a = m.snapped(ns, excluding: o.id)
-                    let b = m.snapped(ns + o.duration, excluding: o.id) - o.duration
+                    // прилипание — только для видео, картинок и звука; титры встают точно куда их поставили
+                    let a = o.kind == .title ? ns : m.snapped(ns, excluding: o.id)
+                    let b = o.kind == .title ? ns : m.snapped(ns + o.duration, excluding: o.id) - o.duration
                     // сработавшая привязка (начала или конца клипа); если сработали обе — ближайшая
                     let da = abs(a - ns), db = abs(b - ns)
                     if da > 0.0001 && (db <= 0.0001 || da <= db) { ns = a } else if db > 0.0001 { ns = b }
@@ -2654,14 +2699,20 @@ struct MClipView: View {
             .highPriorityGesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .named("mtl"))
                     .onChanged { v in
-                        if trimOrig == nil { trimOrig = clip; m.checkpoint(); m.extra.removeAll(); m.selection = clip.id }
+                        if trimOrig == nil {
+                            trimOrig = clip; m.checkpoint()
+                            if !m.isSelected(clip.id) { m.extra.removeAll(); m.selection = clip.id }
+                            trimMates = m.expandedSelection().filter { $0.id != clip.id }
+                        }
                         guard let o = trimOrig else { return }
                         if left {
-                            let t = m.snapped(o.start + Double(v.translation.width) / m.pps, excluding: o.id)
+                            let t = o.kind == .title ? max(0, o.start + Double(v.translation.width) / m.pps) : m.snapped(o.start + Double(v.translation.width) / m.pps, excluding: o.id)
                             m.trimLeft(o.id, to: t)
+                            m.trimMates(o.id, left: true, delta: (m.clip(o.id)?.start ?? t) - o.start, origs: trimMates)
                         } else {
-                            let t = m.snapped(o.end + Double(v.translation.width) / m.pps, excluding: o.id)
+                            let t = o.kind == .title ? o.end + Double(v.translation.width) / m.pps : m.snapped(o.end + Double(v.translation.width) / m.pps, excluding: o.id)
                             m.trimRight(o.id, to: t)
+                            m.trimMates(o.id, left: false, delta: (m.clip(o.id)?.end ?? t) - o.end, origs: trimMates)
                         }
                         // в окне просмотра — кадр на том крае, который тянут
                         if let nc = m.project.clips.first(where: { $0.id == o.id }) {
@@ -2670,7 +2721,7 @@ struct MClipView: View {
                         }
                     }
                     .onEnded { _ in
-                        trimOrig = nil
+                        trimOrig = nil; trimMates = []
                         m.scrubTime = nil
                         m.requestFrame(delay: 0)   // снова кадр под красным маркером
                     }
@@ -2877,11 +2928,11 @@ struct MontageInspector: View {
             } }
         }
         row(T("Появление")) {
-            Slider(value: bind(c, \.fadeIn), in: 0...3)
+            Slider(value: bind(c, \.fadeIn), in: 0...10)
             Text(String(format: "%.1f", c.fadeIn)).monospacedDigit().font(.caption).frame(width: 28)
         }
         row(T("Затухание")) {
-            Slider(value: bind(c, \.fadeOut), in: 0...3)
+            Slider(value: bind(c, \.fadeOut), in: 0...10)
             Text(String(format: "%.1f", c.fadeOut)).monospacedDigit().font(.caption).frame(width: 28)
         }
     }
