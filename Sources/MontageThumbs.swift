@@ -3,14 +3,45 @@ import Foundation
 import AppKit
 import SwiftUI
 import ImageIO
+import AVFoundation
 
 final class MontageThumbs: ObservableObject {
     static let shared = MontageThumbs()
 
     @Published private(set) var version = 0
     private(set) var frames: [String: [NSImage?]] = [:]      // путь → кадры, равномерно по всей длительности файла
-    private(set) var waves: [String: [Float]] = [:]          // путь → размах звука по 20 мс (0…1)
-    static let waveRate = 50.0
+    private(set) var waves: [String: [Float]] = [:]          // путь → размах звука по 1 мс (0…1)
+    private(set) var waveMips: [String: [[Float]]] = [:]     // уровни покрупнее: каждый в 8 раз реже предыдущего (пирамида): при мелком масштабе читается не весь файл
+
+    private static func mips(_ base: [Float]) -> [[Float]] {
+        var out: [[Float]] = []
+        var cur = base
+        while cur.count >= 64 {
+            var next = [Float](); next.reserveCapacity(cur.count / 8 + 1)
+            var i = 0
+            while i < cur.count { var m: Float = 0; for j in i..<min(cur.count, i + 8) { m = max(m, cur[j]) }; next.append(m); i += 8 }
+            out.append(next); cur = next
+        }
+        return out
+    }
+
+    /// Размах звука файла на отрезке [t0, t1] (секунды файла): берётся тот уровень пирамиды, где в отрезке около одной полоски
+    func wavePeak(_ path: String, _ t0: Double, _ t1: Double) -> Float {
+        guard let base = waves[path], !base.isEmpty else { return 0 }
+        let bins = max(1.0, (t1 - t0) * Self.waveRate)
+        var level = 0
+        var f = 1.0
+        let mips = waveMips[path] ?? []
+        while level < mips.count && f * 8 <= bins { f *= 8; level += 1 }
+        let arr = level == 0 ? base : mips[level - 1]
+        let rate = Self.waveRate / f
+        let a = max(0, min(arr.count - 1, Int(t0 * rate)))
+        let b = min(arr.count - 1, max(a, Int(t1 * rate)))
+        var m: Float = 0
+        for j in a...b { m = max(m, arr[j]) }
+        return m
+    }
+    static let waveRate = 1000.0      // полосок формы звука в секунду (по 1 мс): при самом крупном масштабе волна читается до отсчётов
 
     private var askedVideo: [String: Double] = [:]
     private var askedImage = Set<String>()
@@ -23,7 +54,29 @@ final class MontageThumbs: ObservableObject {
     private let waveOps: OperationQueue = { let q = OperationQueue(); q.maxConcurrentOperationCount = 2; q.qualityOfService = .utility; return q }()
     private let imageQueue = DispatchQueue(label: "montage.thumbs.img", qos: .utility)
 
+    /// Дисковый кеш не растёт без границы: старше всего удаляются папки точных кадров, пока не останется меньше 1 ГБ
+    private static func pruneCache() {
+        DispatchQueue.global(qos: .background).async {
+            let fm = FileManager.default
+            guard let dirs = try? fm.contentsOfDirectory(at: cacheDir, includingPropertiesForKeys: [.contentModificationDateKey], options: []) else { return }
+            var items: [(URL, Date, Int)] = []
+            for d in dirs where d.lastPathComponent.hasPrefix("x-") {
+                var size = 0
+                if let en = fm.enumerator(at: d, includingPropertiesForKeys: [.fileSizeKey]) {
+                    for case let f as URL in en { size += (try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
+                }
+                let mt = (try? d.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                items.append((d, mt, size))
+            }
+            var total = items.reduce(0) { $0 + $1.2 }
+            let limit = 1_000_000_000
+            guard total > limit else { return }
+            for it in items.sorted(by: { $0.1 < $1.1 }) where total > limit * 8 / 10 { try? fm.removeItem(at: it.0); total -= it.2 }
+        }
+    }
+
     private init() {
+        Self.pruneCache()
         NotificationCenter.default.addObserver(forName: .toolsReady, object: nil, queue: .main) { [weak self] _ in self?.kick() }
     }
 
@@ -51,6 +104,8 @@ final class MontageThumbs: ObservableObject {
         startedVideo.remove(path); startedImage.remove(path); startedAudio.remove(path)
         frames[path] = nil
         waves[path] = nil
+        waveMips[path] = nil
+        avLock.lock(); avGen[path] = nil; avLocks[path] = nil; avFails[path] = nil; avLock.unlock()
         bump()
         kick()
     }
@@ -64,6 +119,121 @@ final class MontageThumbs: ObservableObject {
     }
 
     private func bump() { version &+= 1 }
+
+    // MARK: точные кадры для плиток (кадр ровно в том месте, где плитка начинается на столе)
+
+    private struct ExactJob { let key: String; let path: String; let q: Double; let idx: Int; let tt: Double; var seq: Int; var asked: Date; let created: Date }
+    private var exact: [String: NSImage] = [:]            // только главный поток
+    private var jobs: [String: ExactJob] = [:]            // под exactLock
+    private var exactBusy = Set<String>()                 // под exactLock
+    private var seqCounter = 0
+    private var workers = 0
+    private var bumpPending = false
+    private let exactLock = NSLock()
+    private let exactQueue = DispatchQueue(label: "montage.thumbs.exact", qos: .userInitiated, attributes: .concurrent)
+    private static let exactSteps: [Double] = [0.04, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 30]
+    // декодер macOS даёт кадр за несколько миллисекунд; ffmpeg запускается только для форматов, которые он не читает
+    private var avGen: [String: AVAssetImageGenerator] = [:]
+    private var avLocks: [String: NSLock] = [:]
+    private var avFails: [String: Int] = [:]
+    private let avLock = NSLock()
+
+    /// Кадр файла в момент t с точностью step (секунды, из ряда 0,04 … 30). Нет в памяти — встаёт в очередь (самые свежие просьбы первыми),
+    /// возвращается nil, а когда кадр готов, плитка перерисуется. Просьбы, которые давно не повторялись (плитка уехала с экрана), пропускаются
+    func exactFrame(path: String, dur: Double, t: Double, step: Double) -> NSImage? {
+        let q = Self.exactSteps.first { $0 >= step } ?? 30
+        let idx = Int(floor(max(0, t) / q + 1e-6))
+        let key = "\(path)|\(q)|\(idx)"
+        if let im = exact[key] { return im }
+        guard ToolsManager.shared.tools != nil || !avFailedPath(path) else { return nil }
+        let tt = min(max(0, Double(idx) * q), max(0, dur - 0.05))
+        exactLock.lock()
+        seqCounter += 1
+        if var j = jobs[key] {
+            j.seq = seqCounter; j.asked = Date(); jobs[key] = j
+        } else if !exactBusy.contains(key) {
+            exactBusy.insert(key)
+            jobs[key] = ExactJob(key: key, path: path, q: q, idx: idx, tt: tt, seq: seqCounter, asked: Date(), created: Date())
+        }
+        let start = workers < 3 && !jobs.isEmpty
+        if start { workers += 1 }
+        exactLock.unlock()
+        if start { exactQueue.async { [weak self] in self?.runWorker() } }
+        return nil
+    }
+
+    private func avFailedPath(_ path: String) -> Bool { avLock.lock(); defer { avLock.unlock() }; return (avFails[path] ?? 0) >= 3 }
+
+    private func runWorker() {
+        while true {
+            exactLock.lock()
+            let now = Date()
+            for (k, j) in jobs where now.timeIntervalSince(j.asked) > 1.5 { jobs[k] = nil; exactBusy.remove(k) }
+            if jobs.isEmpty { workers -= 1; exactLock.unlock(); return }
+            // дебаунс: пока масштаб или прокрутка меняются, свежие просьбы (моложе 0,1 с) не трогаем — берём те, что уже «устоялись»
+            guard let j = jobs.values.filter({ now.timeIntervalSince($0.created) >= 0.1 }).max(by: { $0.seq < $1.seq }) else {
+                exactLock.unlock(); Thread.sleep(forTimeInterval: 0.04); continue
+            }
+            jobs[j.key] = nil
+            exactLock.unlock()
+            let im = render(j)
+            DispatchQueue.main.async {
+                self.exactLock.lock(); self.exactBusy.remove(j.key); self.exactLock.unlock()
+                guard let im = im else { return }
+                if self.exact.count > 800 { self.exact.removeAll() }      // примерно до 100 МБ в памяти
+                self.exact[j.key] = im
+                if !self.bumpPending {
+                    self.bumpPending = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { self.bumpPending = false; self.bump() }
+                }
+            }
+        }
+    }
+
+    /// Кадр: сначала дисковый кеш (ключ — файл с размером и датой, момент и точность), затем декодер macOS, затем ffmpeg
+    private func render(_ j: ExactJob) -> NSImage? {
+        var file: URL?
+        if let k = Self.stableKey(j.path) {
+            let d = Self.cacheDir.appendingPathComponent("x-\(k)", isDirectory: true)
+            try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+            file = d.appendingPathComponent("\(Int((j.q * 1000).rounded()))_\(j.idx).jpg")
+        }
+        if let f = file, let data = try? Data(contentsOf: f), let im = NSImage(data: data) { return im }
+        if !avFailedPath(j.path), let cg = avFrame(j.path, j.tt, tolerance: j.q / 2) {
+            if let f = file, let jpg = NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.7]) { try? jpg.write(to: f) }
+            return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        }
+        guard let tools = ToolsManager.shared.tools, let d = Self.grabFrame(tools.ffmpeg, j.path, j.tt) else { return nil }
+        if let f = file { try? d.write(to: f) }
+        return NSImage(data: d)
+    }
+
+    private func avFrame(_ path: String, _ t: Double, tolerance: Double) -> CGImage? {
+        avLock.lock()
+        var gen = avGen[path]
+        var lock = avLocks[path]
+        if gen == nil {
+            let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+            if asset.tracks(withMediaType: .video).isEmpty { avFails[path] = 3; avLock.unlock(); return nil }
+            let g = AVAssetImageGenerator(asset: asset)
+            g.appliesPreferredTrackTransform = true
+            g.maximumSize = CGSize(width: 320, height: 120)
+            avGen[path] = g; gen = g
+            let l = NSLock(); avLocks[path] = l; lock = l
+        }
+        avLock.unlock()
+        guard let g = gen, let l = lock else { return nil }
+        l.lock(); defer { l.unlock() }
+        let tol = CMTime(seconds: max(0, tolerance), preferredTimescale: 600)
+        g.requestedTimeToleranceBefore = tol
+        g.requestedTimeToleranceAfter = tol
+        if let cg = try? g.copyCGImage(at: CMTime(seconds: t, preferredTimescale: 600), actualTime: nil) {
+            avLock.lock(); avFails[path] = 0; avLock.unlock()
+            return cg
+        }
+        avLock.lock(); avFails[path, default: 0] += 1; avLock.unlock()
+        return nil
+    }
 
     // MARK: диск
 
@@ -176,15 +346,17 @@ final class MontageThumbs: ObservableObject {
         let ffmpeg = tools.ffmpeg
         let key = Self.stableKey(path)
         waveOps.addOperation {
-            let file = key.map { Self.cacheDir.appendingPathComponent("\($0).wave") }
+            let file = key.map { Self.cacheDir.appendingPathComponent("\($0)-w\(Int(MontageThumbs.waveRate)).wave") }
             if let f = file, let data = try? Data(contentsOf: f), data.count >= 4 {
                 let arr: [Float] = data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
-                DispatchQueue.main.async { self.waves[path] = arr; self.bump() }
+                let mp = Self.mips(arr)
+                DispatchQueue.main.async { self.waves[path] = arr; self.waveMips[path] = mp; self.bump() }
                 return
             }
             let p = Process()
             p.executableURL = ffmpeg
-            p.arguments = ["-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", "2000", "-f", "s16le", "-"]
+            // aresample с first_pts=0: если звук в файле начинается позже нуля, перед ним ставится тишина — волна ложится на те же секунды, что и звук при воспроизведении
+            p.arguments = ["-v", "error", "-i", path, "-vn", "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"]
             let out = Pipe()
             p.standardOutput = out
             p.standardError = FileHandle.nullDevice
@@ -193,7 +365,7 @@ final class MontageThumbs: ObservableObject {
                 setpriority(PRIO_PROCESS, id_t(p.processIdentifier), 15)
                 let data = out.fileHandleForReading.readDataToEndOfFile()
                 p.waitUntilExit()
-                let per = Int(2000 / MontageThumbs.waveRate)          // отсчётов в одной полоске
+                let per = Int(8000 / MontageThumbs.waveRate)          // отсчётов в одной полоске
                 data.withUnsafeBytes { raw in
                     let s = raw.bindMemory(to: Int16.self)
                     var i = 0
@@ -207,8 +379,10 @@ final class MontageThumbs: ObservableObject {
                 }
             }
             if let f = file, !peaks.isEmpty { try? peaks.withUnsafeBytes { Data($0) }.write(to: f) }
+            let mp = Self.mips(peaks)
             DispatchQueue.main.async {
                 self.waves[path] = peaks
+                self.waveMips[path] = mp
                 self.bump()
             }
         }
@@ -244,17 +418,37 @@ func mtNamedColor(_ name: String) -> Color {
 /// Лицо клипа на дорожке: кадры для видео и картинок, форма звука для звука
 /// Лицо клипа (кадры или волна). Длинный клип рисуется кусками не шире 1500 пикселей: слишком широкий Canvas
 /// перестаёт рисоваться, и при большом масштабе превью пропадало
+/// Какая часть стола сейчас на экране (в координатах стола, с запасом по краям): клипы рисуют только её, а не всю свою длину
+final class MViewport: ObservableObject {
+    static let shared = MViewport()
+    @Published private(set) var lo: CGFloat = 0
+    @Published private(set) var hi: CGFloat = 4000
+    /// Вызывается при любой прокрутке стола; обновляет значения, только если сдвиг заметный (запас 400 пикселей, порог 200)
+    func update(_ vis: NSRect) {
+        let nl = max(0, vis.minX - 400), nh = vis.maxX + 400
+        guard abs(nl - lo) > 200 || abs(nh - hi) > 200 else { return }
+        DispatchQueue.main.async { self.lo = nl; self.hi = nh }
+    }
+}
+
 struct MClipFace: View {
     let clip: MClip
     let width: CGFloat
+    let origin: CGFloat          // где клип начинается на столе
+    @ObservedObject private var vp = MViewport.shared
     private let seg: CGFloat = 1500
 
     var body: some View {
         let n = max(1, Int(ceil(width / seg)))
+        let a = max(0, Int(floor((vp.lo - origin) / seg)))
+        let b = min(n - 1, Int(floor((vp.hi - origin) / seg)))
         HStack(spacing: 0) {
-            ForEach(0..<n, id: \.self) { i in
-                MClipFaceSeg(clip: clip, x0: CGFloat(i) * seg, totalW: width)
-                    .frame(width: min(seg, width - CGFloat(i) * seg))
+            if a > 0 { Color.clear.frame(width: CGFloat(a) * seg) }
+            if b >= a {
+                ForEach(a...b, id: \.self) { i in
+                    MClipFaceSeg(clip: clip, x0: CGFloat(i) * seg, totalW: width, visLo: vp.lo - origin, visHi: vp.hi - origin)
+                        .frame(width: min(seg, width - CGFloat(i) * seg))
+                }
             }
         }
         .frame(width: width, alignment: .leading)
@@ -265,6 +459,8 @@ struct MClipFaceSeg: View {
     let clip: MClip
     let x0: CGFloat          // где этот кусок начинается в клипе
     let totalW: CGFloat      // полная ширина клипа
+    let visLo: CGFloat       // видимая часть стола в координатах клипа
+    let visHi: CGFloat
     @ObservedObject private var th = MontageThumbs.shared
 
     var body: some View {
@@ -286,18 +482,24 @@ struct MClipFaceSeg: View {
         let tw = max(16, h * any.size.width / max(1, any.size.height))
         let dur = max(0.1, clip.srcDuration)
         let k = arr.count
-        let first = Int(floor(x0 / tw))
-        let last = Int(ceil((x0 + size.width) / tw))
+        let xa = max(x0, visLo), xb = min(x0 + size.width, visHi)
+        guard xb > xa else { return }
+        let first = Int(floor(xa / tw))
+        let last = Int(ceil(xb / tw))
         for i in first..<max(first, last) {
             let x = CGFloat(i) * tw            // положение плитки в клипе
             var idx = 0
-            if clip.kind == .video && k > 1 {
-                let frac = min(1, Double((x + tw / 2) / max(1, totalW)))
-                let t = clip.freeze == true ? (clip.freezeAt ?? clip.inPoint) : clip.isRev ? clip.outPoint - frac * (clip.outPoint - clip.inPoint) : clip.inPoint + frac * (clip.outPoint - clip.inPoint)
-                idx = min(k - 1, max(0, Int((t / dur * Double(k)).rounded(.down))))
-            }
             var img: NSImage?
-            for d in 0..<k {                                  // ближайший уже готовый кадр
+            if clip.kind == .video && k > 1 {
+                // плитка показывает кадр из середины своего отрезка: положение плитки на столе однозначно определяет время кадра в исходнике
+                let frac = min(1, Double((x + tw / 2) / max(1, totalW)))
+                let range = clip.outPoint - clip.inPoint
+                let t = clip.freeze == true ? (clip.freezeAt ?? clip.inPoint) : clip.isRev ? clip.outPoint - frac * range : clip.inPoint + frac * range
+                idx = min(k - 1, max(0, Int((t / dur * Double(k)).rounded(.down))))
+                let perTile = abs(range) * Double(tw / max(1, totalW))
+                img = th.exactFrame(path: clip.path, dur: dur, t: t, step: max(0.04, perTile / 4))
+            }
+            for d in 0..<k where img == nil {                                  // ближайший уже готовый кадр
                 if idx - d >= 0, let f = arr[idx - d] { img = f; break }
                 if idx + d < k, let f = arr[idx + d] { img = f; break }
             }
@@ -306,28 +508,26 @@ struct MClipFaceSeg: View {
     }
 
     private func drawWave(_ ctx: GraphicsContext, _ size: CGSize) {
-        guard let p = th.waves[clip.path], !p.isEmpty, clip.outPoint > clip.inPoint else { return }
+        guard th.waves[clip.path] != nil, clip.outPoint > clip.inPoint else { return }
         let mid = size.height / 2
-        let step: CGFloat = 2
         let range = clip.outPoint - clip.inPoint
+        let xs = max(0, floor(visLo - x0)), xe = min(size.width, ceil(visHi - x0))
+        guard xe > xs else { return }
         var path = Path()
-        var x: CGFloat = 0
-        while x < size.width {
+        var x = xs
+        while x < xe {
             let gx = x0 + x
             var t0 = clip.inPoint + Double(gx / max(1, totalW)) * range
-            var t1 = clip.inPoint + Double(min(totalW, gx + step) / max(1, totalW)) * range
+            var t1 = clip.inPoint + Double(min(totalW, gx + 1) / max(1, totalW)) * range
             if clip.isRev {           // развёрнутый клип: волна идёт справа налево
                 t0 = clip.outPoint - Double(gx / max(1, totalW)) * range
-                t1 = clip.outPoint - Double(min(totalW, gx + step) / max(1, totalW)) * range
+                t1 = clip.outPoint - Double(min(totalW, gx + 1) / max(1, totalW)) * range
                 swap(&t0, &t1)
             }
-            let a = max(0, min(p.count - 1, Int(t0 * MontageThumbs.waveRate)))
-            let b = min(p.count - 1, max(a, Int(t1 * MontageThumbs.waveRate)))
-            var mx: Float = 0
-            if a <= b { for j in a...b { mx = max(mx, p[j]) } }
+            let mx = th.wavePeak(clip.path, t0, t1)
             let hh = max(0.8, CGFloat(mx) * (size.height - 4) / 2)
-            path.addRect(CGRect(x: x, y: mid - hh, width: step - 0.6, height: hh * 2))
-            x += step
+            path.addRect(CGRect(x: x, y: mid - hh, width: 1, height: hh * 2))
+            x += 1
         }
         ctx.fill(path, with: .color(Color.white.opacity(0.85)))
     }

@@ -69,6 +69,21 @@ else
   codesign --force --entitlements FinderExt/FinderExt.entitlements --sign - "$APPEX"
 fi
 
+# Вложенное приложение «Монтаж»: тот же исполняемый файл, но свой пакет, значок и идентификатор. Подписывается раньше внешнего
+MAPP="$STAGE/Contents/Applications/Montage.app"
+mkdir -p "$MAPP/Contents/MacOS" "$MAPP/Contents/Resources"
+cp "$STAGE/Contents/MacOS/StartForMac" "$MAPP/Contents/MacOS/Montage"
+cp Montage/Info.plist "$MAPP/Contents/Info.plist"
+VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Info.plist)
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VER" -c "Set :CFBundleVersion $VER" "$MAPP/Contents/Info.plist"
+iconutil -c icns "$TMP/MontageIcon.iconset" -o "$MAPP/Contents/Resources/MontageIcon.icns"
+for L in ru en; do mkdir -p "$MAPP/Contents/Resources/$L.lproj"; cp "Montage/$L.lproj/InfoPlist.strings" "$MAPP/Contents/Resources/$L.lproj/"; done
+if [ -n "$SIGN_ID" ]; then
+  codesign --force --options runtime --timestamp --entitlements Start.entitlements --sign "$SIGN_ID" "$MAPP"
+else
+  codesign --force --entitlements Start.entitlements --sign - "$MAPP"
+fi
+
 if [ -n "$SIGN_ID" ]; then
   codesign --force --options runtime --timestamp --entitlements Start.entitlements --sign "$SIGN_ID" "$STAGE"
   codesign --verify --strict --verbose=2 "$STAGE"

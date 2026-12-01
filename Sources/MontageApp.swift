@@ -1,0 +1,218 @@
+import AppKit
+import SwiftUI
+
+// «Монтаж» как отдельное приложение.
+// Оно лежит внутри «Пуска» (Contents/Applications/Montage.app) и запускается из него. Исполняемый файл тот же, что у «Пуска»:
+// по идентификатору пакета он понимает, что запущен как «Монтаж», и открывает только окно монтажа. Поэтому у «Монтажа» свой значок
+// в Dock, своё окно и свой пункт в ⌘Tab, а версия всегда совпадает с версией «Пуска»: обновляется всё вместе.
+
+enum MontageLauncher {
+    static let bundleID = "ru.local.StartMenu.Montage"
+
+    /// Запущен ли этот процесс как отдельное приложение «Монтаж»
+    static var isStandalone: Bool { Bundle.main.bundleIdentifier == bundleID }
+
+    /// Вложенное приложение «Монтаж» внутри «Пуска» (nil — его нет, например при запуске без пакета)
+    static var nestedURL: URL? {
+        let u = Bundle.main.bundleURL.appendingPathComponent("Contents/Applications/Montage.app", isDirectory: true)
+        return FileManager.default.fileExists(atPath: u.path) ? u : nil
+    }
+
+    /// Открывает «Монтаж» (с файлами проектов или без). Если вложенного приложения нет, монтаж открывается окном внутри «Пуска»
+    static func open(_ files: [URL] = []) {
+        func inProcess() {
+            MontageWindowController.shared.show()
+            if let f = files.first { MontageModel.shared.openProject(f) }
+        }
+        guard let app = nestedURL else { inProcess(); return }
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.activates = true
+        let done: (NSRunningApplication?, Error?) -> Void = { _, err in
+            if err != nil { DispatchQueue.main.async { inProcess() } }
+        }
+        if files.isEmpty { NSWorkspace.shared.openApplication(at: app, configuration: cfg, completionHandler: done) }
+        else { NSWorkspace.shared.open(files, withApplicationAt: app, configuration: cfg, completionHandler: done) }
+    }
+}
+
+enum MontageStandalone {
+    /// Настройки, которые «Монтаж» берёт у «Пуска» при первом запуске: язык, тема и всё, что относится к монтажу
+    private static func migrateSettings() {
+        let d = UserDefaults.standard
+        guard !d.bool(forKey: "montageMigratedFromStart"),
+              let old = d.persistentDomain(forName: "ru.local.StartMenu") else { return }
+        for (k, v) in old where k == "appLanguage" || k == "appTheme" || k.hasPrefix("montage") || k.hasPrefix("mt.") {
+            if d.object(forKey: k) == nil { d.set(v, forKey: k) }
+        }
+        d.set(true, forKey: "montageMigratedFromStart")
+    }
+
+    /// Запуск отдельного приложения; из этой функции процесс не возвращается
+    static func run() -> Never {
+        migrateSettings()
+        let app = NSApplication.shared
+        let delegate = MontageAppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.regular)
+        withExtendedLifetime(delegate) { app.run() }
+        exit(0)
+    }
+}
+
+final class MontageAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        AppTheme.apply()
+        setupMenu()
+        NotificationCenter.default.addObserver(forName: .languageChanged, object: nil, queue: .main) { [weak self] _ in self?.setupMenu() }
+        MontageWindowController.shared.show()
+    }
+
+    /// Окно закрыто — программа закрывается: монтаж выгружается из памяти, проект уже сохранён
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { MontageWindowController.shared.show() }
+        return true
+    }
+
+    /// Двойной щелчок по файлу .montage или перетаскивание его на значок
+    func application(_ sender: NSApplication, openFiles filenames: [String]) {
+        MontageWindowController.shared.show()
+        if let f = filenames.first { MontageModel.shared.openProject(URL(fileURLWithPath: f)) }
+        sender.reply(toOpenOrPrint: .success)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        MontageModel.shared.flush()
+    }
+
+    @objc private func openProjectItem() { MontageIO.open(MontageModel.shared) }
+    @objc private func saveProjectItem() { MontageIO.save(MontageModel.shared, asNew: false) }
+    @objc private func saveProjectAsItem() { MontageIO.save(MontageModel.shared, asNew: true) }
+    @objc private func showSettings() { MontageSettingsWindow.shared.show() }
+    @objc private func showAbout() { NSApp.orderFrontStandardAboutPanel(nil) }
+
+    private func setupMenu() {
+        let main = NSMenu()
+        let appItem = NSMenuItem(); main.addItem(appItem)
+        let appMenu = NSMenu(); appItem.submenu = appMenu
+        appMenu.addItem(withTitle: T("О программе «Монтаж»"), action: #selector(showAbout), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        let prefs = appMenu.addItem(withTitle: T("Настройки…"), action: #selector(showSettings), keyEquivalent: ",")
+        prefs.target = self
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: T("Скрыть «Монтаж»"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let others = appMenu.addItem(withTitle: T("Скрыть остальные"), action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        others.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: T("Завершить «Монтаж»"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let fileItem = NSMenuItem(); main.addItem(fileItem)
+        let file = NSMenu(title: T("Файл")); fileItem.submenu = file
+        file.addItem(withTitle: T("Открыть проект…"), action: #selector(openProjectItem), keyEquivalent: "o").target = self
+        file.addItem(withTitle: T("Сохранить"), action: #selector(saveProjectItem), keyEquivalent: "s").target = self
+        let asNew = file.addItem(withTitle: T("Сохранить как…"), action: #selector(saveProjectAsItem), keyEquivalent: "s")
+        asNew.keyEquivalentModifierMask = [.command, .shift]
+        asNew.target = self
+
+        let editItem = NSMenuItem(); main.addItem(editItem)
+        let edit = NSMenu(title: T("Правка")); editItem.submenu = edit
+        edit.addItem(withTitle: T("Вырезать"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: T("Копировать"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: T("Вставить"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: T("Выбрать всё"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+
+        let winItem = NSMenuItem(); main.addItem(winItem)
+        let win = NSMenu(title: T("Окно")); winItem.submenu = win
+        win.addItem(withTitle: T("Свернуть в Dock"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        win.addItem(withTitle: T("Увеличить"), action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        NSApp.windowsMenu = win
+        NSApp.mainMenu = main
+    }
+}
+
+// Настройки отдельного «Монтажа»: язык и тема (общие с «Пуском» только при первом запуске, дальше свои)
+final class MontageSettingsWindow: NSObject {
+    static let shared = MontageSettingsWindow()
+    private var window: NSWindow?
+
+    func show() {
+        if window == nil {
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 350),
+                             styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            w.isReleasedWhenClosed = false
+            w.level = .floating          // настройки всегда выше окон монтажа, даже когда те перестраиваются
+            w.hidesOnDeactivate = false
+            w.contentView = NSHostingView(rootView: LangRefresh { MontageSettingsView() })
+            w.center()
+            window = w
+            NotificationCenter.default.addObserver(forName: .languageChanged, object: nil, queue: .main) { [weak self] _ in
+                self?.window?.title = T("Настройки")
+            }
+        }
+        window?.title = T("Настройки")
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+struct MontageSettingsView: View {
+    @State private var language = Loc.setting
+    @State private var theme = AppTheme.setting
+    @State private var layout = MontageWindowController.layout
+
+    private func languageTitle(_ l: AppLanguage) -> String {
+        switch l {
+        case .system: return T("Как в системе")
+        case .ru: return "Русский"
+        case .en: return "English"
+        }
+    }
+    private func themeTitle(_ t: AppTheme) -> String {
+        switch t {
+        case .system: return T("Как в системе")
+        case .light: return T("Светлая")
+        case .dark: return T("Тёмная")
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(T("Язык")).font(.headline)
+            Picker("", selection: Binding(get: { language }, set: { l in
+                language = l
+                Loc.setting = l
+                NotificationCenter.default.post(name: .languageChanged, object: nil)
+            })) {
+                ForEach(AppLanguage.allCases, id: \.self) { Text(languageTitle($0)).tag($0) }
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            Spacer().frame(height: 8)
+            Text(T("Тема")).font(.headline)
+            Picker("", selection: Binding(get: { theme }, set: { t in
+                theme = t
+                AppTheme.setting = t
+                AppTheme.apply()
+            })) {
+                ForEach(AppTheme.allCases, id: \.self) { Text(themeTitle($0)).tag($0) }
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            Spacer().frame(height: 8)
+            Text(T("Окна")).font(.headline)
+            Picker("", selection: Binding(get: { layout }, set: { n in
+                layout = n
+                MontageWindowController.shared.setLayout(n)
+            })) {
+                Text(T("Одно окно")).tag(1)
+                Text(T("Два окна")).tag(2)
+                Text(T("Четыре окна")).tag(4)
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            Text(T("Одно окно — всё вместе. Два окна — вверху библиотека, просмотр и свойства, отдельно монтажный стол. Четыре окна — библиотека, просмотр, свойства и монтажный стол каждый в своём окне. Окна можно разнести по мониторам."))
+                .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .montageSplitChanged)) { _ in layout = MontageWindowController.layout }
+        .padding(24)
+        .frame(width: 420, alignment: .leading)
+    }
+}

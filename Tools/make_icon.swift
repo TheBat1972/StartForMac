@@ -1,8 +1,8 @@
-// Рисует иконку (четыре плитки в стиле «Пуск») и собирает AppIcon.iconset
+// Рисует две иконки и собирает AppIcon.iconset («Пуск»: четыре плитки) и MontageIcon.iconset («Монтаж»: рамка кадра, «воспроизвести» и ножницы)
 // Использование: make_icon <папка-вывода>
 import Cocoa
 
-func render(_ size: Int) -> Data {
+func renderStart(_ size: Int) -> Data {
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size,
                                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
@@ -36,13 +36,67 @@ func render(_ size: Int) -> Data {
     return rep.representation(using: .png, properties: [:])!
 }
 
+
+/// Иконка «Монтажа»: белая плашка, синий контурный значок — рамка кадра, «воспроизвести» и ножницы
+func renderMontage(_ size: Int) -> Data {
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size,
+                               bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                               colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    let k = CGFloat(size) / 1024
+    NSGraphicsContext.current!.cgContext.scaleBy(x: k, y: k)
+
+    let body = NSBezierPath(roundedRect: NSRect(x: 100, y: 100, width: 824, height: 824), xRadius: 185, yRadius: 185)
+    NSGradient(colors: [NSColor(white: 0.93, alpha: 1), NSColor(white: 1.0, alpha: 1)])!.draw(in: body, angle: 90)
+
+    // контурный значок: рамка кадра с разрывом справа внизу, «воспроизвести» и ножницы; всё линией одной толщины с синим градиентом
+    let cg = NSGraphicsContext.current!.cgContext
+    let path = CGMutablePath()
+    let r: CGFloat = 105
+    // рамка: от низа слева вокруг и вниз по правой стороне
+    path.move(to: CGPoint(x: 410, y: 330))
+    path.addLine(to: CGPoint(x: 220 + r, y: 330))
+    path.addArc(tangent1End: CGPoint(x: 220, y: 330), tangent2End: CGPoint(x: 220, y: 330 + r), radius: r)
+    path.addLine(to: CGPoint(x: 220, y: 800 - r))
+    path.addArc(tangent1End: CGPoint(x: 220, y: 800), tangent2End: CGPoint(x: 220 + r, y: 800), radius: r)
+    path.addLine(to: CGPoint(x: 800 - r, y: 800))
+    path.addArc(tangent1End: CGPoint(x: 800, y: 800), tangent2End: CGPoint(x: 800, y: 800 - r), radius: r)
+    path.addLine(to: CGPoint(x: 800, y: 590))
+    // «воспроизвести»
+    path.move(to: CGPoint(x: 455, y: 655)); path.addLine(to: CGPoint(x: 455, y: 480))
+    path.addLine(to: CGPoint(x: 610, y: 567)); path.closeSubpath()
+    // ножницы: два лезвия крест-накрест и два кольца
+    path.move(to: CGPoint(x: 510, y: 405)); path.addLine(to: CGPoint(x: 744, y: 320))
+    path.move(to: CGPoint(x: 510, y: 265)); path.addLine(to: CGPoint(x: 745, y: 411))
+    path.addEllipse(in: CGRect(x: 742, y: 252, width: 96, height: 96))
+    path.addEllipse(in: CGRect(x: 742, y: 392, width: 96, height: 96))
+
+    cg.saveGState()
+    cg.setLineWidth(46); cg.setLineCap(.round); cg.setLineJoin(.round)
+    cg.addPath(path)
+    cg.replacePathWithStrokedPath()
+    cg.clip()
+    let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                          colors: [CGColor(red: 0.00, green: 0.47, blue: 0.83, alpha: 1),
+                                   CGColor(red: 0.30, green: 0.76, blue: 1.00, alpha: 1)] as CFArray,
+                          locations: [0, 1])!
+    cg.drawLinearGradient(grad, start: CGPoint(x: 0, y: 240), end: CGPoint(x: 0, y: 830), options: [])
+    cg.restoreGState()
+
+    NSGraphicsContext.restoreGraphicsState()
+    return rep.representation(using: .png, properties: [:])!
+}
+
 let out = URL(fileURLWithPath: CommandLine.arguments[1])
-let set = out.appendingPathComponent("AppIcon.iconset")
-try FileManager.default.createDirectory(at: set, withIntermediateDirectories: true)
 let files: [(String, Int)] = [
     ("icon_16x16", 16), ("icon_16x16@2x", 32), ("icon_32x32", 32), ("icon_32x32@2x", 64),
     ("icon_128x128", 128), ("icon_128x128@2x", 256), ("icon_256x256", 256), ("icon_256x256@2x", 512),
     ("icon_512x512", 512), ("icon_512x512@2x", 1024)]
-for (name, px) in files {
-    try render(px).write(to: set.appendingPathComponent(name + ".png"))
+for (folder, draw) in [("AppIcon.iconset", renderStart), ("MontageIcon.iconset", renderMontage)] {
+    let set = out.appendingPathComponent(folder)
+    try FileManager.default.createDirectory(at: set, withIntermediateDirectories: true)
+    for (name, px) in files {
+        try draw(px).write(to: set.appendingPathComponent(name + ".png"))
+    }
 }

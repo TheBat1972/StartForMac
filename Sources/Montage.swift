@@ -138,6 +138,68 @@ struct MCrop: Codable, Equatable {
     var isActive: Bool { l > 0.001 || r > 0.001 || t > 0.001 || b > 0.001 }
 }
 
+/// Одно цветовое колесо (тени, средние или света): точка внутри круга задаёт оттенок и силу, l — общая яркость этой части
+struct MWheel: Codable, Equatable {
+    var x: Double = 0              // −1 … 1 (вправо)
+    var y: Double = 0              // −1 … 1 (вверх)
+    var l: Double = 0              // −1 … 1
+    var isActive: Bool { abs(x) > 0.004 || abs(y) > 0.004 || abs(l) > 0.004 }
+
+    /// Сдвиг красного, зелёного и синего (для colorbalance, −1 … 1)
+    var rgb: (r: Double, g: Double, b: Double) {
+        let r = min(1, (x * x + y * y).squareRoot())
+        guard r > 0.001 else { return (l * 0.3, l * 0.3, l * 0.3) }
+        var h = atan2(y, x) / (2 * Double.pi)
+        if h < 0 { h += 1 }
+        let f = h * 6, i = Int(f.rounded(.down)) % 6, q = f - f.rounded(.down)
+        let c: (Double, Double, Double)
+        switch i { case 0: c = (1, q, 0); case 1: c = (1 - q, 1, 0); case 2: c = (0, 1, q)
+                   case 3: c = (0, 1 - q, 1); case 4: c = (q, 0, 1); default: c = (1, 0, 1 - q) }
+        let mean = (c.0 + c.1 + c.2) / 3, k = r * 0.45
+        return ((c.0 - mean) * k + l * 0.3, (c.1 - mean) * k + l * 0.3, (c.2 - mean) * k + l * 0.3)
+    }
+}
+
+struct MPt: Codable, Equatable { var x: Double; var y: Double }
+
+/// Кривые: общая и по каналам. Пустой список или две точки (0,0) и (1,1) — «без изменений»
+struct MCurves: Codable, Equatable {
+    var master: [MPt] = []
+    var red: [MPt] = []
+    var green: [MPt] = []
+    var blue: [MPt] = []
+    static func isFlat(_ p: [MPt]) -> Bool { p.count <= 2 && p.allSatisfy { abs($0.x - $0.y) < 0.004 } }
+    var isActive: Bool { !Self.isFlat(master) || !Self.isFlat(red) || !Self.isFlat(green) || !Self.isFlat(blue) }
+}
+
+/// Вторичная коррекция: правка только части изображения — по цвету (оттенок, насыщенность, яркость) и/или по области (градиент, овал)
+struct MSecondary: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var on = true
+    var useColor = true            // выбирать по цвету
+    var hue: Double = 120          // центр оттенка, градусы 0 … 360
+    var hueWidth: Double = 60      // полная ширина выбора по оттенку, 5 … 360 (360 — любой оттенок)
+    var satMin: Double = 0, satMax: Double = 1
+    var lumMin: Double = 0, lumMax: Double = 1
+    var soft: Double = 0.3         // мягкость границ выбора по цвету, 0 … 1
+    var shape: Int = 0             // область: 0 — весь кадр, 1 — градиент, 2 — овал
+    var gAngle: Double = 0         // градиент: угол, градусы (0 — выбрана верхняя часть)
+    var gPos: Double = 0           // положение границы, −0,5 … 0,5
+    var gSoft: Double = 0.3        // мягкость границы, 0,02 … 1
+    var oX: Double = 0.5, oY: Double = 0.5, oW: Double = 0.6, oH: Double = 0.6   // овал: центр и размер, доли кадра
+    var oSoft: Double = 0.4
+    var oOut = false               // выбрать то, что снаружи овала (виньетка)
+    var exposure: Double = 0       // правка выбранной части: экспозиция, ступени
+    var saturation: Double = 1
+    var hueShift: Double = 0       // градусы
+    var warmth: Double = 0
+    var tint: Double = 0
+    var showMask = false           // показать маску: белое — выбранное
+
+    var hasAdjust: Bool { abs(exposure) > 0.01 || abs(saturation - 1) > 0.01 || abs(hueShift) > 0.5 || abs(warmth) > 0.01 || abs(tint) > 0.01 }
+    var isActive: Bool { on && (hasAdjust || showMask) }
+}
+
 /// Цвет и изображение клипа (значения по умолчанию — «без изменений»)
 struct MColorAdj: Codable, Equatable {
     var brightness: Double = 0     // −1 (чёрный) … 1
@@ -148,9 +210,48 @@ struct MColorAdj: Codable, Equatable {
     var warmth: Double = 0         // −1 (холоднее) … 1 (теплее)
     var sharpness: Double = 0      // 0 … 2
     var blur: Double = 0           // 0 … 10
+    var lift: MWheel? = nil        // колесо теней
+    var mid: MWheel? = nil         // колесо средних тонов
+    var gain: MWheel? = nil        // колесо светов
+    var curves: MCurves? = nil
+    var lut: String? = nil         // путь к файлу таблицы цвета (.cube, .3dl)
+    var exposure: Double = 0       // экспозиция, ступени (EV), −3 … 3
+    var blackPoint: Double = 0     // чёрная точка: до какой яркости всё становится чёрным, 0 … 0,5
+    var whitePoint: Double = 1     // белая точка: с какой яркости всё становится белым, 0,5 … 1
+    var tint: Double = 0           // тон баланса белого: −1 (зеленее) … 1 (пурпурнее)
+    var secondary: [MSecondary]? = nil   // вторичная коррекция (до четырёх)
+
+    init() {}
+    enum CodingKeys: String, CodingKey {
+        case brightness, contrast, saturation, gamma, hue, warmth, sharpness, blur, lift, mid, gain, curves, lut, exposure, blackPoint, whitePoint, tint, secondary
+    }
+    /// Прежние проекты без новых полей читаются как «без изменений»
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        brightness = try c.decodeIfPresent(Double.self, forKey: .brightness) ?? 0
+        contrast = try c.decodeIfPresent(Double.self, forKey: .contrast) ?? 1
+        saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? 1
+        gamma = try c.decodeIfPresent(Double.self, forKey: .gamma) ?? 1
+        hue = try c.decodeIfPresent(Double.self, forKey: .hue) ?? 0
+        warmth = try c.decodeIfPresent(Double.self, forKey: .warmth) ?? 0
+        sharpness = try c.decodeIfPresent(Double.self, forKey: .sharpness) ?? 0
+        blur = try c.decodeIfPresent(Double.self, forKey: .blur) ?? 0
+        lift = try c.decodeIfPresent(MWheel.self, forKey: .lift)
+        mid = try c.decodeIfPresent(MWheel.self, forKey: .mid)
+        gain = try c.decodeIfPresent(MWheel.self, forKey: .gain)
+        curves = try c.decodeIfPresent(MCurves.self, forKey: .curves)
+        lut = try c.decodeIfPresent(String.self, forKey: .lut)
+        exposure = try c.decodeIfPresent(Double.self, forKey: .exposure) ?? 0
+        blackPoint = try c.decodeIfPresent(Double.self, forKey: .blackPoint) ?? 0
+        whitePoint = try c.decodeIfPresent(Double.self, forKey: .whitePoint) ?? 1
+        tint = try c.decodeIfPresent(Double.self, forKey: .tint) ?? 0
+        secondary = try c.decodeIfPresent([MSecondary].self, forKey: .secondary)
+    }
     var isActive: Bool {
+        abs(exposure) > 0.01 || blackPoint > 0.003 || whitePoint < 0.997 || abs(tint) > 0.003 || secondary?.isEmpty == false ||
         abs(brightness) > 0.001 || abs(contrast - 1) > 0.001 || abs(saturation - 1) > 0.001 || abs(gamma - 1) > 0.001
             || abs(hue) > 0.5 || abs(warmth) > 0.001 || sharpness > 0.001 || blur > 0.01
+            || lift?.isActive == true || mid?.isActive == true || gain?.isActive == true || curves?.isActive == true || lut != nil
     }
 }
 
@@ -466,6 +567,22 @@ extension VideoConverter {
 // MARK: - Сборка команды ffmpeg
 
 enum MontageRender {
+    /// Копия файла таблицы цвета под безопасным именем (в путях фильтров ffmpeg спецсимволы мешают); обновляется, если исходный файл изменился
+    static func safeLUT(_ path: String) -> String? {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: path) else { return nil }
+        let dir = MontageModel.projectDir.appendingPathComponent("Luts", isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let a = try? fm.attributesOfItem(atPath: path)
+        let mt = (a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let sz = (a?[.size] as? NSNumber)?.int64Value ?? 0
+        let h = SHA256.hash(data: Data("\(path)|\(mt)|\(sz)".utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        let ext = (path as NSString).pathExtension.lowercased() == "3dl" ? "3dl" : "cube"
+        let dst = dir.appendingPathComponent("\(h).\(ext)")
+        if !fm.fileExists(atPath: dst.path) { try? fm.copyItem(atPath: path, toPath: dst.path) }
+        return fm.fileExists(atPath: dst.path) ? dst.path : nil
+    }
+
     enum Mode {
         case still(width: Int)
         case preview(width: Int)
@@ -612,7 +729,9 @@ enum MontageRender {
         let soundOnly = exportSettings?.soundOnly ?? false
 
         // чтение исходников видеокартой — только при выводе и если сборка ffmpeg умеет VideoToolbox
-        let useHWDecode = isExport && exportSettings?.hardware == true && t.has(encoder: "h264_videotoolbox")
+        var isPreviewMode = false
+        if case .preview = mode { isPreviewMode = true }
+        let useHWDecode = ((isExport && exportSettings?.hardware == true) || (isPreviewMode && MontageModel.previewHardwareDecode)) && t.has(encoder: "h264_videotoolbox")
         // видимые клипы
         var vcs: [VC] = []
         var inputs: [String] = []
@@ -726,12 +845,12 @@ enum MontageRender {
                         let angE = c.animAng ? "((\(keyExpr(titleKeys, local: lt, ease: true) { $0.ang ?? 0 }))*PI/180)" : n((c.angle ?? 0) * Double.pi / 180)
                         let drawC = "drawtext=fontfile='\(font)':textfile='\(file.path)':fontsize=\(sizeStr):fontcolor=\(c.textColor)\(shadow)\(align):x='(w-text_w)/2':y='(h-text_h)/2'\(alpha)"
                         parts.append("color=c=black@0:s=\(W * ss)x\(H * ss):r=\(fps):d=\(n(D)),format=rgba,\(drawC),rotate=a='\(angE)':ow=iw:oh=ih:c=none,scale=\(W):\(H):flags=area[tt\(step)]")
-                        parts.append("[\(cur)][tt\(step)]overlay=x='\(cxE)-\(W)/2':y='\(cyE)-\(H)/2':eval=frame:eof_action=pass:enable='between(t,\(n(v.s)),\(n(v.e)))'[\(next)]")
+                        parts.append("[\(cur)][tt\(step)]overlay=x='\(cxE)-\(W)/2':y='\(cyE)-\(H)/2':eval=frame:eof_action=pass:enable='gte(t,\(n(v.s)))*lt(t,\(n(v.e)))'[\(next)]")
                     } else if ss > 1 {
                         parts.append("color=c=black@0:s=\(W * ss)x\(H * ss):r=\(fps):d=\(n(D)),format=rgba,\(draw),scale=\(W):\(H):flags=area[tt\(step)]")
-                        parts.append("[\(cur)][tt\(step)]overlay=eof_action=pass:enable='between(t,\(n(v.s)),\(n(v.e)))'[\(next)]")
+                        parts.append("[\(cur)][tt\(step)]overlay=eof_action=pass:enable='gte(t,\(n(v.s)))*lt(t,\(n(v.e)))'[\(next)]")
                     } else {
-                        parts.append("[\(cur)]\(draw):enable='between(t,\(n(v.s)),\(n(v.e)))'[\(next)]")
+                        parts.append("[\(cur)]\(draw):enable='gte(t,\(n(v.s)))*lt(t,\(n(v.e)))'[\(next)]")
                     }
                     cur = next
                     haveVideo = true
@@ -753,6 +872,10 @@ enum MontageRender {
                     filters.append(c.kind == .video ? "setpts=(PTS-STARTPTS)/\(n(c.speed))" : "setpts=PTS-STARTPTS")
                 }
                 filters.append("fps=\(fps)")
+                // Кадры клипа идут от его начала с шагом 1/fps, а разрез падает куда угодно между кадрами проекта: поток клипа может
+                // кончиться чуть раньше его границы, и кадр проекта в этот промежуток остался бы без картинки (стык «моргал»).
+                // Последний кадр продлевается; сам клип обрезается по своей границе условием показа
+                if c.kind == .video, c.freeze != true { filters.append("tpad=stop_mode=clone:stop_duration=\(n(2.0 / Double(fps)))") }
                 if c.kind == .video, c.freeze != true, let st = c.stab, st > 0 {
                     let r = [8, 16, 32][min(2, st - 1)]
                     filters.append("deshake=rx=\(r):ry=\(r):edge=mirror")
@@ -770,6 +893,22 @@ enum MontageRender {
                 if !c.animCrop, let k = c.crop, k.isActive {
                     let wf = max(0.1, 1 - k.l - k.r), hf = max(0.1, 1 - k.t - k.b)
                     filters.append("crop=w=trunc(iw*\(n(wf))/2)*2:h=trunc(ih*\(n(hf))/2)*2:x=trunc(iw*\(n(k.l))/2)*2:y=trunc(ih*\(n(k.t))/2)*2")
+                }
+                if let lp = c.color?.lut, let safe = MontageRender.safeLUT(lp) {
+                    // таблица цвета — первой: она переводит исходник (например, лог-профиль камеры) в обычный вид, дальше идёт ручная правка
+                    filters.append("lut3d=file='\(safe)':interp=tetrahedral")
+                }
+                var cuts: [(at: Int, make: (String, String) -> [String])] = []     // места, где цепочка клипа разветвляется (маски)
+                if let k = c.color {
+                    // экспозиция (ступени = степени двойки) и чёрная/белая точки: сначала выставляют яркость, чтобы тени и света не срезались
+                    if abs(k.exposure) > 0.01 {
+                        let f = n(pow(2, k.exposure))
+                        filters.append("lutrgb=r='clip(val*\(f),minval,maxval)':g='clip(val*\(f),minval,maxval)':b='clip(val*\(f),minval,maxval)'")
+                    }
+                    if k.blackPoint > 0.003 || k.whitePoint < 0.997 {
+                        let b = n(min(0.5, max(0, k.blackPoint))), w = n(max(k.blackPoint + 0.05, min(1, k.whitePoint)))
+                        filters.append("colorlevels=rimin=\(b):gimin=\(b):bimin=\(b):rimax=\(w):gimax=\(w):bimax=\(w)")
+                    }
                 }
                 do {
                     let ks = c.keys ?? []
@@ -799,6 +938,23 @@ enum MontageRender {
                         let w = n(base.warmth * 0.3), cw = n(-base.warmth * 0.3)
                         filters.append("colorbalance=rs=\(w):bs=\(cw):rm=\(w):bm=\(cw):rh=\(w):bh=\(cw)")
                     }
+                    if abs(base.tint) > 0.003 {
+                        // тон баланса белого: пурпурнее (+) или зеленее (−)
+                        let g = n(-base.tint * 0.3), rb = n(base.tint * 0.15)
+                        filters.append("colorbalance=rs=\(rb):gs=\(g):bs=\(rb):rm=\(rb):gm=\(g):bm=\(rb):rh=\(rb):gh=\(g):bh=\(rb)")
+                    }
+                    if base.lift?.isActive == true || base.mid?.isActive == true || base.gain?.isActive == true {
+                        let a = (base.lift ?? MWheel()).rgb, b = (base.mid ?? MWheel()).rgb, g = (base.gain ?? MWheel()).rgb
+                        filters.append("colorbalance=rs=\(n(a.r)):gs=\(n(a.g)):bs=\(n(a.b)):rm=\(n(b.r)):gm=\(n(b.g)):bm=\(n(b.b)):rh=\(n(g.r)):gh=\(n(g.g)):bh=\(n(g.b))")
+                    }
+                    if let cv = base.curves, cv.isActive {
+                        func pts(_ p: [MPt]) -> String { p.sorted { $0.x < $1.x }.map { "\(n($0.x))/\(n($0.y))" }.joined(separator: " ") }
+                        var parts: [String] = []
+                        for (name, arr) in [("master", cv.master), ("red", cv.red), ("green", cv.green), ("blue", cv.blue)] where !MCurves.isFlat(arr) {
+                            parts.append("\(name)='\(pts(arr))'")
+                        }
+                        filters.append("curves=" + parts.joined(separator: ":"))
+                    }
                     if c.animSharp {
                         filters.append("cas@sh=strength=0")
                         cmds.append(cmdScript(ks, off: off, target: "cas@sh", params: [("strength", 0.5)], base: base.sharpness) { $0.sharp })
@@ -809,6 +965,58 @@ enum MontageRender {
                     } else if base.blur > 0.01 { filters.append("gblur=sigma=\(n(base.blur))") }
                     let script = cmds.filter { !$0.isEmpty }.joined(separator: ";")
                     if !script.isEmpty { filters.insert("sendcmd=c='\(script)'", at: cmdAt) }
+                }
+                // вторичная коррекция (по цвету и/или области): после основной цветокоррекции, до вырезания фона и размера
+                for (si, sec) in (c.color?.secondary ?? []).enumerated() where sec.isActive {
+                    let wFile = sec.useColor ? MontageRender.secondaryLUT(sec, weight: true) : nil
+                    let aFile = sec.hasAdjust ? MontageRender.secondaryLUT(sec, weight: false) : nil
+                    let hasShape = sec.shape == 1 || sec.shape == 2
+                    if wFile == nil && !hasShape && !sec.showMask {          // правка всего кадра без выбора
+                        if let a = aFile { filters.append("lut3d=file='\(a)':interp=tetrahedral") }
+                        continue
+                    }
+                    var shapeExpr: String?
+                    if sec.shape == 1 {
+                        let ang = n(sec.gAngle * Double.pi / 180), e = n(sec.gPos), sf = n(max(0.02, sec.gSoft))
+                        shapeExpr = "255*clip((\(e)-((X/W-0.5)*sin(\(ang))+(Y/H-0.5)*cos(\(ang))))/\(sf)+0.5,0,1)"
+                    } else if sec.shape == 2 {
+                        let r = "clip((1-hypot((X/W-\(n(sec.oX)))/\(n(max(0.02, sec.oW / 2))),(Y/H-\(n(sec.oY)))/\(n(max(0.02, sec.oH / 2)))))/\(n(2 * max(0.02, sec.oSoft)))+0.5,0,1)"
+                        shapeExpr = sec.oOut ? "255*(1-\(r))" : "255*\(r)"
+                    }
+                    let tag = "\(step)s\(si)"
+                    let showOnly = sec.showMask
+                    let useW = wFile != nil
+                    cuts.append((filters.count, { inL, outL in
+                        var lines: [String] = []
+                        var taps: [String] = []
+                        if !showOnly { taps += ["\(tag)a", "\(tag)g0"] }
+                        if useW { taps.append("\(tag)w0") }
+                        if shapeExpr != nil { taps.append("\(tag)m0") }       // маска области строится по самому потоку: тот же размер и те же кадры
+                        if taps.isEmpty { lines.append("[\(inL)]nullsink") }
+                        else if taps.count == 1 { lines.append("[\(inL)]format=gbrp[\(taps[0])]") }
+                        else { lines.append("[\(inL)]format=gbrp,split=\(taps.count)" + taps.map { "[\($0)]" }.joined()) }
+                        var mask = ""
+                        if useW, let wf = wFile {
+                            lines.append("[\(tag)w0]lut3d=file='\(wf)':interp=trilinear[\(tag)w]")
+                            mask = "\(tag)w"
+                        }
+                        if let se = shapeExpr {
+                            lines.append("[\(tag)m0]format=gray,geq=lum='\(se)',format=gbrp[\(tag)m]")
+                            if mask.isEmpty { mask = "\(tag)m" }
+                            else {
+                                lines.append("[\(mask)][\(tag)m]blend=all_mode=multiply[\(tag)k]")
+                                mask = "\(tag)k"
+                            }
+                        }
+                        if showOnly {
+                            lines.append("[\(mask)]null[\(outL)]")
+                        } else {
+                            if let a = aFile { lines.append("[\(tag)g0]lut3d=file='\(a)':interp=tetrahedral[\(tag)g]") }
+                            else { lines.append("[\(tag)g0]null[\(tag)g]") }
+                            lines.append("[\(tag)a][\(tag)g][\(mask)]maskedmerge[\(outL)]")
+                        }
+                        return lines
+                    }))
                 }
                 if let kg = c.keying, kg.on {
                     // вырезание фона: после цвета и обрезки, до размера и положения (прозрачность дальше сохраняется)
@@ -968,12 +1176,20 @@ enum MontageRender {
                 filters.append("setpts=PTS+\(n(v.s))/TB")
                 let lab = "v\(step)"
                 if let mi = maskInfo {
-                    parts.append("[\(v.index):v]" + filters[0..<mi.split].joined(separator: ",") + "[im\(step)]")
-                    parts.append(mi.mask + "[mk\(step)]")
-                    parts.append("[im\(step)][mk\(step)]alphamerge" + (mi.split < filters.count ? "," + filters[mi.split...].joined(separator: ",") : "") + "[\(lab)]")
-                } else {
-                    parts.append("[\(v.index):v]" + filters.joined(separator: ",") + "[\(lab)]")
+                    let mk = mi.mask, st = step
+                    cuts.append((mi.split, { i, o in [mk + "[mk\(st)]", "[\(i)][mk\(st)]alphamerge[\(o)]"] }))
                 }
+                cuts.sort { $0.at < $1.at }
+                var cutCur = "[\(v.index):v]", cutFrom = 0
+                for (ci, cut) in cuts.enumerated() {
+                    let chain = filters[cutFrom..<cut.at].joined(separator: ",")
+                    let ia = "cs\(step)_\(ci)a", ib = "cs\(step)_\(ci)b"
+                    parts.append(cutCur + (chain.isEmpty ? "null" : chain) + "[\(ia)]")
+                    parts += cut.make(ia, ib)
+                    cutCur = "[\(ib)]"; cutFrom = cut.at
+                }
+                let tail = filters[cutFrom...].joined(separator: ",")
+                parts.append(cutCur + (tail.isEmpty ? "null" : tail) + "[\(lab)]")
 
                 var x = "0", y = "0"
                 if pip {
@@ -1003,7 +1219,7 @@ enum MontageRender {
                     }
                 }
                 if enE <= enS { enE = enS + 0.04 }
-                parts.append("[\(cur)][\(lab)]overlay=x='\(x)':y='\(y)':eof_action=pass:enable='between(t,\(n(enS)),\(n(enE)))'[\(next)]")
+                parts.append("[\(cur)][\(lab)]overlay=x='\(x)':y='\(y)':eof_action=pass:enable='gte(t,\(n(enS)))*lt(t,\(n(enE)))'[\(next)]")
                 cur = next
                 haveVideo = true
                 if extra.count == 2 {
@@ -1798,6 +2014,35 @@ final class MontageModel: ObservableObject {
         return k
     }
 
+    /// Ключ на момент local (секунды от начала клипа) с теми же значениями, что получились бы по ключам клипа; свойства, которые клип
+    /// не анимирует, в него не попадают (иначе они стали бы анимированными)
+    func boundaryKey(_ c: MClip, at local: Double) -> MKey {
+        var k = snapshotKey(c, at: local)
+        if !c.animBri { k.bri = nil }
+        if !c.animVol { k.vol = nil }
+        if !c.animCrop { k.crop = nil }
+        if !c.animSize { k.tsize = nil }
+        if !c.animAng { k.ang = nil }
+        return k
+    }
+
+    /// Ключи двух половинок клипа, разрезанного на моменте local: у левой остаются ключи до разреза (плюс ключ на самом разрезе),
+    /// у правой — после него, со сдвигом к её началу (плюс ключ на её начале), чтобы анимация продолжалась с того же места
+    func splitKeys(_ c: MClip, at local: Double) -> (left: [MKey], right: [MKey])? {
+        guard let ks = c.keys, !ks.isEmpty else { return nil }
+        let sorted = ks.sorted { $0.t < $1.t }
+        var edge = boundaryKey(c, at: local)
+        var left = sorted.filter { $0.t < local - 0.001 }
+        edge.t = local
+        left.append(edge)
+        var right = [MKey]()
+        var first = edge
+        first.id = UUID(); first.t = 0
+        right.append(first)
+        for var k in sorted where k.t > local + 0.001 { k.t -= local; right.append(k) }
+        return (left, right)
+    }
+
     /// Сдвиг центра клипа (или титра) от центра кадра в долях ширины и высоты кадра в момент маркера: 0 — по середине
     func centerOffset(_ c: MClip) -> (x: Double, y: Double)? {
         guard let r = frameRect(c) ?? titleRect(c) else { return nil }
@@ -1815,6 +2060,27 @@ final class MontageModel: ObservableObject {
         edit(id) { c in
             if c.kind == .title { applyTitleRect(&c, rect: rect) }
             else { applyBox(&c, MBox(x: rect.minX / W, y: rect.minY / H, w: rect.width / W, h: rect.height / H)) }
+        }
+    }
+
+    /// Размер клипа относительно «вписан в кадр» (1 — вписан, 2 — вдвое крупнее) по его текущей рамке
+    func sizeFactor(_ c: MClip) -> Double {
+        guard let r = frameRect(c), r.height > 0, r.width > 0 else { return 1 }
+        let W = Double(project.width), H = Double(project.height)
+        let a = Double(r.width / r.height)
+        return Double(r.width) / max(1, a >= W / H ? W : H * a)
+    }
+
+    /// Меняет размер клипа от 25 % до 400 % «вписанного» вокруг его центра; место центра не меняется
+    func setSizeFactor(_ id: UUID, _ f: Double) {
+        guard let c0 = clip(id), let r = frameRect(c0), r.height > 0, r.width > 0 else { return }
+        let W = Double(project.width), H = Double(project.height)
+        let a = Double(r.width / r.height)
+        let nw = (a >= W / H ? W : H * a) * min(4, max(0.25, f)), nh = nw / a
+        let x = Double(r.midX) - nw / 2, y = Double(r.midY) - nh / 2
+        edit(id) { c in
+            c.scale = 1
+            applyBox(&c, MBox(x: x / W, y: y / H, w: nw / W, h: nh / H))
         }
     }
 
@@ -2400,6 +2666,7 @@ final class MontageModel: ObservableObject {
     // MARK: закладки и заметки к файлам
 
     @Published var notesMedia: UUID?        // файл, для которого открыто окно заметок
+    @Published var propsMedia: UUID?        // файл, для которого открыто окно свойств
     @Published var sourceSeek: Double?      // просьба перемотать показанный исходник
     var sourceTime: Double = 0              // где сейчас показанный исходник
 
@@ -2572,7 +2839,18 @@ final class MontageModel: ObservableObject {
         if m.duration <= 0 && !m.isImage { message = T("Длительность файла ещё не определена"); return }
         checkpoint()
         // файл перетащили на конкретное место дорожки — остальное раздвигается, а не мешает
-        if time != nil && track != nil { makeRoom(tracks: [c.track], at: c.start, len: c.duration) }
+        if time != nil && track != nil {
+            // попали в середину занятого клипа — файл не режет его, а встаёт к ближайшему краю (клип или следующие сдвигаются)
+            if let hit = project.clips.first(where: { $0.track == c.track && $0.start < c.start - 0.001 && $0.end > c.start + 0.001 }) {
+                c.start = (c.start - hit.start) < (hit.end - c.start) ? hit.start : hit.end
+            }
+            // прилипание: файл притягивается к концу ближайшего клипа слева или к началу дорожки
+            if snap {
+                let left = project.clips.filter { $0.track == c.track && $0.start < c.start - 0.001 }.max(by: { $0.start < $1.start })
+                c.start = left?.end ?? 0
+            }
+            makeRoom(tracks: [c.track], at: c.start, len: c.duration)
+        }
         guard let s0 = settle(c.start, dur: c.duration, track: c.track, id: c.id) else { message = T("Сюда этот файл не положить"); return }
         c.start = s0
         project.clips.append(c)
@@ -2635,6 +2913,7 @@ final class MontageModel: ObservableObject {
             b.start = t
             b.fadeIn = 0; b.transition = .none
             a.fadeOut = 0
+            if let k = splitKeys(project.clips[i], at: t - a.start) { a.keys = k.left; b.keys = k.right }
             project.clips[i] = a
             project.clips.append(b)
             rightOf[id] = b.id
@@ -2654,13 +2933,15 @@ final class MontageModel: ObservableObject {
             ?? project.clips.filter({ $0.kind == .video && $0.freeze != true && $0.start + 0.05 < t && $0.end - 0.05 > t }).max(by: { $0.track < $1.track })
         guard let c = pick else { message = T("Поставьте маркер внутрь видеоклипа"); return }
         let src = c.srcTime(at: t - c.start)
+        var frozenKey: MKey?
+        if !(c.keys ?? []).isEmpty { var k = boundaryKey(c, at: t - c.start); k.t = 0; frozenKey = k }     // положение и размер на этот момент
         selection = c.id; extra = []
         split()
         let tracks = Set(expandedSelection().map { $0.track })
         for i in project.clips.indices where tracks.contains(project.clips[i].track) && project.clips[i].start >= t - 0.001 { project.clips[i].start += secs }
         var f = c
         f.id = UUID(); f.linkID = nil; f.start = t; f.inPoint = 0; f.outPoint = secs; f.speed = 1; f.reversed = nil
-        f.hasAudio = false; f.freeze = true; f.freezeAt = src; f.fadeIn = 0; f.fadeOut = 0; f.transition = .none; f.keys = nil; f.srcDuration = 0
+        f.hasAudio = false; f.freeze = true; f.freezeAt = src; f.fadeIn = 0; f.fadeOut = 0; f.transition = .none; f.keys = frozenKey.map { [$0] }; f.srcDuration = 0; f.stab = nil
         project.clips.append(f)
         selection = f.id; extra = []
     }
@@ -2716,6 +2997,65 @@ final class MontageModel: ObservableObject {
     func overlapWithPrevious(of c: MClip) -> Double {
         let p = project.clips.filter { $0.id != c.id && $0.track == c.track && $0.isVisual && $0.start < c.start && $0.end > c.start + 0.05 }.max(by: { $0.start < $1.start })
         return p.map { min($0.end, c.end) - c.start } ?? 0
+    }
+
+    /// Выбирает тип перехода; при включённом прилипании клип сам втягивается на левый клип на длину перехода
+    func setTransition(_ t: MTransition) {
+        let ids = selectedIDs
+        editSelected { $0.transition = t }
+        if t == .none {
+            // без перехода нахлёста быть не может: клип выталкивается вправо до конца левого соседа и толкает всё правее (и связанные)
+            for id in ids { pushOutOverlap(id) }
+        } else if snap, ids.count == 1, let id = ids.first { snapJunction(id) }
+    }
+
+    /// Убирает нахлёст клипа с левым соседом по дорожке (клип и всё правее него едут вправо)
+    private func pushOutOverlap(_ id: UUID) {
+        guard let c = clip(id), let p = project.clips.filter({ $0.id != c.id && $0.track == c.track && $0.start < c.start - 0.001 && $0.end > c.start + 0.001 })
+            .max(by: { $0.end < $1.end }) else { return }
+        shiftTail(c, by: p.end - c.start)
+    }
+
+    /// Меняет длительность перехода; при включённом прилипании клип сдвигается так, чтобы нахлёст был равен длине перехода
+    func setTransitionDur(_ v: Double) {
+        let single = selectedIDs.count == 1 ? selectedIDs.first : nil
+        editSelected { $0.transitionDur = v }
+        if snap, let id = single { snapJunction(id) }
+    }
+
+    /// Ставит нахлёст клипа с левым соседом равным длине перехода: клип и всё правее него (и связанные с ним, вместе со своими дорожками) едут вместе
+    private func snapJunction(_ id: UUID) {
+        guard let c = clip(id), c.isVisual, c.transition != .none else { return }
+        let prevs = project.clips.filter { $0.id != c.id && $0.track == c.track && $0.isVisual && $0.start < c.start - 0.001
+            && ($0.end > c.start + 0.05 || abs($0.end - c.start) < 0.05) }
+        guard let p = prevs.max(by: { $0.start < $1.start }) else { return }
+        let d = min(3.0, c.transitionDur ?? 0.6, p.duration - 0.1, c.duration / 2)
+        guard d >= 0.1 else { return }
+        let delta = (p.end - d) - c.start
+        guard abs(delta) > 0.02 else { return }
+        shiftTail(c, by: delta)
+    }
+
+    /// Сдвигает клип и всё правее него на его дорожке (и дорожках связанных клипов) на delta; влево — не глубже конца того, что остаётся слева
+    private func shiftTail(_ c: MClip, by d0: Double) {
+        var delta = d0
+        var g = group(of: c.id)
+        if !g.contains(where: { $0.id == c.id }) { g.append(c) }
+        let tracks = Set(g.map { $0.track })
+        let from = (g.map { $0.start }.min() ?? c.start) - 0.001
+        if delta < 0 {
+            // на других дорожках клипы не заезжают левее конца того, что остаётся слева от них
+            for t in tracks where t != c.track {
+                let tail = project.clips.filter { $0.track == t && $0.start >= from }
+                guard let lo = tail.map({ $0.start }).min() else { continue }
+                let prevEnd = project.clips.filter { $0.track == t && $0.start < from && $0.end <= lo + 0.001 }.map { $0.end }.max() ?? 0
+                delta = max(delta, -(lo - prevEnd))
+            }
+        }
+        guard abs(delta) > 0.001 else { return }
+        for i in project.clips.indices where tracks.contains(project.clips[i].track) && project.clips[i].start >= from {
+            project.clips[i].start = max(0, project.clips[i].start + delta)
+        }
     }
 
     /// Делает переход на стыке: клип заходит на предыдущий на dur секунд.
@@ -3281,21 +3621,46 @@ final class MontageModel: ObservableObject {
         if dT == 0, allowPrev == nil, let x = p.clips.first(where: { !moving.contains($0.id) && $0.track == tr && $0.start < want - 0.001 && $0.end > want + 0.001 }) {
             want = want < x.start + (x.end - x.start) / 2 ? x.start : x.end
         }
-        let delta = want - c.start
+        // прилипание: клип притягивается к первому препятствию слева — к концу ближайшего клипа дорожки или к её началу;
+        // если у клипа включён переход, он заезжает на левый клип на длину перехода. Без прилипания клип остаётся там, куда его поставили
+        if snap {
+            let left = p.clips.filter { !moving.contains($0.id) && $0.track == tr && $0.start < want - 0.001 }.max(by: { $0.start < $1.start })
+            if let l = left {
+                var target = l.end
+                if c.isVisual && c.transition != .none && l.isVisual {
+                    let d = min(3.0, c.transitionDur ?? 0.6, l.duration - 0.1, c.duration / 2)
+                    if d >= 0.1 { target = l.end - d }
+                }
+                want = max(0, target)
+            } else {
+                want = 0
+            }
+        }
+        // при включённом прилипании клипы, что идут следом, едут за двигаемым влево, пока впереди есть место.
+        // Следом едут только клипы дорожки двигаемого клипа, все на одно расстояние; связанные с ними обрабатываются ниже, как раньше
+        var delta = want - c.start
         var linkShift: [UUID: Double] = [:]
         var pushed = Set<UUID>()
-        // при включённом прилипании клипы, что идут следом, едут за двигаемым влево, пока впереди есть место
         if snap && delta < -0.0005 && dT == 0 {
-            for t in Set(p.clips.filter { moving.contains($0.id) }.map { $0.track }) {
-                let mem = p.clips.filter { moving.contains($0.id) && $0.track == t }
-                guard let lo = mem.map({ $0.start }).min(), let hi = mem.map({ $0.end }).max() else { continue }
-                let prevEnd = p.clips.filter { !moving.contains($0.id) && $0.track == t && $0.end <= lo + 0.001 }.map { $0.end }.max() ?? 0
-                let shift = max(delta, -(lo - prevEnd))
-                guard shift < -0.0005 else { continue }
-                for k in p.clips.indices where !moving.contains(p.clips[k].id) && p.clips[k].track == t && p.clips[k].start >= hi - 0.001 {
-                    p.clips[k].start += shift
-                    pushed.insert(p.clips[k].id)
-                    if let l = p.clips[k].linkID, abs(shift) > abs(linkShift[l] ?? 0) { linkShift[l] = shift }
+            var follow = Set<UUID>()
+            // едут следом только клипы той дорожки, на которой лежит двигаемый клип (все, что правее него)
+            if let hi = p.clips.filter({ moving.contains($0.id) && $0.track == c.track }).map({ $0.end }).max() {
+                for q in p.clips where !moving.contains(q.id) && q.track == c.track && q.start >= hi - 0.001 { follow.insert(q.id) }
+            }
+            if !follow.isEmpty {
+                var shift = delta
+                // двигаемые клипы не заезжают левее конца того, что остаётся слева от них на дорожке
+                if let lo = p.clips.filter({ moving.contains($0.id) && $0.track == c.track }).map({ $0.start }).min() {
+                    let prevEnd = p.clips.filter { !moving.contains($0.id) && !follow.contains($0.id) && $0.track == c.track && $0.end <= lo + 0.001 }.map { $0.end }.max() ?? 0
+                    shift = max(shift, -(lo - prevEnd))
+                }
+                if shift < -0.0005 {
+                    for k in p.clips.indices where follow.contains(p.clips[k].id) {
+                        p.clips[k].start += shift
+                        pushed.insert(p.clips[k].id)
+                        if let l = p.clips[k].linkID, abs(shift) > abs(linkShift[l] ?? 0) { linkShift[l] = shift }     // связанные едут по прежней логике
+                    }
+                    delta = shift          // двигаемые клипы остаются вплотную к тем, что едут за ними
                 }
             }
         }
@@ -3407,13 +3772,19 @@ final class MontageModel: ObservableObject {
 
     // MARK: кадр предпросмотра
 
+    /// Кадр обновляется и в процессе правки (пока тянешь ползунок), а не только после паузы: уже запланированный расчёт не сбрасывается
+    /// новой правкой, а берёт самое свежее состояние в момент запуска
+    private var framePending = false
     func requestFrame(delay: Double = 0.18) {
-        frameWork?.cancel()
         if playerURL == nil, let img = frameCache.object(forKey: frameKey(frameTime)) {
+            frameWork?.cancel(); framePending = false
             previewImage = img          // этот кадр уже считали — показываем сразу
             return
         }
-        let w = DispatchWorkItem { [weak self] in self?.renderFrame() }
+        if framePending && delay > 0.001 { return }
+        frameWork?.cancel()
+        framePending = true
+        let w = DispatchWorkItem { [weak self] in self?.framePending = false; self?.renderFrame() }
         frameWork = w
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: w)
     }
@@ -3434,11 +3805,28 @@ final class MontageModel: ObservableObject {
             DispatchQueue.main.async {
                 if let i = img {
                     self.frameCache.setObject(i, forKey: key)
-                    if key == self.frameKey(self.frameTime) { self.previewImage = i }
+                    // пока идёт правка, ключ уже сменился, но свежий для глаза кадр всё равно показываем — следующий расчёт уже стоит в очереди
+                    if self.playerURL == nil { self.previewImage = i }
                 }
                 self.frameBusy = false
                 if self.frameQueued { self.frameQueued = false; self.requestFrame(delay: 0) }
             }
+        }
+    }
+
+    /// Кадр для приборов (осциллограф, вектороскоп): то, что сейчас под маркером, уже с цветокоррекцией
+    private var scopeBusy = false
+    func scopeFrame(_ done: @escaping (NSImage?) -> Void) {
+        guard !scopeBusy, let t = ToolsManager.shared.tools else { return }
+        scopeBusy = true
+        let proj = viewProject, time = playhead, dir = Self.projectDir
+        DispatchQueue.global(qos: .userInitiated).async {
+            var img: NSImage?
+            if let plan = try? MontageRender.plan(proj, tools: t, from: time, to: time + 0.3, mode: .still(width: 320), tempDir: dir) {
+                img = MontageRender.runStill(t, plan)
+                plan.cleanup()
+            }
+            DispatchQueue.main.async { self.scopeBusy = false; done(img) }
         }
     }
 
@@ -3477,6 +3865,10 @@ final class MontageModel: ObservableObject {
         h.update(data: Data("fmt2-pcm".utf8))          // формат кусков: прежние куски (со сжатым звуком) пересоберутся
         h.update(data: (try? e.encode(p)) ?? Data(UUID().uuidString.utf8))
         // исходные файлы: если файл заменили, отпечаток меняется и старый кусок не используется
+        for path in Set(p.clips.compactMap { $0.color?.lut }).sorted() {       // таблицу цвета могли заменить, не меняя имени
+            let a = try? FileManager.default.attributesOfItem(atPath: path)
+            h.update(data: Data("lut|\(path)|\((a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)|\((a?[.size] as? NSNumber)?.int64Value ?? 0)".utf8))
+        }
         for path in used.sorted() {
             let a = try? FileManager.default.attributesOfItem(atPath: path)
             let mt = (a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
@@ -3543,6 +3935,10 @@ final class MontageModel: ObservableObject {
     /// Предсборка просмотра: сколько кусков сетки уже собрано (для индикатора в списке файлов)
     /// Собирать куски впрок и во время воспроизведения (по умолчанию да; выключить, если на слабом Маке просмотр подтормаживает)
     static var prepWhilePlaying: Bool { UserDefaults.standard.object(forKey: "montagePrepWhilePlaying") as? Bool ?? true }
+    /// Скорость фоновой сборки: 0 — бережная (2 потока, один кусок), 1 — обычная (4 потока, один кусок), 2 — быстрая (все ядра, два куска сразу)
+    static var buildSpeed: Int { let v = UserDefaults.standard.object(forKey: "montageBuildSpeed") as? Int ?? 1; return min(2, max(0, v)) }
+    /// Чтение исходников видеокартой при сборке просмотра (быстрее на тяжёлых исходниках; если что-то не читается, ffmpeg сам переходит на процессор)
+    static var previewHardwareDecode: Bool { UserDefaults.standard.object(forKey: "montagePreviewHW") as? Bool ?? true }
     @Published var prepDone = 0
     @Published var prepTotal = 0
     @Published var prepBusy = false
@@ -3580,10 +3976,12 @@ final class MontageModel: ObservableObject {
     }
 
     private func prepNext() {
-        guard ToolsManager.shared.tools != nil, total >= 0.2, !prepRunning else { return }
+        guard ToolsManager.shared.tools != nil, total >= 0.2 else { return }
         refreshPrepStatus()
-        // пока играет просмотр, лишнего впрок не собираем (нужные следующие куски плеер запрашивает сам): процессор нужен воспроизведению
-        guard scrubTime == nil, rendering == nil, exporting == nil, chunkBuilding.isEmpty, !(playerURL != nil && isPlaying && !Self.prepWhilePlaying) else { schedulePrep(delay: 3); return }   // занято — попробуем позже
+        // пока играет просмотр, лишнего впрок не собираем, если так выбрано (нужные следующие куски плеер запрашивает сам)
+        guard scrubTime == nil, rendering == nil, exporting == nil, !(playerURL != nil && isPlaying && !Self.prepWhilePlaying) else { schedulePrep(delay: 3); return }   // занято — попробуем позже
+        let maxPar = Self.buildSpeed == 2 ? 2 : 1
+        guard chunkBuilding.count < maxPar else { return }          // когда кусок соберётся, подготовка продолжится сама
         let vp = viewProject
         let vTotal = total
         let grid = Int((vTotal / Self.chunkLen).rounded(.up))
@@ -3592,15 +3990,15 @@ final class MontageModel: ObservableObject {
             let from = Double(i) * Self.chunkLen, to = min(vTotal, from + Self.chunkLen)
             guard to - from > 0.1 else { continue }
             let key = chunkKey(vp, from, to)
-            if prepFailed.contains(key) || cachedChunk(key) != nil { continue }
+            if prepFailed.contains(key) || cachedChunk(key) != nil || chunkBuilding[key] != nil { continue }
             prepRunning = true
             buildChunk(vp, from: from, to: to, foreground: false) { [weak self] url, _ in
                 guard let self = self else { return }
-                self.prepRunning = false
+                self.prepRunning = !self.chunkBuilding.isEmpty
                 if url == nil { self.prepFailed.insert(key) }
                 self.schedulePrep(delay: url == nil ? 2 : 0.2)
             }
-            return
+            if chunkBuilding.count >= maxPar { return }
         }
     }
 
@@ -3621,8 +4019,11 @@ final class MontageModel: ObservableObject {
                 plan.args = plan.args.map { $0 == "__OUTPUT__" ? out.path : $0 }
                 if !foreground, let i = plan.args.lastIndex(of: out.path) {
                     // фоновая сборка не должна отнимать у воспроизведения все ядра: иначе кадры и звук идут рывками (особенно на переходах)
-                    plan.args.insert(contentsOf: ["-threads", "2"], at: i)
-                    plan.args.insert(contentsOf: ["-filter_complex_threads", "2"], at: 1)
+                    let th = [2, 4, 0][Self.buildSpeed]
+                    if th > 0 {
+                        plan.args.insert(contentsOf: ["-threads", "\(th)"], at: i)
+                        plan.args.insert(contentsOf: ["-filter_complex_threads", "\(th)"], at: 1)
+                    }
                 }
                 let r = FFmpegRunner.run(t.ffmpeg, args: plan.args, duration: plan.duration,
                                          register: { if foreground { self.setProcess($0) } },

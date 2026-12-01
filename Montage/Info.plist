@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Монтаж</string>
+    <key>CFBundleDisplayName</key><string>Монтаж</string>
+    <key>CFBundleIdentifier</key><string>ru.local.StartMenu.Montage</string>
+    <key>CFBundleIconFile</key><string>MontageIcon</string>
+    <key>CFBundleExecutable</key><string>Montage</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>16.0</string>
+    <key>CFBundleVersion</key><string>16.0</string>
+    <key>CFBundleDevelopmentRegion</key><string>ru</string>
+    <key>CFBundleLocalizations</key><array><string>ru</string><string>en</string></array>
+    <key>NSHumanReadableCopyright</key><string>© 2026 Andy Khristoforov</string>
+    <key>LSMinimumSystemVersion</key><string>12.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSMicrophoneUsageDescription</key><string>«Монтаж» использует микрофон, когда вы нажимаете «Запись»: звук ложится на звуковую дорожку проекта. / Montage uses the microphone when you press Record: the sound goes onto an audio track of the project.</string>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key><string>Montage project</string>
+            <key>CFBundleTypeExtensions</key><array><string>montage</string></array>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Owner</string>
+        </dict>
+    </array>
+</dict>
+</plist>

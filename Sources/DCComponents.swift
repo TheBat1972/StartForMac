@@ -221,8 +221,14 @@ private func loadDroppedFileURL(_ p: NSItemProvider, fallback: @escaping () -> V
 }
 
 extension View {
-    func fileDrop(targeted: Binding<Bool>, _ handler: @escaping ([URL]) -> Void) -> some View {
+    /// ignoreText: перетаскивание без файлов (только текст) молча принимается и ничего не делает — так «Монтаж» не реагирует,
+    /// если файл потянули из его же библиотеки и бросили обратно
+    func fileDrop(targeted: Binding<Bool>, ignoreText: Bool = false, _ handler: @escaping ([URL]) -> Void) -> some View {
         onDrop(of: [UTType.fileURL, UTType.item], isTargeted: targeted) { providers in
+            if ignoreText, !providers.isEmpty,
+               providers.allSatisfy({ $0.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) && !$0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) {
+                return true
+            }
             dropDiagQueue.sync { dropDiag = [] }
             // Сначала настоящие пути прямо из буфера перетаскивания: так Finder отдаёт сами файлы, а не их копии
             let real = (NSPasteboard(name: .drag).readObjects(forClasses: [NSURL.self],

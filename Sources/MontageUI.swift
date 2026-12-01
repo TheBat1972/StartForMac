@@ -35,58 +35,143 @@ enum MontageIO {
 final class MontageWindowController: NSObject, NSWindowDelegate {
     static let shared = MontageWindowController()
     private var window: NSWindow?
+    private var panels: [NSWindow] = []
     private var monitor: Any?
     private var clickMonitor: Any?
+    private var tearingDown = false
     private let model = MontageModel.shared
 
+    /// Сколько окон у «Монтажа»: 1 — единое окно; 2 — верх (библиотека, просмотр, свойства) и отдельно монтажный стол;
+    /// 4 — библиотека, просмотр, свойства и монтажный стол каждый в своём окне. Окна можно разнести по мониторам
+    static var layout: Int {
+        let d = UserDefaults.standard
+        if let v = d.object(forKey: "montageLayout") as? Int, [1, 2, 4].contains(v) { return v }
+        return d.bool(forKey: "montageSplit") ? 4 : 1      // прежняя настройка «Отдельные окна панелей» — это четыре окна
+    }
+    private var panelNames: [String] = []
+
+    private func isMine(_ w: NSWindow?) -> Bool { w != nil && (w === window || panels.contains { $0 === w }) }
+    private var allWindows: [NSWindow] { (window.map { [$0] } ?? []) + panels }
+
     func show() {
-        if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 880),
-                             styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                             backing: .buffered, defer: false)
-            w.isReleasedWhenClosed = false
-            w.contentMinSize = NSSize(width: 1240, height: 800)     // минимум для содержимого, без заголовка окна: иначе верх содержимого уходит под заголовок
-            w.contentView = NSHostingView(rootView: LangRefresh { MontageRootView(m: MontageModel.shared) })
-            w.delegate = self
-            if !w.setFrameUsingName("MontageWindow") { w.center() }
-            w.setFrameAutosaveName("MontageWindow")
-            window = w
-            NotificationCenter.default.addObserver(self, selector: #selector(languageChanged), name: .languageChanged, object: nil)
-        }
-        window?.title = T("Видео монтаж")
+        if allWindows.isEmpty { Self.layout == 1 ? buildWindow() : buildPanels() }
+        retitle()
         installMonitor()
         NSApp.windows.compactMap { $0 as? PopupWindow }.forEach { $0.orderOut(nil) }
         NSApp.activate(ignoringOtherApps: true)
-        window?.makeKeyAndOrderFront(nil)
+        if panels.isEmpty { window?.makeKeyAndOrderFront(nil) }
+        else { panels.forEach { $0.orderFront(nil) }; (panels.count == 4 ? panels[1] : panels[0]).makeKeyAndOrderFront(nil) }
         ToolsManager.shared.checkUpdates()
         model.refreshMissing()
         model.probeMissing()
         model.requestFrame(delay: 0.2)
     }
 
-    @objc private func languageChanged() { window?.title = T("Видео монтаж") }
+    /// Переключает число окон на лету (1, 2 или 4): проект и воспроизведение не прерываются
+    func setLayout(_ n: Int) {
+        guard [1, 2, 4].contains(n), n != Self.layout else { return }
+        UserDefaults.standard.set(n, forKey: "montageLayout")
+        NotificationCenter.default.post(name: .montageSplitChanged, object: nil)
+        guard !allWindows.isEmpty else { return }
+        let old = allWindows
+        old.forEach { saveFrame($0) }
+        window = nil; panels = []
+        tearingDown = true
+        for w in old { w.delegate = nil; w.orderOut(nil) }
+        DispatchQueue.main.async { old.forEach { $0.contentView = nil; $0.close() }; self.tearingDown = false }
+        show()
+    }
+
+    private func buildWindow() {
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 880),
+                         styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                         backing: .buffered, defer: false)
+        w.isReleasedWhenClosed = false
+        w.contentMinSize = NSSize(width: 1240, height: 800)     // минимум для содержимого, без заголовка окна: иначе верх содержимого уходит под заголовок
+        w.contentView = NSHostingView(rootView: LangRefresh { MontageRootView(m: MontageModel.shared) })
+        w.delegate = self
+        if !w.setFrameUsingName("MontageWindow") { w.center() }
+        w.setFrameAutosaveName("MontageWindow")
+        window = w
+        NotificationCenter.default.addObserver(self, selector: #selector(languageChanged), name: .languageChanged, object: nil)
+    }
+
+    private func buildPanels() {
+        let vf = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+        let g: CGFloat = 8, tlH: CGFloat = 372, libW: CGFloat = 260, propW: CGFloat = 290
+        let upperY = vf.minY + g + tlH + g
+        let upperH = max(380, vf.maxY - upperY - g)
+        let two = Self.layout == 2
+        let defs: [(MontageDockView.Kind, String, NSRect, NSSize)] = two ? [
+            (.top, "Просмотр и панели", NSRect(x: vf.minX + g, y: upperY, width: vf.width - 2 * g, height: upperH), NSSize(width: 1060, height: 460)),
+            (.timeline, "Монтажный стол", NSRect(x: vf.minX + g, y: vf.minY + g, width: vf.width - 2 * g, height: tlH), NSSize(width: 760, height: 260))] : [
+            (.library, "Библиотека", NSRect(x: vf.minX + g, y: upperY, width: libW, height: upperH), NSSize(width: 220, height: 300)),
+            (.preview, "Просмотр", NSRect(x: vf.minX + g + libW + g, y: upperY, width: max(560, vf.width - libW - propW - 4 * g), height: upperH), NSSize(width: 520, height: 340)),
+            (.properties, "Свойства", NSRect(x: vf.maxX - g - propW, y: upperY, width: propW, height: upperH), NSSize(width: 250, height: 400)),
+            (.timeline, "Монтажный стол", NSRect(x: vf.minX + g, y: vf.minY + g, width: vf.width - 2 * g, height: tlH), NSSize(width: 760, height: 260))]
+        for (kind, name, rect, minSize) in defs {
+            let w = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            w.isReleasedWhenClosed = false
+            w.contentMinSize = minSize
+            w.contentView = NSHostingView(rootView: LangRefresh { MontageDockView(kind: kind, m: MontageModel.shared) })
+            w.delegate = self
+            w.title = T(name)
+            w.setFrame(rect, display: false)
+            let key = (two ? "MontagePanel2-" : "MontagePanel-") + name
+            _ = w.setFrameUsingName(key)
+            w.setFrameAutosaveName(key)
+            panels.append(w)
+        }
+        panelNames = defs.map { $0.1 }
+        NotificationCenter.default.addObserver(self, selector: #selector(languageChanged), name: .languageChanged, object: nil)
+    }
+
+    /// Запоминает место и размер окна прямо сейчас, чтобы после закрытия оно открылось там же
+    private func saveFrame(_ w: NSWindow) {
+        let n = w.frameAutosaveName
+        if !n.isEmpty { w.saveFrame(usingName: n) }
+    }
+
+    private func retitle() {
+        window?.title = T("Видео монтаж")
+        for (w, n) in zip(panels, panelNames) { w.title = T(n) }
+    }
+
+    @objc private func languageChanged() { retitle() }
+
+    func windowDidMove(_ notification: Notification) { if let w = notification.object as? NSWindow { saveFrame(w) } }
+    func windowDidEndLiveResize(_ notification: Notification) { if let w = notification.object as? NSWindow { saveFrame(w) } }
 
     func windowWillClose(_ notification: Notification) {
+        guard !tearingDown else { return }
+        tearingDown = true
         if let m = monitor { NSEvent.removeMonitor(m); monitor = nil }
         if let m = clickMonitor { NSEvent.removeMonitor(m); clickMonitor = nil }
         model.purgePreviews()
         model.flush()
-        // Окно закрыто — монтаж выгружается: плееры останавливаются, а содержимое окна освобождается из памяти.
-        // Следующее открытие соберёт окно заново (проект и положение окна сохранены)
+        // Окно закрыто — монтаж выгружается: плееры останавливаются, а содержимое окон освобождается из памяти.
+        // Следующее открытие соберёт окна заново (проект и положение окон сохранены). Закрытие любой панели закрывает все
         model.playerURL = nil
         model.sourcePath = nil
         model.isPlaying = false
         NotificationCenter.default.removeObserver(self, name: .languageChanged, object: nil)
-        let w = window
-        window = nil
-        DispatchQueue.main.async { w?.delegate = nil; w?.contentView = nil }
+        let ws = allWindows
+        ws.forEach { saveFrame($0) }
+        window = nil; panels = []
+        for w in ws { w.delegate = nil; if w !== notification.object as? NSWindow { w.close() } }
+        DispatchQueue.main.async {
+            ws.forEach { $0.contentView = nil }
+            self.tearingDown = false
+            // отдельное приложение «Монтаж» закрывается вместе с окнами монтажа, даже если осталось открытым окно настроек
+            if MontageLauncher.isStandalone { NSApp.terminate(nil) }
+        }
     }
 
     private func installMonitor() {
         // щелчок вне поля ввода снимает с него фокус — иначе ⌘C, ⌘V и другие сочетания достаются полю поиска, а не монтажу
         if clickMonitor == nil {
             clickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
-                guard let w = self?.window, e.window === w, w.firstResponder is NSTextView,
+                guard let self = self, let w = e.window, self.isMine(w), w.firstResponder is NSTextView,
                       var v = w.contentView?.hitTest(e.locationInWindow) else { return e }
                 while true {
                     if v is NSTextView || v is NSTextField { return e }
@@ -99,7 +184,7 @@ final class MontageWindowController: NSObject, NSWindowDelegate {
         }
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-            guard let self = self, let w = self.window, NSApp.keyWindow === w, !(w.firstResponder is NSTextView) else { return e }
+            guard let self = self, let w = NSApp.keyWindow, self.isMine(w), !(w.firstResponder is NSTextView) else { return e }
             return self.handle(e) ? nil : e
         }
     }
@@ -171,29 +256,7 @@ struct MontageRootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ToolsBanner()
-            if !m.missingPaths.isEmpty {
-                HStack(spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.red)
-                    Text(T("Не найдены файлы") + ": \(m.missingPaths.count)").font(.callout.bold())
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(m.missingPaths.map { ($0 as NSString).lastPathComponent }.sorted().prefix(3).joined(separator: ", ")
-                             + (m.missingPaths.count > 3 ? "…" : ""))
-                            .font(.caption).foregroundColor(.secondary).lineLimit(1)
-                        if !m.missingNote.isEmpty { Text(m.missingNote).font(.caption).foregroundColor(.orange).lineLimit(5).textSelection(.enabled) }
-                    }
-                    Spacer()
-                    if m.missingAccess {
-                        Button(T("Открыть настройки доступа")) {
-                            if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") { NSWorkspace.shared.open(u) }
-                        }
-                    }
-                    Button(T("Указать папку для поиска…")) { m.relinkAskFolder() }
-                        .help(T("Найти потерянные файлы по именам в выбранной папке и подключить их"))
-                }
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(Color.red.opacity(0.12))
-            }
+            MontageBanners(m: m)
             HStack(spacing: 6) {
                 MediaBin(m: m).frame(width: 240).mZone()
                 MontagePreview(m: m).frame(minWidth: 680, maxWidth: .infinity, maxHeight: .infinity).mZone()
@@ -220,6 +283,61 @@ struct MontageRootView: View {
                 }
                 .onEnded { _ in dragStart = nil })
             .help(T("Потяните вниз, чтобы уменьшить монтажный стол и увеличить окно просмотра"))
+            MontageTimelineZone(m: m)
+            .mZone()
+            .padding(.horizontal, 6).padding(.bottom, 4)
+            .frame(height: 352 + 4 - shrink)
+        }
+        .frame(minWidth: 1240, minHeight: 800)
+        .fileDrop(targeted: $targeted, ignoreText: true) { m.dropFiles($0) }
+        .sheet(isPresented: $showComponents) { MontageComponentsSheet(close: { showComponents = false }) }
+        .sheet(isPresented: $m.bookmarksOpen) { MontageBookmarksSheet(m: m, close: { m.bookmarksOpen = false }) }
+        .sheet(isPresented: $showExport) {
+            MontageExportSheet(m: m, s: exportSettings, close: { showExport = false })
+        }
+        .alert(isPresented: Binding(get: { m.message != nil }, set: { if !$0 { m.message = nil } })) {
+            Alert(title: Text(m.message ?? ""), dismissButton: .default(Text("OK")))
+        }
+    }
+}
+
+/// Предупреждения над рабочей зоной: обновление компонентов и потерянные файлы
+struct MontageBanners: View {
+    @ObservedObject var m: MontageModel
+    @ObservedObject var tm = ToolsManager.shared
+    var body: some View {
+        VStack(spacing: 0) {
+            ToolsBanner()
+            if !m.missingPaths.isEmpty {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.red)
+                    Text(T("Не найдены файлы") + ": \(m.missingPaths.count)").font(.callout.bold())
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(m.missingPaths.map { ($0 as NSString).lastPathComponent }.sorted().prefix(3).joined(separator: ", ")
+                             + (m.missingPaths.count > 3 ? "…" : ""))
+                            .font(.caption).foregroundColor(.secondary).lineLimit(1)
+                        if !m.missingNote.isEmpty { Text(m.missingNote).font(.caption).foregroundColor(.orange).lineLimit(5).textSelection(.enabled) }
+                    }
+                    Spacer()
+                    if m.missingAccess {
+                        Button(T("Открыть настройки доступа")) {
+                            if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") { NSWorkspace.shared.open(u) }
+                        }
+                    }
+                    Button(T("Указать папку для поиска…")) { m.relinkAskFolder() }
+                        .help(T("Найти потерянные файлы по именам в выбранной папке и подключить их"))
+                }
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(Color.red.opacity(0.12))
+            }
+        }
+    }
+}
+
+/// Панель инструментов и линия времени (монтажный стол)
+struct MontageTimelineZone: View {
+    @ObservedObject var m: MontageModel
+    var body: some View {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     MToolGroup {
@@ -370,21 +488,102 @@ struct MontageRootView: View {
                 Divider()
                 MontageTimeline(m: m)
             }
-            .mZone()
-            .padding(.horizontal, 6).padding(.bottom, 4)
-            .frame(height: 352 + 4 - shrink)
-        }
-        .frame(minWidth: 1240, minHeight: 800)
-        .fileDrop(targeted: $targeted) { m.dropFiles($0) }
-        .sheet(isPresented: $showComponents) { MontageComponentsSheet(close: { showComponents = false }) }
-        .sheet(isPresented: $m.bookmarksOpen) { MontageBookmarksSheet(m: m, close: { m.bookmarksOpen = false }) }
-        .sheet(isPresented: $showExport) {
-            MontageExportSheet(m: m, s: exportSettings, close: { showExport = false })
-        }
-        .alert(isPresented: Binding(get: { m.message != nil }, set: { if !$0 { m.message = nil } })) {
-            Alert(title: Text(m.message ?? ""), dismissButton: .default(Text("OK")))
+    }
+}
+
+/// Одна панель «Монтажа» в отдельном окне (режим раздельных окон)
+struct MontageDockView: View {
+    enum Kind { case top, library, preview, properties, timeline }
+    let kind: Kind
+    @ObservedObject var m: MontageModel
+    @StateObject private var exportSettings = MontageExportSettings()
+    @State private var showExport = false
+    @State private var showComponents = false
+    @State private var targeted = false
+    @AppStorage("montageTopLibW") private var libWSaved: Double = 240     // ширина библиотеки в верхнем окне (режим «Два окна»)
+    @AppStorage("montageTopPropW") private var propWSaved: Double = 270   // ширина свойств
+    @State private var libStart: CGFloat? = nil
+    @State private var propStart: CGFloat? = nil
+    private var libW: Binding<CGFloat> { Binding(get: { CGFloat(libWSaved) }, set: { libWSaved = Double($0) }) }
+    private var propW: Binding<CGFloat> { Binding(get: { CGFloat(propWSaved) }, set: { propWSaved = Double($0) }) }
+
+    var body: some View {
+        Group {
+            switch kind {
+            case .top:
+                VStack(spacing: 0) {
+                    MontageBanners(m: m)
+                    HStack(spacing: 0) {
+                        MediaBin(m: m).frame(width: CGFloat(libWSaved)).mZone()
+                        MDivider(width: libW, range: 180...520, grow: 1, store: $libStart)
+                        MontagePreview(m: m).frame(minWidth: 400, maxWidth: .infinity, maxHeight: .infinity).mZone()
+                        MDivider(width: propW, range: 220...520, grow: -1, store: $propStart)
+                        VStack(spacing: 6) {
+                            MontageProjectBar(m: m, showExport: $showExport, showComponents: $showComponents)
+                            MontageInspector(m: m).mZone()
+                        }
+                        .frame(width: CGFloat(propWSaved))
+                    }
+                    .padding(6)
+                }
+                .fileDrop(targeted: $targeted, ignoreText: true) { m.dropFiles($0) }
+                .alert(isPresented: Binding(get: { m.message != nil }, set: { if !$0 { m.message = nil } })) {
+                    Alert(title: Text(m.message ?? ""), dismissButton: .default(Text("OK")))
+                }
+                .sheet(isPresented: $showComponents) { MontageComponentsSheet(close: { showComponents = false }) }
+                .sheet(isPresented: $showExport) { MontageExportSheet(m: m, s: exportSettings, close: { showExport = false }) }
+            case .library:
+                MediaBin(m: m).mZone().padding(6)
+                    .fileDrop(targeted: $targeted, ignoreText: true) { m.dropFiles($0) }
+            case .preview:
+                VStack(spacing: 0) {
+                    MontageBanners(m: m)
+                    MontagePreview(m: m).frame(maxWidth: .infinity, maxHeight: .infinity).mZone().padding(6)
+                }
+                .fileDrop(targeted: $targeted, ignoreText: true) { m.dropFiles($0) }
+                .alert(isPresented: Binding(get: { m.message != nil }, set: { if !$0 { m.message = nil } })) {
+                    Alert(title: Text(m.message ?? ""), dismissButton: .default(Text("OK")))
+                }
+            case .properties:
+                VStack(spacing: 6) {
+                    MontageProjectBar(m: m, showExport: $showExport, showComponents: $showComponents)
+                    MontageInspector(m: m).mZone()
+                }
+                .padding(6)
+                .sheet(isPresented: $showComponents) { MontageComponentsSheet(close: { showComponents = false }) }
+                .sheet(isPresented: $showExport) { MontageExportSheet(m: m, s: exportSettings, close: { showExport = false }) }
+            case .timeline:
+                MontageTimelineZone(m: m).mZone().padding(6)
+                    .sheet(isPresented: $m.bookmarksOpen) { MontageBookmarksSheet(m: m, close: { m.bookmarksOpen = false }) }
+            }
         }
     }
+}
+
+/// Вертикальная перегородка между зонами: тянется мышью, ширина соседней зоны меняется (grow 1 — зона слева, -1 — справа)
+struct MDivider: View {
+    @Binding var width: CGFloat
+    let range: ClosedRange<CGFloat>
+    let grow: CGFloat
+    @Binding var store: CGFloat?
+
+    var body: some View {
+        ZStack { Capsule().fill(Color.secondary.opacity(0.45)).frame(width: 3, height: 44) }
+            .frame(width: 10).frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { v in
+                    if store == nil { store = width }
+                    width = min(max((store ?? width) + grow * v.translation.width, range.lowerBound), range.upperBound)
+                }
+                .onEnded { _ in store = nil })
+            .help(T("Потяните, чтобы изменить ширину"))
+    }
+}
+
+extension Notification.Name {
+    static let montageSplitChanged = Notification.Name("MontageSplitChanged")
 }
 
 // MARK: - Панель инструментов
@@ -442,6 +641,14 @@ struct MontageProjectBar: View {
                 Divider()
                 Button(T("Компоненты (ffmpeg)…")) { showComponents = true }
                 Button(T("Очистить кеш просмотра")) { m.clearPreviewCache(); m.schedulePrep(delay: 1) }
+                Divider()
+                Menu(T("Окна монтажа")) {
+                    ForEach([(1, "Одно окно"), (2, "Два окна"), (4, "Четыре окна")], id: \.0) { n, title in
+                        Button((MontageWindowController.layout == n ? "✓ " : "") + T(title)) {
+                            DispatchQueue.main.async { MontageWindowController.shared.setLayout(n) }
+                        }
+                    }
+                }
             } label: {
                 Text(T("Проект"))
             }
@@ -522,6 +729,10 @@ struct MediaBin: View {
                                     Button(T("Указать…")) { m.relinkAsk(x.path) }
                                         .buttonStyle(.bordered).controlSize(.small)
                                 }
+                                if !x.isImage || x.probed {
+                                    Button { m.propsMedia = x.id } label: { Image(systemName: "info.circle").foregroundColor(.secondary) }
+                                        .buttonStyle(.plain).help(T("Свойства файла: кодек, размер кадра, частота кадров, звук"))
+                                }
                                 if x.hasNotes {
                                     Button { m.notesMedia = x.id } label: {
                                         HStack(spacing: 2) {
@@ -562,6 +773,7 @@ struct MediaBin: View {
                                         if let n = askMontageName(T("Новая папка"), initial: "") { m.moveMedia(x.id, to: m.addFolder(named: n)) }
                                     }
                                 }
+                                Button(T("Свойства файла…")) { m.propsMedia = x.id }
                                 Button(T("Заметки и закладки…")) { m.notesMedia = x.id }
                                 Button(T("Найти файл…")) { m.relinkAsk(x.path) }
                                 Button(T("Убрать из библиотеки")) { m.removeMedia(x.id) }
@@ -598,16 +810,30 @@ struct MediaBin: View {
         }
     }
 
+    /// Синий цвет папки как в Finder; в светлой теме темнее, чтобы значок читался на светлом фоне (контраст ≈3:1), в тёмной — светлее (≈6:1).
+    static let folderBlue = NSColor(name: nil) { ap in
+        ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.35, green: 0.78, blue: 0.98, alpha: 1)
+            : NSColor(srgbRed: 0.10, green: 0.58, blue: 0.93, alpha: 1)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 MZoneTitle(title: T("Библиотека"), symbol: "square.stack.3d.up")
                 Spacer()
-                Button { m.addFiles(chooseMediaFiles(prompt: T("Добавить"), directories: false)) } label: { Image(systemName: "plus") }
+                Button { m.addFiles(chooseMediaFiles(prompt: T("Добавить"), directories: false)) } label: {
+                    Image(systemName: "plus").font(.system(size: 12, weight: .bold)).foregroundColor(.white)
+                        .frame(width: 22, height: 22)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor))
+                }
                     .buttonStyle(.plain).help(T("Добавить видео, звук или картинки в библиотеку"))
                 Button {
                     if let n = askMontageName(T("Новая папка"), initial: "") { m.addFolder(named: n) }
-                } label: { Image(systemName: "folder.badge.plus") }
+                } label: {
+                    Image(systemName: "folder.fill.badge.plus").font(.system(size: 16))
+                        .foregroundColor(Color(nsColor: Self.folderBlue))
+                }
                     .buttonStyle(.plain).help(T("Новая папка"))
             }
             .padding(10)
@@ -668,6 +894,9 @@ struct MediaBin: View {
         .sheet(isPresented: Binding(get: { m.notesMedia != nil }, set: { if !$0 { m.notesMedia = nil } })) {
             if let id = m.notesMedia { MediaNotesSheet(m: m, id: id) }
         }
+        .sheet(isPresented: Binding(get: { m.propsMedia != nil }, set: { if !$0 { m.propsMedia = nil } })) {
+            if let id = m.propsMedia { MediaPropsSheet(m: m, id: id) }
+        }
     }
 }
 
@@ -675,6 +904,7 @@ struct MediaBin: View {
 struct PrepProgress: View {
     @ObservedObject var m: MontageModel
     @AppStorage("montagePrepWhilePlaying") private var whilePlaying = true
+    @AppStorage("montageBuildSpeed") private var buildSpeed = 1
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if m.prepTotal > 0 {
@@ -686,6 +916,13 @@ struct PrepProgress: View {
             } else {
                 Text(T("Просмотр соберётся, когда на дорожках появятся клипы")).font(.caption).foregroundColor(.secondary)
             }
+            Picker(T("Скорость сборки"), selection: $buildSpeed) {
+                Text(T("Бережная")).tag(0)
+                Text(T("Обычная")).tag(1)
+                Text(T("Быстрая")).tag(2)
+            }
+            .pickerStyle(.menu).controlSize(.small).font(.caption)
+            .help(T("Бережная: 2 потока, воспроизведение не страдает даже на слабом компьютере. Обычная: 4 потока. Быстрая: все ядра и два куска одновременно — просмотр готов быстрее, но компьютер заметно нагружается."))
             Toggle(T("Собирать и при воспроизведении"), isOn: $whilePlaying)
                 .toggleStyle(.checkbox).font(.caption)
                 .help(T("Включено: куски собираются впрок и пока играет просмотр. Выключите, если на слабом компьютере воспроизведение подтормаживает"))
@@ -1731,6 +1968,7 @@ final class MScrollLink {
     var targetPps: Double = 0
     private var hObs: NSObjectProtocol?
     private var hBoundsObs: NSObjectProtocol?
+    private var vObs: NSObjectProtocol?
     var programmatic = false
     var lastX: CGFloat = 0
     var onUserScroll: ((CGFloat) -> Void)?     // пользователь сам прокрутил стол по горизонтали: на сколько пикселей
@@ -1775,6 +2013,10 @@ final class MScrollLink {
             let d = x - self.lastX
             self.lastX = x
             if abs(d) > 0.01 { self.onUserScroll?(d) }
+        }
+        MViewport.shared.update(sv.contentView.bounds)
+        vObs = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: sv.contentView, queue: .main) { [weak sv] _ in
+            if let sv = sv { MViewport.shared.update(sv.contentView.bounds) }      // что сейчас на экране: клипы рисуют только это
         }
         hObs = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: doc, queue: .main) { [weak self] _ in
             self?.applyPending()      // сразу при смене ширины стола, до отрисовки: без дёрганья
@@ -2268,7 +2510,7 @@ struct MClipView: View {
                     .shadow(color: clip.shadow == false ? .clear : Color.black.opacity(0.8), radius: 1, x: 1, y: 1)
                     .padding(.horizontal, 12)
             } else {
-                MClipFace(clip: clip, width: w).clipShape(shape).opacity(selected ? 1 : 0.85)
+                MClipFace(clip: clip, width: w, origin: CGFloat(clip.start * m.pps)).clipShape(shape).opacity(selected ? 1 : 0.85)
             }
             if m.missingPaths.contains(clip.path) {
                 shape.fill(Color.red.opacity(0.35))
@@ -3120,9 +3362,20 @@ struct MontageInspector: View {
                 Button(T("Вернуть настройки")) { if let id = m.selection { m.resetGeometry(id) } }
             }
             row(T("Размер кадра")) {
-                Slider(value: Binding(get: { m.project.clips.first(where: { $0.id == c.id })?.scale ?? c.scale },
-                                      set: { v in m.editSelected { $0.scale = v; $0.box = nil } }), in: 0.2...1)
-                Text("\(Int(c.scale * 100))%").monospacedDigit().font(.caption).frame(width: 40, alignment: .trailing)
+                // шкала логарифмическая: 100 % (вписан в кадр) посередине, влево до 25 %, вправо до 400 %
+                let pos = Binding<Double>(
+                    get: { guard let cc = m.project.clips.first(where: { $0.id == c.id }) else { return 0.5 }
+                           return 0.5 + log(min(4, max(0.25, m.sizeFactor(cc)))) / (2 * log(4)) },
+                    set: { v in
+                        var f = pow(4, 2 * v - 1)
+                        if abs(f - 1) < 0.04 { f = 1 }
+                        m.setSizeFactor(c.id, f)
+                    })
+                let pct = Int(((m.project.clips.first(where: { $0.id == c.id }).map { m.sizeFactor($0) } ?? 1) * 100).rounded())
+                Slider(value: pos, in: 0...1)
+                Text("\(pct)%").monospacedDigit().font(.caption).frame(width: 44, alignment: .trailing)
+                Button { m.setSizeFactor(c.id, 1) } label: { Image(systemName: "arrow.counterclockwise") }
+                    .buttonStyle(.plain).foregroundColor(.secondary).help(T("Вписать в кадр (100%)"))
             }
             if m.centerOffset(c) != nil {
                 offsetRow(c, T("По горизонтали"), horizontal: true)
@@ -3160,7 +3413,7 @@ struct MontageInspector: View {
             sectionHeader("transition", T("Переход"))
             if isOpen("transition") {
             row(T("Тип")) {
-                Picker("", selection: bind(c, \.transition)) {
+                Picker("", selection: Binding(get: { m.project.clips.first(where: { $0.id == c.id })?.transition ?? c.transition }, set: { m.setTransition($0) })) {
                     ForEach(MTransition.allCases) { Text($0.title).tag($0) }
                 }
                 .labelsHidden()
@@ -3168,7 +3421,7 @@ struct MontageInspector: View {
             if c.transition != .none {
                 row(T("Длительность")) {
                     Slider(value: Binding(get: { m.project.clips.first(where: { $0.id == c.id })?.transitionDur ?? 0.6 },
-                                          set: { v in m.editSelected { $0.transitionDur = v } }), in: 0.2...3)
+                                          set: { v in m.setTransitionDur(v) }), in: 0.2...3)
                     Text(String(format: "%.1f", c.transitionDur ?? 0.6)).monospacedDigit().font(.caption).frame(width: 28)
                 }
                 Text(T("Переход идёт по нахлёсту с предыдущим клипом — на этой или на другой дорожке (клип начинается поверх другого и тот кончается внутри него). Без нахлёста переход идёт поверх того, что лежит ниже, или поверх чёрного."))
@@ -3206,6 +3459,9 @@ struct MontageInspector: View {
             colorRow(c, T("Теплота"), \.warmth, -1...1, 0, pct: true).disabled(c.animWarm)
             colorRow(c, T("Резкость"), \.sharpness, 0...2, 0, pct: false).disabled(c.animSharp)
             colorRow(c, T("Размытие"), \.blur, 0...10, 0, pct: false).disabled(c.animBlur)
+            Button { MGradeWindow.shared.show(m) } label: { Label(T("Цветокоррекция…"), systemImage: "circle.lefthalf.filled") }
+                .buttonStyle(.bordered)
+                .help(T("Отдельное окно: цветовые колёса, кривые, таблица цвета (LUT), осциллограф и вектороскоп"))
             if c.color?.isActive == true {
                 Button(T("Сбросить цвет")) { m.editSelected { $0.color = nil } }
             }
