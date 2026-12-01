@@ -111,9 +111,10 @@ final class MontageWindowController: NSObject, NSWindowDelegate {
             if e.keyCode == 6 { shift ? m.redo() : m.undo(); return true }       // ⌘Z, ⇧⌘Z
             if e.keyCode == 1 { MontageIO.save(m, asNew: shift); return true }  // ⌘S, ⇧⌘S
             if e.keyCode == 31 { MontageIO.open(m); return true }                // ⌘O
-            if e.keyCode == 8 { m.copySelection(); return true }                 // ⌘C
+            let alt = e.modifierFlags.contains(.option)
+            if e.keyCode == 8 { alt ? m.copyProps() : m.copySelection(); return true }   // ⌘C, ⌥⌘C — свойства
             if e.keyCode == 7 { m.cutSelection(); return true }                  // ⌘X
-            if e.keyCode == 9 { m.paste(); return true }                         // ⌘V
+            if e.keyCode == 9 { alt ? m.pasteProps() : m.paste(); return true }  // ⌘V, ⌥⌘V — свойства
             if e.keyCode == 2 { m.duplicate(); return true }                     // ⌘D
             if e.keyCode == 11 { m.split(); return true }                        // ⌘B
             if e.keyCode == 123 { if shift { m.jumpToClip(forward: false) } else { m.playhead = 0 }; return true }       // ⇧⌘←: к предыдущему клипу, ⌘←: в начало
@@ -123,8 +124,16 @@ final class MontageWindowController: NSObject, NSWindowDelegate {
         switch e.keyCode {
         case 53: if m.linkingFrom != nil { m.linkingFrom = nil; return true }; return false   // Esc отменяет «Связать»
         case 51, 117: shift ? m.deleteAndClose() : m.deleteSelected(); return true   // ⌫, ⌦; с ⇧ — удалить и сдвинуть остальные
-        case 123: m.playhead = max(0, m.playhead - (shift ? 1 : 1.0 / 30)); return true
-        case 124: m.playhead += (shift ? 1 : 1.0 / 30); return true
+        case 123: m.playhead = max(0, m.playhead - (shift ? 1 : 1.0 / Double(max(1, m.project.fps)))); return true     // ← на кадр
+        case 124: m.playhead += (shift ? 1 : 1.0 / Double(max(1, m.project.fps))); return true
+        case 43: m.playhead = max(0, m.playhead - 1.0 / Double(max(1, m.project.fps))); return true               // , — кадр назад
+        case 47: m.playhead += 1.0 / Double(max(1, m.project.fps)); return true                                   // . — кадр вперёд
+        case 38: m.playhead = max(0, m.playhead - 5); return true                                                 // J — на 5 секунд назад
+        case 40, 49: m.togglePlay(); return true                                                                  // K и пробел — пуск и пауза
+        case 37: m.playhead = min(max(m.total, m.playhead), m.playhead + 5); return true                          // L — на 5 секунд вперёд
+        case 34: m.setMarkIn(); return true                                                                       // I — «вход»
+        case 31: m.setMarkOut(); return true                                                                      // O — «выход»
+        case 7: if m.hasMarks { m.clearMarks(); return true }; return false                                       // X — убрать отметки
         case 1: m.split(); return true                                             // S
         case 46:                                                                    // M: закладка на линии времени
             let t = m.playhead
@@ -218,13 +227,19 @@ struct MontageRootView: View {
                             .help(T("Прилипать к краям клипов и к указателю"))
                     }
                     MToolGroup {
-                    Button { m.split() } label: { MLabel(T("Разрезать"), "scissors", .orange) }
-                        .buttonStyle(.borderless)
-                        .help(T("Разрезать клип на месте указателя (S или ⌘B)"))
+                    Menu {
+                        Button(T("Разрезать на маркере") + "\tS") { m.split() }
+                        Button(T("Склеить")) { m.joinSelected() }.disabled(!m.canJoin)
+                    } label: { Text(T("Разрезать")) }
+                        .menuStyle(.borderlessButton).fixedSize().mMenuIcon("scissors", .orange)
+                        .help(T("Разрезать клип на месте указателя (S или ⌘B); склеить два выбранных клипа, идущих друг за другом по одному файлу"))
                     Menu {
                         Button(T("Копировать")) { m.copySelection() }.disabled(m.selection == nil)
                         Button(T("Вставить")) { m.paste() }.disabled(!m.canPaste)
                         Button(T("Дублировать")) { m.duplicate() }.disabled(m.selection == nil)
+                        Divider()
+                        Button(T("Копировать свойства клипа") + "\t⌥⌘C") { m.copyProps() }.disabled(m.selected == nil)
+                        Button(T("Вставить свойства на выбранные") + "\t⌥⌘V") { m.pasteProps() }.disabled(!m.canPasteProps)
                     } label: { Text(T("Копирование")) }
                         .menuStyle(.borderlessButton).fixedSize().mMenuIcon("doc.on.doc", .blue)
                         .help(T("Копировать выделенное (⌘C), вставить на место указателя (⌘V), сделать копию сразу за выделенным (⌘D)"))
@@ -244,9 +259,48 @@ struct MontageRootView: View {
                     Menu {
                         Button(T("Оторвать звук")) { m.detachAudio() }.disabled(!m.canDetachAudio)
                         Button(T("Вернуть звук в видео")) { m.reattachAudio() }.disabled(!m.canReattachAudio)
+                        Divider()
+                        Button(MontageRecorder.shared.busy ? T("Остановить запись") : T("Записать голос")) {
+                            let r = MontageRecorder.shared
+                            if r.busy { r.stop() } else { r.start() }
+                        }
+                        .help(T("Записать голос: звук с микрофона ложится на звуковую дорожку, пока проигрывается монтаж. Лучше в наушниках, чтобы звук монтажа не попал в запись."))
+                        Menu(T("Источник и дорожка записи")) {
+                            let r = MontageRecorder.shared
+                            Text(T("Источник звука"))
+                            ForEach(r.devices, id: \.uniqueID) { d in
+                                Toggle(d.localizedName, isOn: Binding(get: { r.deviceID == d.uniqueID }, set: { _ in r.deviceID = d.uniqueID }))
+                            }
+                            Divider()
+                            Text(T("Дорожка для записи"))
+                            Toggle(T("Свободная"), isOn: Binding(get: { r.trackOrdinal < 0 }, set: { _ in r.trackOrdinal = -1 }))
+                            ForEach(MTracks.audioTracks, id: \.self) { t in
+                                Toggle(MTracks.name(t), isOn: Binding(get: { r.trackOrdinal == t - MTracks.video }, set: { _ in r.trackOrdinal = t - MTracks.video }))
+                            }
+                        }
+                        Divider()
+                        Menu(T("Дакинг")) {
+                            Toggle(T("Дакинг включён"), isOn: Binding(get: { m.project.duckOn == true }, set: { m.setDuck(on: $0) }))
+                                .disabled(m.duckTrackSet.isEmpty)
+                            Divider()
+                            Text(T("Дорожки диктора"))
+                            ForEach(MTracks.audioTracks, id: \.self) { t in
+                                Toggle(MTracks.name(t), isOn: Binding(get: { m.duckTrackSet.contains(t - MTracks.video) }, set: { _ in m.toggleDuckTrack(t) }))
+                            }
+                            Divider()
+                            Picker(T("Приглушать на"), selection: Binding(get: { m.project.duckDepth ?? 12 }, set: { m.setDuck(depth: $0, attack: nil, release: nil) })) {
+                                ForEach([6.0, 9, 12, 15, 18, 24], id: \.self) { Text("\(Int($0)) " + T("дБ")).tag($0) }
+                            }
+                            Picker(T("Скорость приглушения"), selection: Binding(get: { m.project.duckAttack ?? 120 }, set: { m.setDuck(depth: nil, attack: $0, release: nil) })) {
+                                ForEach([30.0, 60, 120, 250, 500], id: \.self) { Text("\(Int($0)) " + T("мс")).tag($0) }
+                            }
+                            Picker(T("Возврат громкости"), selection: Binding(get: { m.project.duckRelease ?? 700 }, set: { m.setDuck(depth: nil, attack: nil, release: $0) })) {
+                                ForEach([300.0, 500, 700, 1000, 1500, 2500], id: \.self) { Text("\(Int($0)) " + T("мс")).tag($0) }
+                            }
+                        }
                     } label: { Text(T("Звук")) }
                         .menuStyle(.borderlessButton).fixedSize().mMenuIcon("speaker.wave.2", .green)
-                        .help(T("Оторвать звук от видео на отдельную дорожку или вернуть его обратно"))
+                        .help(T("Оторвать звук от видео на отдельную дорожку или вернуть его обратно; записать голос; дакинг — остальной звук притухает, пока говорит диктор"))
                     Menu {
                         Button(T("Связать выбранные")) { m.linkSelected() }.disabled(m.selectedIDs.count < 2)
                         Button(T("Связать с другим клипом…")) { m.linkingFrom = m.selection }.disabled(m.selection == nil)
@@ -284,6 +338,10 @@ struct MontageRootView: View {
                         Button(T("К следующей закладке")) { m.jumpTimelineMark(forward: true) }
                             .disabled((m.project.bookmarks ?? []).isEmpty)
                         Button(T("Все закладки…")) { m.bookmarksOpen = true }
+                        Divider()
+                        Button(T("Отметка «вход»") + "\tI") { m.setMarkIn() }
+                        Button(T("Отметка «выход»") + "\tO") { m.setMarkOut() }
+                        Button(T("Убрать отметки «вход» и «выход»") + "\tX") { m.clearMarks() }.disabled(!m.hasMarks)
                     } label: { Text(T("Закладка")).lineLimit(1) }
                         .menuStyle(.borderlessButton).fixedSize().mMenuIcon("bookmark", .sky)
                         .help(T("Закладки на линии времени монтажа: поставить на месте маркера (M), подписи, переходы и список всех закладок"))
@@ -962,6 +1020,7 @@ struct MPlayerView: NSViewRepresentable {
         model.userSeek = { [weak co] t in co?.userMoved(to: t) }
         let v = AVPlayerView()
         v.player = co.player
+        co.player.volume = Float(model.master)
         v.controlsStyle = .none
         v.wantsLayer = true
         v.layer?.backgroundColor = NSColor.clear.cgColor
@@ -984,6 +1043,7 @@ struct MPlayerView: NSViewRepresentable {
     func updateNSView(_ nsView: AVPlayerView, context: Context) {
         let co = context.coordinator
         if model.fullscreenOpen { co.player.pause(); return }
+        co.player.volume = Float(model.master)
         co.playing = playing
         if playing, co.player.rate == 0, co.player.currentItem != nil, co.position().map({ $0 < (co.loadedEnd - 0.05) }) ?? true { co.player.play() }
         if !playing, co.player.rate != 0 { co.player.pause() }
@@ -1109,7 +1169,10 @@ struct MontagePreview: View {
                             .help(T("Заметки и закладки файла"))
                     }
                     Button(T("Вернуться к монтажу")) { m.closeSource() }
-                } else if let c = m.selected, !c.path.isEmpty {
+                } else if m.sourcePath == nil {
+                    MMasterControl(m: m)
+                }
+                if m.sourcePath == nil, let c = m.selected, !c.path.isEmpty {
                     Button(T("Исходник")) { m.showSource(of: c) }
                         .help(T("Показать исходный файл выделенного клипа"))
                 }
@@ -1130,7 +1193,7 @@ struct MontagePreview: View {
                         Button(T("Отразить сверху вниз")) { m.flipClip(ec.id, horizontal: false) }
                         Divider()
                         Button(T("Вернуть размер и место по умолчанию")) { m.resetGeometry(ec.id) }
-                    } label: { Text(T("Размер кадра")) }
+                    } label: { Text(T("Кадр")) }
                         .menuStyle(.borderlessButton).fixedSize()
                         .help(T("Вписать — по большей стороне, видно весь клип. На весь кадр — по меньшей стороне, лишнее уходит за края."))
                     Picker("", selection: $m.cropMode) {
@@ -1144,9 +1207,10 @@ struct MontagePreview: View {
                         .disabled(m.cropMode)
                     }
                 }
+                MontageRecordControl(m: m)
                 MToolGroup {
-                    Toggle(T("Следить за маркером"), isOn: $followMarker).toggleStyle(.checkbox).lineLimit(1).fixedSize()
-                        .help(T("Во время проигрывания маркер держится посередине стола, а стол прокручивается; в начале и в конце проекта маркер движется сам"))
+                    Toggle(T("Следить"), isOn: $followMarker).toggleStyle(.checkbox).lineLimit(1).fixedSize()
+                        .help(T("Следить за маркером: во время проигрывания маркер держится посередине стола, а стол прокручивается; в начале и в конце проекта маркер движется сам"))
                 }
                 Spacer()
                 if m.sourcePath == nil {
@@ -1430,6 +1494,7 @@ final class MontageFullscreen: NSObject {
         w.isReleasedWhenClosed = false
         let v = AVPlayerView(frame: screen.frame)
         let p = AVPlayer(url: url)
+        p.volume = Float(model.master)
         v.player = p
         let custom = base != nil && len != nil
         v.controlsStyle = custom ? .none : .floating
@@ -1655,7 +1720,7 @@ struct MontageTimeline: View {
     private let rowH: CGFloat = 46
     private var barLanes: (lanes: [UUID: Int], count: Int) { mBookmarkLanes(m.project.bookmarks ?? [], pps: m.pps, labels: m.timelineLabelsOn) }
     private var rulerH: CGFloat { 26 + CGFloat(barLanes.count - 1) * 14 }
-    private let labelW: CGFloat = 40
+    private var labelW: CGFloat { m.sourcePath == nil ? 54 : 40 }      // в режиме монтажа справа от названия дорожки — индикатор звука
 
     /// Прокручивает стол так, чтобы маркер был посередине (если можно)
     private func centerOn(_ t: Double) {
@@ -1710,13 +1775,32 @@ struct MontageTimeline: View {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: 0) {
                         ForEach(MTracks.order, id: \.self) { t in
-                            Text(MTracks.name(t)).font(.system(size: 11, weight: .semibold)).foregroundColor(.secondary)
+                            HStack(spacing: 2) {
+                                VStack(spacing: 3) {
+                                    Text(MTracks.name(t)).font(.system(size: 11, weight: .semibold)).foregroundColor(.secondary)
+                                    let st = m.trackSoundDisplay(t)
+                                    Button { m.cycleTrackSound(t) } label: {
+                                        Image(systemName: st == 1 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                                            .font(.system(size: 12))
+                                            .foregroundColor(st == 0 ? .green : (st == 1 ? .gray : .red))
+                                            .frame(width: 22, height: 16).contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(T("Звук дорожки: зелёный — играет, серый — без звука, красный — играет только она (solo)."))
+                                }
+                                .frame(width: 40)
+                                if m.sourcePath == nil { MLevelBar(m: m, track: t, vertical: true).frame(width: 7).padding(.vertical, 5).padding(.trailing, 3) }
+                            }
                                 .frame(width: labelW, height: rowH)
                                 .background(m.activeTrack == t ? Color.accentColor.opacity(0.35) : rowColor(t, 0))
                                 .contentShape(Rectangle())
                                 .onTapGesture { m.selection = nil; m.activeTrack = t }
                                 .help(T("Щелчок выбирает дорожку: туда пойдёт вставка"))
                                 .contextMenu {
+                                    Button(T("Звук дорожки: играет")) { m.setTrackSound(t, 0) }
+                                    Button(T("Звук дорожки: без звука")) { m.setTrackSound(t, 1) }
+                                    Button(T("Звук дорожки: только эта (solo)")) { m.setTrackSound(t, 2) }
+                                    Divider()
                                     Button(T("Добавить дорожку видео")) { m.addTrack(video: true) }
                                     Button(T("Добавить дорожку звука")) { m.addTrack(video: false) }
                                     Divider()
@@ -1792,6 +1876,15 @@ struct MontageTimeline: View {
                 }.onEnded { _ in rulerDrag = false })
                 .simultaneousGesture(TapGesture(count: 2).onEnded { m.playFromMarker() })
                 .help(T("Щелчок — поставить маркер, двойной щелчок — играть с этого места"))
+            if m.hasMarks {
+                let a = CGFloat((m.project.markIn ?? 0) * m.pps), b = CGFloat((m.project.markOut ?? m.total) * m.pps)
+                ZStack(alignment: .topLeading) {
+                    Rectangle().fill(Color.accentColor.opacity(0.18)).frame(width: max(0, b - a), height: rulerH).offset(x: a)
+                    if m.project.markIn != nil { Text("I").font(.system(size: 9, weight: .bold)).foregroundColor(.white).padding(.horizontal, 3).background(Color.accentColor).offset(x: a, y: rulerH - 12) }
+                    if m.project.markOut != nil { Text("O").font(.system(size: 9, weight: .bold)).foregroundColor(.white).padding(.horizontal, 3).background(Color.accentColor).offset(x: b - 10, y: rulerH - 12) }
+                }
+                .allowsHitTesting(false)
+            }
             ForEach(m.project.bookmarks ?? []) { mk in
                 let col = MMarkPalette.color(mk.color)
                 let lane = bl.lanes[mk.id] ?? 0
@@ -2351,7 +2444,42 @@ struct MontageInspector: View {
                 }
                 .labelsHidden().fixedSize()
             }
-            row(T("Разворот")) {
+            if sel.count == 1, c.freeze != true, !c.isRev {
+                row(T("Скорость плавно")) {
+                    Menu {
+                        ForEach([2.0, 3.0, 4.0], id: \.self) { v in Button(T("Разгон до") + " ×" + String(format: "%g", v)) { m.rampSpeed(to: v) } }
+                        ForEach([0.5, 0.25], id: \.self) { v in Button(T("Замедление до") + " ×" + String(format: "%g", v)) { m.rampSpeed(to: v) } }
+                    } label: { Text(T("Выбрать…")) }
+                        .menuStyle(.borderlessButton).fixedSize()
+                        .help(T("Скорость плавно меняется от текущей до выбранной по всему клипу (клип режется на ступеньки, связанные части тоже)"))
+                }
+            }
+            if sel.count == 1, c.freeze == true {
+                row(T("Стоп-кадр")) {
+                    Button(T("Убрать и склеить")) { m.removeFreeze(c.id) }
+                        .help(T("Стоп-кадр убирается, остальное сдвигается назад, а разрезанный клип склеивается обратно. Длительность стоп-кадра меняется обрезкой его края на столе."))
+                }
+            }
+            if sel.count == 1, c.kind == .video, c.freeze != true {
+                row(T("Стоп-кадр")) {
+                    Menu {
+                        ForEach([1.0, 2.0, 3.0, 5.0, 10.0], id: \.self) { v in Button("\(Int(v)) " + T("с")) { m.insertFreeze(v) } }
+                    } label: { Text(T("На маркере…")) }
+                        .menuStyle(.borderlessButton).fixedSize()
+                        .help(T("Кадр под маркером замирает на выбранное время, остальное сдвигается вправо"))
+                }
+            }
+            if sel.allSatisfy({ $0.kind == .video && $0.freeze != true }) {
+                row(T("Стабилизация")) {
+                    Picker("", selection: Binding(get: { (m.project.clips.first(where: { $0.id == c.id }) ?? c).stab ?? 0 },
+                                                  set: { v in m.editSelected { $0.stab = v == 0 ? nil : v } })) {
+                        Text(T("Нет")).tag(0); Text(T("Слабая")).tag(1); Text(T("Средняя")).tag(2); Text(T("Сильная")).tag(3)
+                    }
+                    .labelsHidden().fixedSize()
+                    .help(T("Убирает дрожание камеры; изображение чуть увеличивается по краям. Сильная стабилизация дольше собирается."))
+                }
+            }
+            if c.freeze != true { row(T("Разворот")) {
                 Toggle(isOn: Binding(get: { m.project.clips.first(where: { $0.id == c.id })?.reversed == true },
                                      set: { v in m.setReversed(v) })) {
                     HStack(spacing: 4) {
@@ -2363,7 +2491,7 @@ struct MontageInspector: View {
                 .toggleStyle(.checkbox)
                 .help(T("Клип играется задом наперёд в своих границах: место на столе, длина и обрезка те же, звук тоже идёт назад. Края обрезки меняются местами сами."))
                 Spacer(minLength: 0)
-            }
+            } }
         }
         row(T("Появление")) {
             Slider(value: bind(c, \.fadeIn), in: 0...3)
@@ -2405,6 +2533,37 @@ struct MontageInspector: View {
             Button { b.wrappedValue = 0 } label: { Image(systemName: "arrow.counterclockwise") }
                 .buttonStyle(.plain).foregroundColor(.secondary).help(T("Сбросить"))
         }
+    }
+
+    // MARK: Обработка голоса
+
+    private func voiceSet(_ f: @escaping (inout MVoice) -> Void) {
+        m.editSelected { var v = $0.voice ?? MVoice(); f(&v); $0.voice = v.isActive ? v : nil }
+    }
+
+    @ViewBuilder
+    private func voiceRows(_ c: MClip) -> some View {
+        let cur = (m.project.clips.first(where: { $0.id == c.id }) ?? c).voice ?? MVoice()
+        row(T("Голос")) {
+            Menu {
+                Button(T("Выключить")) { voiceSet { $0 = MVoice() } }
+                Button(T("Чистый голос (шумодав, срез низких, мягкий компрессор)")) { voiceSet { $0 = MVoice(noise: 2, comp: 1, lowCut: true) } }
+                Button(T("Радио (сильнее сжатие)")) { voiceSet { $0 = MVoice(noise: 2, comp: 3, lowCut: true) } }
+            } label: { Text(cur.isActive ? T("Включена") : T("Готовые…")) }
+                .menuStyle(.borderlessButton).fixedSize()
+                .help(T("Обработка голоса: убирает шум и гул, выравнивает громкость. Работает в просмотре и в готовом файле."))
+        }
+        row(T("Шумодав")) {
+            Picker("", selection: Binding(get: { cur.noise }, set: { v in voiceSet { $0.noise = v } })) {
+                Text(T("Нет")).tag(0); Text(T("Слабый")).tag(1); Text(T("Средний")).tag(2); Text(T("Сильный")).tag(3)
+            }.labelsHidden().fixedSize()
+        }
+        row(T("Компрессор")) {
+            Picker("", selection: Binding(get: { cur.comp }, set: { v in voiceSet { $0.comp = v } })) {
+                Text(T("Нет")).tag(0); Text(T("Мягкий")).tag(1); Text(T("Средний")).tag(2); Text(T("Сильный")).tag(3)
+            }.labelsHidden().fixedSize()
+        }
+        row("") { Toggle(T("Срез низких (гул, вздохи)"), isOn: Binding(get: { cur.lowCut }, set: { v in voiceSet { $0.lowCut = v } })).toggleStyle(.checkbox) }
     }
 
     // MARK: Кеинг
@@ -2788,6 +2947,19 @@ struct MontageInspector: View {
                 Text("\(Int(c.volume * 100))%").monospacedDigit().font(.caption).frame(width: 40, alignment: .trailing)
             }
             .disabled(c.animVol)
+            row(T("Панорама")) {
+                let pb = Binding<Double>(
+                    get: { (m.project.clips.first(where: { $0.id == c.id }) ?? c).pan ?? 0 },
+                    set: { v in m.editSelected { $0.pan = abs(v) < 0.04 ? nil : v } })
+                Slider(value: pb, in: -1...1)
+                Text(abs(pb.wrappedValue) < 0.04 ? T("центр") : (pb.wrappedValue < 0 ? "Л" : "П") + " \(Int(abs(pb.wrappedValue) * 100))%")
+                    .monospacedDigit().font(.caption).frame(width: 52, alignment: .trailing)
+                Button { pb.wrappedValue = 0 } label: { Image(systemName: "arrow.counterclockwise") }
+                    .buttonStyle(.plain).foregroundColor(.secondary).help(T("Сбросить"))
+            }
+        }
+        if isOpen("sound"), sel.allSatisfy({ ($0.kind == .video && $0.hasAudio) || $0.kind == .audio }) {
+            voiceRows(c)
         }
         if isOpen("sound"), sel.allSatisfy({ ($0.kind == .video && $0.hasAudio) || $0.kind == .audio }) {
             Group {
@@ -2904,6 +3076,15 @@ struct MontageExportSheet: View {
             Text(T("Те же форматы и готовые настройки, что в конвертере видео.")).font(.caption).foregroundColor(.secondary)
             Group {
                 OptionRow(L("pre.title"), alignment: .center) { PresetBar(presets: s.presets) }
+                if m.hasMarks {
+                    OptionRow(T("Отрезок")) {
+                        Toggle(T("Только между отметками") + " " + mtTime(m.exportRange.from) + " — " + mtTime(m.exportRange.to), isOn: $s.useRange).toggleStyle(.checkbox)
+                    }
+                }
+                OptionRow(T("Громкость")) {
+                    Toggle(T("Выровнять до") + " " + String(format: "%.0f", s.loudTarget) + " LUFS", isOn: $s.loudness).toggleStyle(.checkbox)
+                        .help(T("Стандарт громкости для видео и подкастов (−16 — ролики и подкасты, −14 — YouTube и музыка): звук не будет тише или громче других роликов"))
+                }
                 OptionRow(L("vid.sound")) {
                     Picker("", selection: $s.sound) {
                         ForEach(SoundMode.allCases) { Text($0.title).tag($0) }
@@ -3076,4 +3257,85 @@ func mKeyBadges(_ c: MClip, _ k: MKey) -> [(symbol: String, name: String)] {
     if k.vol != nil { r.append(("speaker.wave.2.fill", T("Громкость"))) }
     if k.eqL != nil || k.eqM != nil || k.eqH != nil { r.append(("waveform", T("Эквалайзер"))) }
     return r
+}
+
+
+/// Пока идёт запись голоса: красная метка со временем и кнопкой «стоп» (сама запись включается в меню «Звук»)
+struct MontageRecordControl: View {
+    @ObservedObject var m: MontageModel
+    @ObservedObject private var rec = MontageRecorder.shared
+
+    var body: some View {
+        Group {
+            if rec.state != .idle {
+                Button { rec.stop() } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "stop.circle.fill").foregroundColor(.red)
+                        Text(label).monospacedDigit().lineLimit(1).fixedSize()
+                    }
+                }
+                .help(T("Остановить запись"))
+            }
+        }
+        .onChange(of: rec.message) { t in if let t = t { m.message = t } }
+    }
+
+    private var label: String {
+        switch rec.state {
+        case .idle: return ""
+        case .preparing(let k, let n): return T("Подготовка") + " \(k)/\(n)"
+        case .waiting: return "…"
+        case .recording: return mtTime(rec.elapsed)
+        }
+    }
+}
+
+/// Индикатор уровня звука (примерный, по форме звука файлов): дорожка или весь проект
+final class MLevelHold { var v: Float = 0 }
+
+struct MLevelBar: View {
+    let m: MontageModel
+    var track: Int? = nil
+    var vertical = true
+    @State private var hold = MLevelHold()
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 20)) { ctx in
+            let playing = m.playerURL != nil && m.isPlaying && m.rendering == nil
+            let now = playing ? m.estimatedPlayhead(ctx.date) : m.playhead
+            let raw: Float = playing ? (track.map { m.trackLevel($0, at: now) } ?? m.masterLevel(at: now)) : 0
+            let level = decayed(raw)
+            let db = 20 * log10(max(level, 0.0001))
+            let f = CGFloat(min(1, max(0, (db + 48) / 48)))
+            GeometryReader { g in
+                let len = vertical ? g.size.height : g.size.width
+                ZStack(alignment: vertical ? .bottom : .leading) {
+                    RoundedRectangle(cornerRadius: 2).fill(Color.primary.opacity(0.10))
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(LinearGradient(colors: [.green, .green, .yellow, .red], startPoint: vertical ? .bottom : .leading, endPoint: vertical ? .top : .trailing))
+                        .frame(width: vertical ? g.size.width : len * f, height: vertical ? len * f : g.size.height)
+                }
+            }
+        }
+    }
+
+    private func decayed(_ raw: Float) -> Float {
+        hold.v = max(raw, hold.v * 0.8)
+        return hold.v
+    }
+}
+
+/// Общая громкость проекта и индикатор: слева от «Исходник»
+struct MMasterControl: View {
+    @ObservedObject var m: MontageModel
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: m.master < 0.01 ? "speaker.slash.fill" : "speaker.wave.2.fill").foregroundColor(.secondary)
+                .onTapGesture { m.setMaster(m.master < 0.01 ? 1 : 0) }
+            Slider(value: Binding(get: { m.master }, set: { m.setMaster($0) }), in: 0...1).frame(width: 90)
+            Text("\(Int(m.master * 100))%").monospacedDigit().font(.caption).foregroundColor(.secondary).frame(width: 36, alignment: .trailing)
+            MLevelBar(m: m, track: nil, vertical: false).frame(width: 70, height: 8)
+        }
+        .help(T("Общая громкость проекта и уровень звука (примерный). В просмотре меняется сразу, в готовый файл попадает при выводе."))
+    }
 }

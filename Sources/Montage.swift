@@ -227,6 +227,14 @@ struct MBox: Codable, Equatable {
     var h: Double
 }
 
+/// Обработка голоса: шумоподавление, срез низких, компрессор (0 — выключено, 1…3 — сила)
+struct MVoice: Codable, Equatable {
+    var noise = 0
+    var comp = 0
+    var lowCut = false
+    var isActive: Bool { noise > 0 || comp > 0 || lowCut }
+}
+
 struct MClip: Identifiable, Codable, Equatable {
     var id = UUID()
     var kind: MKind
@@ -244,6 +252,12 @@ struct MClip: Identifiable, Codable, Equatable {
     var eqLow: Double? = nil      // низкие частоты, дБ (nil — без изменений)
     var eqMid: Double? = nil      // средние
     var eqHigh: Double? = nil     // высокие
+    var stab: Int? = nil          // стабилизация изображения: 1 слабая, 2 средняя, 3 сильная
+    var voice: MVoice? = nil      // обработка голоса
+    var freeze: Bool? = nil       // стоп-кадр: показывает один кадр файла
+    var freezeAt: Double? = nil   // время кадра в файле
+    var rec: Bool? = nil          // записано с микрофона: при записи следующих дублей в просмотр не входит
+    var pan: Double? = nil        // панорама −1 (влево) … +1 (вправо); nil — по центру
     var muted = false
     var fadeIn: Double = 0
     var fadeOut: Double = 0
@@ -330,6 +344,16 @@ struct MProject: Codable, Equatable {
     var aTracks: Int? = nil       // число звуковых дорожек (nil — 3)
     var bookmarks: [MMark]? = nil // закладки на линии времени монтажа: время на столе и заметка
     var bookmarkLabels: Bool? = nil   // false — подписи закладок на линии времени скрыты
+    var markIn: Double? = nil         // отметка «вход»: с неё начинается вывод части проекта
+    var markOut: Double? = nil        // отметка «выход»
+    var muteTracks: [String]? = nil   // дорожки без звука («V1», «A2»…)
+    var soloTracks: [String]? = nil   // если не пусто — звучат только эти дорожки
+    var masterVolume: Double? = nil   // общая громкость проекта (в просмотре — живой ползунок, в файл попадает при выводе)
+    var duckOn: Bool? = nil           // дакинг: остальной звук притухает, пока говорит диктор
+    var duckTracks: [Int]? = nil      // дорожки диктора: номера звуковых дорожек (A1 = 0), не сбиваются при добавлении дорожек видео
+    var duckDepth: Double? = nil      // на сколько дБ притухать (по умолчанию 12)
+    var duckAttack: Double? = nil     // мс, как быстро притухает (по умолчанию 120)
+    var duckRelease: Double? = nil    // мс, как быстро возвращается (по умолчанию 700)
 }
 
 struct MError: LocalizedError {
@@ -375,6 +399,15 @@ final class MontageExportSettings: ObservableObject, VideoSettingsHolder {
     @Published var hardware: Bool = UserDefaults.standard.object(forKey: "montageExportHW") as? Bool ?? true {
         didSet { UserDefaults.standard.set(hardware, forKey: "montageExportHW") }
     }
+    /// Выровнять громкость готового файла по стандарту (EBU R128), чтобы звук не был тише других роликов
+    @Published var loudness: Bool = UserDefaults.standard.bool(forKey: "montageExportLoud") {
+        didSet { UserDefaults.standard.set(loudness, forKey: "montageExportLoud") }
+    }
+    @Published var loudTarget: Double = UserDefaults.standard.object(forKey: "montageExportLUFS") as? Double ?? -16 {
+        didSet { UserDefaults.standard.set(loudTarget, forKey: "montageExportLUFS") }
+    }
+    /// Выводить только отрезок между отметками «вход» и «выход» (если они стоят)
+    @Published var useRange = true
     @Published var format: VideoFormat { didSet { if !format.hasAudio { sound = .both } } }
     @Published var codec: Codec
     @Published var quality: VideoQuality
@@ -558,7 +591,7 @@ enum MontageRender {
                 H = even(H)
             }
         }
-        let a = isExport ? 0 : max(0, t0 - ctx)
+        let a = isExport ? max(0, t0) : max(0, t0 - ctx)       // вывод начинается ровно с t0 (с отметки «вход» или с нуля)
         let b = max(t1, a + 0.1)
         let D = b - a
         let skip = isExport ? 0 : t0 - a
@@ -578,6 +611,7 @@ enum MontageRender {
                        srcIn: c.inPoint + (cs - c.start) * c.speed, srcSpan: (ce - cs) * c.speed)
             // развёрнутый клип: на столе видна его часть [cs, ce], в исходнике это отрезок от (out − до ce) до (out − до cs), играется задом наперёд
             if c.isRev { v.srcIn = max(c.inPoint, c.outPoint - (ce - c.start) * c.speed) }
+            if c.freeze == true { v.srcIn = c.freezeAt ?? c.inPoint; v.srcSpan = 0.5 }
             switch c.kind {
             case .title:
                 break
@@ -688,7 +722,9 @@ enum MontageRender {
 
                 let dur = v.e - v.s
                 var filters: [String] = []
-                if c.isRev {
+                if c.freeze == true {
+                    filters += ["trim=end_frame=1", "setpts=PTS-STARTPTS", "tpad=stop_mode=clone:stop_duration=\(n(c.duration + 1))"]
+                } else if c.isRev {
                     // разворот: сначала частота кадров и размер не больше кадра проекта (иначе reverse держит в памяти слишком много), потом reverse
                     filters.append("setpts=PTS-STARTPTS")
                     filters.append("fps=\(fps)")
@@ -699,6 +735,10 @@ enum MontageRender {
                     filters.append(c.kind == .video ? "setpts=(PTS-STARTPTS)/\(n(c.speed))" : "setpts=PTS-STARTPTS")
                 }
                 filters.append("fps=\(fps)")
+                if c.kind == .video, c.freeze != true, let st = c.stab, st > 0 {
+                    let r = [8, 16, 32][min(2, st - 1)]
+                    filters.append("deshake=rx=\(r):ry=\(r):edge=mirror")
+                }
                 if c.hdr && t.hasToneMapping { filters.append(toneMap) }
                 // отзеркаливание и поворот — раньше обрезки и размера: они считаются уже по тому, что видно в окне
                 if c.flipH == true { filters.append("hflip") }
@@ -981,13 +1021,25 @@ enum MontageRender {
 
         // звук
         var audioLabels: [String] = []
+        var audioTrackOf: [Int] = []
         if !isStill {
             var k = 0
+            let muteSet = Set(project.muteTracks ?? []), soloSet = Set(project.soloTracks ?? [])
             for v in vcs where v.c.hasOwnSound {
                 let c = v.c
+                let tn = MTracks.name(c.track)
+                if soloSet.isEmpty ? muteSet.contains(tn) : !soloSet.contains(tn) { continue }
                 let same = project.clips.filter { $0.track == c.track && $0.isVisual }
                 var af: [String] = c.isRev ? ["asetpts=PTS-STARTPTS", "areverse", "asetpts=PTS-STARTPTS"] : ["asetpts=PTS-STARTPTS"]
                 af += tempoChain(c.speed)
+                if let vx = c.voice, vx.isActive {
+                    if vx.lowCut { af.append("highpass=f=80") }
+                    if vx.noise > 0 { af.append("afftdn=nr=\([10, 16, 24][min(2, vx.noise - 1)]):nf=-35:tn=1") }
+                    if vx.comp > 0 {
+                        let i = min(2, vx.comp - 1)
+                        af.append("acompressor=threshold=\(n(pow(10, [-18.0, -22.0, -26.0][i] / 20))):ratio=\([2.0, 3.0, 4.0][i]):attack=10:release=120:makeup=\([1.6, 2.2, 3.2][i])")
+                    }
+                }
                 do {
                     let ks = c.keys ?? []
                     let off = v.cs - c.start
@@ -1026,16 +1078,47 @@ enum MontageRender {
                     af.append("afade=t=out:st=\(n(max(0, c.end - fo - v.cs))):d=\(n(fo))")
                 }
                 af.append("aformat=sample_rates=48000:channel_layouts=stereo")
+                if let pn = c.pan, abs(pn) > 0.01 {
+                    let p = min(1, max(-1, pn))
+                    af.append("pan=stereo|c0=\(n(min(1, 1 - p)))*c0|c1=\(n(min(1, 1 + p)))*c1")
+                }
                 let ms = Int(max(0, v.s) * 1000)
                 af.append("adelay=\(ms)|\(ms)")
                 k += 1
                 parts.append("[\(v.index):a]" + af.joined(separator: ",") + "[a\(k)]")
                 audioLabels.append("[a\(k)]")
+                audioTrackOf.append(c.track)
             }
-            if audioLabels.count >= 2 {
+            // дакинг: дорожки диктора → управляющий сигнал → остальной звук притухает
+            let voiceOrd = Set(project.duckTracks ?? [])
+            let isVoice = audioLabels.indices.map { voiceOrd.contains(audioTrackOf[$0] - MTracks.video) }
+            let voiceL = audioLabels.indices.filter { isVoice[$0] }.map { audioLabels[$0] }
+            let otherL = audioLabels.indices.filter { !isVoice[$0] }.map { audioLabels[$0] }
+            if project.duckOn == true, !voiceL.isEmpty, !otherL.isEmpty {
+                let depth = min(40, max(1, project.duckDepth ?? 12))
+                let thr = max(0.001, pow(10, -depth / 0.95 / 20))
+                let att = min(2000, max(1, project.duckAttack ?? 120))
+                let rel = min(9000, max(10, project.duckRelease ?? 700))
+                parts.append(voiceL.count >= 2 ? voiceL.joined() + "amix=inputs=\(voiceL.count):duration=longest:normalize=0[dvm]" : "\(voiceL[0])anull[dvm]")
+                parts.append("[dvm]asplit=2[dv1][dv2]")
+                parts.append(otherL.count >= 2 ? otherL.joined() + "amix=inputs=\(otherL.count):duration=longest:normalize=0[dom]" : "\(otherL[0])anull[dom]")
+                // голос → «включено/выключено»: гейт убирает шум, огромное усиление и лимитер делают уровень постоянным
+                parts.append("[dv2]agate=threshold=0.015:ratio=10:attack=10:release=80,volume=50dB,alimiter=limit=1:attack=0.1:release=1:level=0[dctl]")
+                parts.append("[dom][dctl]sidechaincompress=threshold=\(n(thr)):ratio=20:attack=\(n(att)):release=\(n(rel)):makeup=1:knee=1:detection=peak[dod]")
+                parts.append("[dod][dv1]amix=inputs=2:duration=longest:normalize=0[aout]")
+            } else if audioLabels.count >= 2 {
                 parts.append(audioLabels.joined() + "amix=inputs=\(audioLabels.count):duration=longest:normalize=0[aout]")
             } else if audioLabels.count == 1 {
                 parts.append("\(audioLabels[0])anull[aout]")
+            }
+        }
+        if !audioLabels.isEmpty, case .export(let es) = mode {
+            var post: [String] = []
+            if let g = project.masterVolume, abs(g - 1) > 0.01 { post.append("volume=\(n(g))") }
+            if es.loudness { post.append("loudnorm=I=\(n(es.loudTarget)):TP=-1.5:LRA=11") }
+            if !post.isEmpty, let k = parts.lastIndex(where: { $0.hasSuffix("[aout]") }) {
+                parts[k] = String(parts[k].dropLast("[aout]".count)) + "[amst]"
+                parts.append("[amst]" + post.joined(separator: ",") + ",aformat=sample_rates=48000:channel_layouts=stereo[aout]")
             }
         }
         let haveAudio = !audioLabels.isEmpty
@@ -1150,7 +1233,17 @@ final class MontageModel: ObservableObject {
     }
 
     /// Что показывается в окне просмотра
+    /// Идёт запись голоса: в просмотр входит только монтаж без записанных дублей, поэтому собранные куски переживают каждый новый дубль
+    var recordingMode = false
+    /// Конец монтажа без записанных с микрофона клипов
+    var contentEnd: Double { project.clips.filter { $0.rec != true }.map { $0.end }.max() ?? 0 }
+
     var viewProject: MProject {
+        if recordingMode {
+            var p = project
+            p.clips = p.clips.filter { $0.rec != true }
+            return materialized(p)
+        }
         guard soloMode, selection != nil else { return materialized(project) }
         var p = project
         let ids = Set(selectedIDs)
@@ -2536,6 +2629,124 @@ final class MontageModel: ObservableObject {
         }
     }
 
+    /// Стоп-кадр: на маркере клип режется, кадр под маркером растягивается на secs секунд, остальное сдвигается вправо
+    func insertFreeze(_ secs: Double) {
+        let t = playhead
+        let pick = selected.flatMap { c -> MClip? in (c.kind == .video && c.freeze != true && c.start + 0.05 < t && c.end - 0.05 > t) ? c : nil }
+            ?? project.clips.filter({ $0.kind == .video && $0.freeze != true && $0.start + 0.05 < t && $0.end - 0.05 > t }).max(by: { $0.track < $1.track })
+        guard let c = pick else { message = T("Поставьте маркер внутрь видеоклипа"); return }
+        let src = c.srcTime(at: t - c.start)
+        selection = c.id; extra = []
+        split()
+        let tracks = Set(expandedSelection().map { $0.track })
+        for i in project.clips.indices where tracks.contains(project.clips[i].track) && project.clips[i].start >= t - 0.001 { project.clips[i].start += secs }
+        var f = c
+        f.id = UUID(); f.linkID = nil; f.start = t; f.inPoint = 0; f.outPoint = secs; f.speed = 1; f.reversed = nil
+        f.hasAudio = false; f.freeze = true; f.freezeAt = src; f.fadeIn = 0; f.fadeOut = 0; f.transition = .none; f.keys = nil; f.srcDuration = 0
+        project.clips.append(f)
+        selection = f.id; extra = []
+    }
+
+    /// Склеивает клипы из ids, которые стоят встык на одной дорожке и идут по одному файлу без разрыва (и с той же скоростью, в ту же сторону)
+    private func mergeHalves(_ ids0: Set<UUID>) {
+        var ids = ids0
+        let eps = 0.02
+        for a in project.clips where ids.contains(a.id) && a.freeze != true {
+            guard let ai = project.clips.firstIndex(where: { $0.id == a.id }) else { continue }
+            let x = project.clips[ai]
+            // у развёрнутого клипа левая половинка на столе — конец отрезка в исходнике: стык там, где её начало совпадает с концом правой
+            guard let b = project.clips.first(where: { y in
+                ids.contains(y.id) && y.id != x.id && y.track == x.track && y.path == x.path && y.speed == x.speed && y.freeze != true
+                    && y.isRev == x.isRev && abs(y.start - x.end) < eps
+                    && (x.isRev ? abs(y.outPoint - x.inPoint) < 0.05 : abs(y.inPoint - x.outPoint) < 0.05) }) else { continue }
+            if x.isRev { project.clips[ai].inPoint = b.inPoint } else { project.clips[ai].outPoint = b.outPoint }
+            project.clips[ai].fadeOut = b.fadeOut
+            project.clips.removeAll { $0.id == b.id }
+            ids.remove(b.id)
+        }
+    }
+
+    /// Два выбранных клипа идут друг за другом на одной дорожке, по одному файлу без разрыва — их можно склеить
+    private func joinPair() -> (MClip, MClip)? {
+        let sel = selectedIDs.compactMap { clip($0) }
+        guard sel.count == 2 else { return nil }
+        let (x, y) = sel[0].start <= sel[1].start ? (sel[0], sel[1]) : (sel[1], sel[0])
+        guard x.kind == y.kind, x.kind == .video || x.kind == .audio, x.freeze != true, y.freeze != true,
+              x.track == y.track, x.path == y.path, x.speed == y.speed, x.isRev == y.isRev, abs(y.start - x.end) < 0.02,
+              x.isRev ? abs(y.outPoint - x.inPoint) < 0.05 : abs(y.inPoint - x.outPoint) < 0.05 else { return nil }
+        return (x, y)
+    }
+    var canJoin: Bool { joinPair() != nil }
+
+    func joinSelected() {
+        guard let (x, y) = joinPair() else { return }
+        checkpoint()
+        var ids = Set<UUID>()
+        group(of: x.id).forEach { ids.insert($0.id) }
+        group(of: y.id).forEach { ids.insert($0.id) }
+        mergeHalves(ids)
+        selection = x.id; extra = []
+    }
+
+    /// Убирает стоп-кадр: то, что правее, сдвигается назад, а разрезанные им половинки клипа склеиваются обратно
+    func removeFreeze(_ id: UUID) {
+        guard let f = clip(id), f.freeze == true else { return }
+        let eps = 0.02
+        let side = project.clips.filter { $0.id != f.id && $0.track == f.track && $0.path == f.path }
+        let left = side.first { abs($0.end - f.start) < eps }
+        let right = side.first { abs($0.start - f.end) < eps }
+        checkpoint()
+        var tracks: Set<Int> = [f.track]
+        if let r = right { group(of: r.id).forEach { tracks.insert($0.track) } }
+        let cut = f.duration, from = f.end
+        project.clips.removeAll { $0.id == f.id }
+        for i in project.clips.indices where tracks.contains(project.clips[i].track) && project.clips[i].start >= from - 0.001 {
+            project.clips[i].start = max(0, project.clips[i].start - cut)
+        }
+        var ids = Set<UUID>()
+        if let l = left { group(of: l.id).forEach { ids.insert($0.id) } }
+        if let r = right { group(of: r.id).forEach { ids.insert($0.id) } }
+        mergeHalves(ids)
+        selection = left?.id ?? right?.id; extra = []
+    }
+
+    /// Плавное изменение скорости от текущей до to: клип режется на ступеньки с постепенно меняющейся скоростью (связанные части — так же)
+    func rampSpeed(to s1: Double) {
+        guard let sid = selection, let c = clip(sid), c.kind == .video || c.kind == .audio, c.freeze != true else { return }
+        let members = expandedSelection().filter { abs($0.start - c.start) < 0.001 && abs($0.inPoint - c.inPoint) < 0.001 && abs($0.outPoint - c.outPoint) < 0.001 && $0.speed == c.speed && !$0.isRev }
+        guard !members.isEmpty, !c.isRev else { message = T("Для развёрнутых клипов плавная скорость не поддерживается"); return }
+        let s0 = c.speed, L = c.outPoint - c.inPoint
+        let D = 2 * L / (s0 + s1)
+        let steps = max(2, min(14, Int(D / 0.3)))
+        checkpoint()
+        let link = UUID()
+        let ids = Set(members.map { $0.id })
+        let oldEnd = c.end, tracks = Set(members.map { $0.track })
+        var added: [MClip] = []
+        for m in members {
+            var acc = m.inPoint
+            for i in 0..<steps {
+                let sp = s0 + (s1 - s0) * (Double(i) + 0.5) / Double(steps)
+                let l = sp * D / Double(steps)
+                var p = m
+                p.id = UUID(); p.linkID = link; p.speed = sp
+                p.start = m.start + Double(i) * D / Double(steps)
+                p.inPoint = acc; p.outPoint = (i == steps - 1) ? m.outPoint : acc + l
+                acc += l
+                if i > 0 { p.fadeIn = 0; p.transition = .none }
+                if i < steps - 1 { p.fadeOut = 0 }
+                added.append(p)
+            }
+        }
+        project.clips.removeAll { ids.contains($0.id) }
+        let delta = (c.start + D) - oldEnd
+        if abs(delta) > 0.001 {
+            for i in project.clips.indices where tracks.contains(project.clips[i].track) && project.clips[i].start >= oldEnd - 0.001 { project.clips[i].start = max(0, project.clips[i].start + delta) }
+        }
+        project.clips += added
+        selection = added.first?.id; extra = Set(added.dropFirst().map { $0.id })
+    }
+
     func deleteSelected() {
         guard selection != nil else { return }
         let ids = expandedSelection().map { $0.id }
@@ -2629,6 +2840,8 @@ final class MontageModel: ObservableObject {
             let count = isV ? (p.vTracks ?? 3) : (p.aTracks ?? 3)
             guard count > 1, !p.clips.contains(where: { $0.track == t }) else { continue }
             for i in p.clips.indices where p.clips[i].track > t { p.clips[i].track -= 1 }
+            if !isV { Self.dropDuckTrack(&p, ordinal: t - (p.vTracks ?? 3)) }
+            Self.dropTrackSound(&p, video: isV, ordinal: isV ? t : t - (p.vTracks ?? 3))
             if isV { p.vTracks = count - 1 } else { p.aTracks = count - 1 }
             removed += 1
         }
@@ -2638,6 +2851,169 @@ final class MontageModel: ObservableObject {
         project = p
     }
 
+    /// Убранная звуковая дорожка выпадает из дорожек диктора, остальные номера сдвигаются
+    private static func dropDuckTrack(_ p: inout MProject, ordinal o: Int) {
+        guard let d = p.duckTracks else { return }
+        p.duckTracks = d.filter { $0 != o }.map { $0 > o ? $0 - 1 : $0 }
+    }
+
+    // MARK: звук дорожек: 0 — играет, 1 — без звука, 2 — играет только она
+    func trackSoundState(_ t: Int) -> Int {
+        let n = MTracks.name(t)
+        if (project.soloTracks ?? []).contains(n) { return 2 }
+        if (project.muteTracks ?? []).contains(n) { return 1 }
+        return 0
+    }
+    /// Что рисуется на значке: пока у какой-то дорожки включён solo (красный), остальные серые, а своё состояние они помнят
+    func trackSoundDisplay(_ t: Int) -> Int {
+        if (project.soloTracks ?? []).isEmpty { return trackSoundState(t) }
+        return trackSoundState(t) == 2 ? 2 : 1
+    }
+    /// 0 — играет, 1 — без звука, 2 — solo; у остальных дорожек их состояние сохраняется и возвращается, когда solo снимают
+    private var resumeToken = 0
+    /// Правка звука дорожек не должна останавливать проигрывание: просмотр пересобирается и продолжается с того же места
+    private func resumeAfterEdit(_ was: Bool) {
+        guard was else { return }
+        resumeToken += 1
+        let tok = resumeToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            guard let self = self, self.resumeToken == tok, self.playerURL == nil else { return }
+            self.playFromMarker()
+        }
+    }
+    private var isPlayingNow: Bool { playerURL != nil && isPlaying }
+
+    func setTrackSound(_ t: Int, _ st: Int) {
+        let was = isPlayingNow
+        defer { resumeAfterEdit(was) }
+        let n = MTracks.name(t)
+        checkpoint()
+        var mu = project.muteTracks ?? [], so = project.soloTracks ?? []
+        switch st {
+        case 0: mu.removeAll { $0 == n }; so.removeAll { $0 == n }
+        case 1: so.removeAll { $0 == n }; if !mu.contains(n) { mu.append(n) }
+        default: mu.removeAll { $0 == n }; if !so.contains(n) { so.append(n) }
+        }
+        project.muteTracks = mu.isEmpty ? nil : mu
+        project.soloTracks = so.isEmpty ? nil : so
+    }
+    /// Щелчок по кругу: играет → без звука → solo → играет
+    func cycleTrackSound(_ t: Int) { setTrackSound(t, (trackSoundState(t) + 1) % 3) }
+
+    /// Убранная дорожка выпадает из списков «без звука» и «solo», остальные номера сдвигаются
+    private static func dropTrackSound(_ p: inout MProject, video: Bool, ordinal o: Int) {
+        let pre = video ? "V" : "A"
+        func fix(_ a: [String]?) -> [String]? {
+            guard let a = a else { return nil }
+            let r: [String] = a.compactMap { s in
+                guard s.hasPrefix(pre), let k = Int(s.dropFirst()) else { return s }
+                if k - 1 == o { return nil }
+                return k - 1 > o ? pre + String(k - 1) : s
+            }
+            return r.isEmpty ? nil : r
+        }
+        p.muteTracks = fix(p.muteTracks); p.soloTracks = fix(p.soloTracks)
+    }
+    /// Звучит ли дорожка при текущих «без звука» и «solo»
+    func trackAudible(_ t: Int) -> Bool {
+        let n = MTracks.name(t)
+        let solo = project.soloTracks ?? []
+        return solo.isEmpty ? !(project.muteTracks ?? []).contains(n) : solo.contains(n)
+    }
+    /// Примерный уровень звука дорожки (0…1, амплитуда) в момент time: по форме звука файлов, с учётом громкости клипа
+    func trackLevel(_ t: Int, at time: Double) -> Float {
+        guard trackAudible(t) else { return 0 }
+        var best: Float = 0
+        for c in project.clips where c.track == t && c.hasOwnSound && time >= c.start && time < c.end {
+            guard let p = MontageThumbs.shared.waves[c.path], !p.isEmpty else { continue }
+            let a = max(0, min(p.count - 1, Int(c.srcTime(at: time - c.start) * MontageThumbs.waveRate)))
+            var mx: Float = 0
+            for j in a...min(p.count - 1, a + 2) { mx = max(mx, p[j]) }
+            best = max(best, mx * mx * Float(c.animVol ? 1 : c.volume))      // в файле форма хранится корнем из амплитуды
+        }
+        return best
+    }
+    func masterLevel(at time: Double) -> Float {
+        var sum: Float = 0
+        for t in 0..<MTracks.count { let l = trackLevel(t, at: time); sum += l * l }
+        return min(1, sum.squareRoot() * Float(master))
+    }
+    func setMaster(_ v: Double) { project.masterVolume = abs(v - 1) < 0.02 ? nil : v }
+    var master: Double { project.masterVolume ?? 1 }
+
+    // MARK: отметки «вход» и «выход»
+    func setMarkIn() {
+        project.markIn = playhead
+        if let o = project.markOut, o <= playhead + 0.05 { project.markOut = nil }
+    }
+    func setMarkOut() {
+        project.markOut = playhead
+        if let i = project.markIn, i >= playhead - 0.05 { project.markIn = nil }
+    }
+    func clearMarks() { project.markIn = nil; project.markOut = nil }
+    var hasMarks: Bool { project.markIn != nil || project.markOut != nil }
+    /// Отрезок для вывода: от «входа» (или начала) до «выхода» (или конца)
+    var exportRange: (from: Double, to: Double) { (max(0, project.markIn ?? 0), min(total, project.markOut ?? total)) }
+
+    // MARK: копирование свойств клипа
+    @Published private(set) var propsClip: MClip?
+    func copyProps() { if let c = selected { propsClip = c } }
+    var canPasteProps: Bool { propsClip != nil && selection != nil }
+
+    /// Переносит на клип только то, что ему подходит: картинку — на видео и картинки, звук — на клипы со звуком, текст — на титры
+    private func applyProps(_ s: MClip, to t: inout MClip) {
+        let sVisual = s.kind == .video || s.kind == .image
+        let sAudio = (s.kind == .video && s.hasAudio) || s.kind == .audio
+        if sVisual, t.kind == .video || t.kind == .image {
+            t.scale = s.scale; t.pos = s.pos; t.posX = s.posX; t.posY = s.posY; t.box = s.box; t.crop = s.crop; t.color = s.color
+            t.keying = s.keying; t.opacity = s.opacity; t.angle = s.angle; t.rot = s.rot; t.flipH = s.flipH; t.flipV = s.flipV
+            t.transition = s.transition; t.transitionDur = s.transitionDur; t.fadeIn = s.fadeIn; t.fadeOut = s.fadeOut
+            if t.kind == .video && s.kind == .video { t.stab = s.stab }
+        }
+        if sAudio, (t.kind == .video && t.hasAudio) || t.kind == .audio {
+            t.volume = s.volume; t.eqLow = s.eqLow; t.eqMid = s.eqMid; t.eqHigh = s.eqHigh; t.pan = s.pan; t.voice = s.voice
+            if !(sVisual && t.kind == .video) { t.fadeIn = s.fadeIn; t.fadeOut = s.fadeOut }
+        }
+        if (s.kind == .video || s.kind == .audio), (t.kind == .video || t.kind == .audio), s.freeze != true, t.freeze != true, !t.isRev, !s.isRev {
+            t.speed = s.speed
+        }
+        if s.kind == .title, t.kind == .title {
+            t.textSize = s.textSize; t.textColor = s.textColor; t.textPos = s.textPos; t.tx = s.tx; t.ty = s.ty; t.fontName = s.fontName
+            t.bold = s.bold; t.italic = s.italic; t.shadow = s.shadow; t.textAlign = s.textAlign; t.angle = s.angle
+            t.fadeIn = s.fadeIn; t.fadeOut = s.fadeOut
+        }
+    }
+
+    func pasteProps() {
+        guard let s = propsClip else { return }
+        let ids = Set(selectedIDs.filter { $0 != s.id })
+        guard !ids.isEmpty else { return }
+        checkpoint()
+        for i in project.clips.indices where ids.contains(project.clips[i].id) {
+            var t = project.clips[i]
+            applyProps(s, to: &t)
+            project.clips[i] = t
+        }
+    }
+
+    // MARK: дакинг
+    var duckTrackSet: Set<Int> { Set(project.duckTracks ?? []) }
+    func setDuck(on: Bool) { checkpoint(); project.duckOn = on ? true : nil }
+    func toggleDuckTrack(_ t: Int) {
+        checkpoint()
+        var s = duckTrackSet
+        let o = t - MTracks.video
+        if s.contains(o) { s.remove(o) } else { s.insert(o) }
+        project.duckTracks = s.isEmpty ? nil : s.sorted()
+        if !s.isEmpty && project.duckOn == nil { project.duckOn = true }
+    }
+    func setDuck(depth: Double?, attack: Double?, release: Double?) {
+        checkpoint()
+        if let d = depth { project.duckDepth = d == 12 ? nil : d }
+        if let a = attack { project.duckAttack = a == 120 ? nil : a }
+        if let r = release { project.duckRelease = r == 700 ? nil : r }
+    }
+
     /// Убирает пустую дорожку; остальные сдвигаются
     func removeTrack(_ t: Int) {
         guard canRemoveTrack(t) else { return }
@@ -2645,6 +3021,8 @@ final class MontageModel: ObservableObject {
         var p = project
         let wasVideo = MTracks.isVideo(t)
         for i in p.clips.indices where p.clips[i].track > t { p.clips[i].track -= 1 }
+        if !wasVideo { Self.dropDuckTrack(&p, ordinal: t - MTracks.video) }
+        Self.dropTrackSound(&p, video: wasVideo, ordinal: wasVideo ? t : t - MTracks.video)
         if wasVideo { p.vTracks = MTracks.video - 1 } else { p.aTracks = MTracks.audio - 1 }
         clipboard = []
         activeTrack = nil
@@ -2820,7 +3198,7 @@ final class MontageModel: ObservableObject {
             let lowest = p.clips.filter { moving.contains($0.id) }.map { $0.start }.min() ?? 0
             want = max(start, c.start - lowest)
         }
-        if let x = p.clips.first(where: { !moving.contains($0.id) && $0.track == tr && $0.start < want - 0.001 && $0.end > want + 0.001 }) {
+        if dT == 0, let x = p.clips.first(where: { !moving.contains($0.id) && $0.track == tr && $0.start < want - 0.001 && $0.end > want + 0.001 }) {
             want = want < x.start + (x.end - x.start) / 2 ? x.start : x.end
         }
         let delta = want - c.start
@@ -2844,6 +3222,17 @@ final class MontageModel: ObservableObject {
         for k in p.clips.indices where moving.contains(p.clips[k].id) {
             p.clips[k].start = max(0, p.clips[k].start + delta)
             if p.clips[k].isVisual == c.isVisual { p.clips[k].track += dT }
+        }
+        // перенос на другую дорожку, где что-то лежит: те клипы меняются с двигаемым местами (уходят на его прежнюю дорожку)
+        if dT != 0 {
+            var swapped = Set<UUID>()
+            for m in p.clips where moving.contains(m.id) && m.isVisual == c.isVisual {
+                for k in p.clips.indices where !moving.contains(p.clips[k].id) && !swapped.contains(p.clips[k].id)
+                    && p.clips[k].track == m.track && p.clips[k].start < m.end - 0.001 && p.clips[k].end > m.start + 0.001 {
+                    p.clips[k].track = m.track - dT
+                    swapped.insert(p.clips[k].id)
+                }
+            }
         }
         // раздвижка: на каждой дорожке, куда попали двигаемые клипы
         for t in Set(p.clips.filter { moving.contains($0.id) }.map { $0.track }) {
@@ -2994,6 +3383,7 @@ final class MontageModel: ObservableObject {
     /// Ключ куска: только клипы, попадающие в его отрезок, и настройки проекта — правка в другом месте кусок не сбрасывает
     private func chunkKey(_ vp: MProject, _ from: Double, _ to: Double) -> String {
         var p = vp
+        p.masterVolume = nil; p.markIn = nil; p.markOut = nil; p.bookmarks = nil; p.bookmarkLabels = nil
         p.clips = p.clips.filter { $0.end > from - 4 && $0.start < to + 0.5 }
         let used = Set(p.clips.map { $0.path })
         p.media = p.media.filter { used.contains($0.path) }.map { var m = $0; m.bookmark = nil; return m }     // список библиотеки на сборку не влияет
@@ -3246,6 +3636,36 @@ final class MontageModel: ObservableObject {
         }
     }
 
+    private var prepCancelled = false
+    func cancelPrepare() { prepCancelled = true }
+
+    /// Заранее собирает все куски просмотра от времени t0 до конца (уже собранные не трогает), чтобы запись шла без пауз
+    func prepareChunks(from t0: Double, progress: @escaping (Int, Int) -> Void, done: @escaping (Bool) -> Void) {
+        prepCancelled = false
+        let vp = viewProject
+        let vTotal = vp.clips.map { $0.end }.max() ?? 0
+        var spans: [(Double, Double)] = []
+        var i = Int(max(0, t0) / Self.chunkLen)
+        while true {
+            let f = Double(i) * Self.chunkLen, to = min(vTotal, f + Self.chunkLen)
+            if to - f <= 0.1 { break }
+            if cachedChunk(chunkKey(vp, f, to)) == nil { spans.append((f, to)) }
+            i += 1
+        }
+        let n = spans.count
+        func step(_ k: Int) {
+            if prepCancelled { done(false); return }
+            if k >= n { done(true); return }
+            progress(k, n)
+            if rendering != nil || !chunkBuilding.isEmpty { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { step(k) }; return }
+            let (f, to) = spans[k]
+            buildChunk(vp, from: f, to: to, foreground: false) { url, _ in
+                if url == nil { done(false) } else { step(k + 1) }
+            }
+        }
+        step(0)
+    }
+
     func fetchChunk(after time: Double, failed: (() -> Void)? = nil, _ done: @escaping (URL, Double, Double) -> Void) {
         let vp = viewProject
         guard let span = chunkSpan(vp, at: time + 0.01) else { return }    // конец монтажа: следующего куска нет
@@ -3296,13 +3716,14 @@ final class MontageModel: ObservableObject {
         let dir = Self.projectDir
         let ext = s.ext
         let temp = url.deletingLastPathComponent().appendingPathComponent("." + url.deletingPathExtension().lastPathComponent + ".partial." + ext)
-        let tot = total
+        let range = s.useRange ? exportRange : (0, total)
+        guard range.1 - range.0 > 0.1 else { exporting = nil; message = T("Отрезок между «входом» и «выходом» слишком короткий"); return }
         DispatchQueue.global(qos: .userInitiated).async {
             var failure: String?
             var ok = false
             try? FileManager.default.removeItem(at: temp)
             do {
-                var plan = try MontageRender.plan(proj, tools: t, from: 0, to: tot, mode: .export(s), tempDir: dir)
+                var plan = try MontageRender.plan(proj, tools: t, from: range.0, to: range.1, mode: .export(s), tempDir: dir)
                 plan.args = plan.args.map { $0 == "__OUTPUT__" ? temp.path : $0 }
                 let r = FFmpegRunner.run(t.ffmpeg, args: plan.args, duration: plan.duration,
                                          register: { self.setProcess($0) },

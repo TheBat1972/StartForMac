@@ -70,7 +70,7 @@ else
 fi
 
 if [ -n "$SIGN_ID" ]; then
-  codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$STAGE"
+  codesign --force --options runtime --timestamp --entitlements Start.entitlements --sign "$SIGN_ID" "$STAGE"
   codesign --verify --strict --verbose=2 "$STAGE"
   if [ -n "$NOTARY_PROFILE" ]; then
     ditto -c -k --keepParent "$STAGE" "$TMP/notarize.zip"
@@ -79,7 +79,7 @@ if [ -n "$SIGN_ID" ]; then
     spctl --assess --type execute --verbose "$STAGE"
   fi
 else
-  codesign --force --sign - "$STAGE"
+  codesign --force --entitlements Start.entitlements --sign - "$STAGE"
 fi
 
 # Обновляем StartForMac.app НА МЕСТЕ, не удаляя саму папку: так значок в Dock не пропадает при пересборке

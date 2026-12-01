@@ -290,7 +290,7 @@ struct MClipFaceSeg: View {
             var idx = 0
             if clip.kind == .video && k > 1 {
                 let frac = min(1, Double((x + tw / 2) / max(1, totalW)))
-                let t = clip.isRev ? clip.outPoint - frac * (clip.outPoint - clip.inPoint) : clip.inPoint + frac * (clip.outPoint - clip.inPoint)
+                let t = clip.freeze == true ? (clip.freezeAt ?? clip.inPoint) : clip.isRev ? clip.outPoint - frac * (clip.outPoint - clip.inPoint) : clip.inPoint + frac * (clip.outPoint - clip.inPoint)
                 idx = min(k - 1, max(0, Int((t / dur * Double(k)).rounded(.down))))
             }
             var img: NSImage?
