@@ -298,6 +298,33 @@ struct MontageRootView: View {
         .alert(isPresented: Binding(get: { m.message != nil }, set: { if !$0 { m.message = nil } })) {
             Alert(title: Text(m.message ?? ""), dismissButton: .default(Text("OK")))
         }
+        .overlay(MontageBusyOverlay(m: m))
+    }
+}
+
+/// Табличка без кнопок: закрывает окно, пока идёт долгая операция, и сама исчезает, когда она кончилась
+struct MontageBusyOverlay: View {
+    @ObservedObject var m: MontageModel
+    var body: some View {
+        if let t = m.busyText {
+            ZStack {
+                Color.black.opacity(0.3)
+                VStack(spacing: 12) {
+                    Text(t).font(.headline)
+                    if let p = m.busyProgress {
+                        ProgressView(value: p).progressViewStyle(.linear).frame(width: 260)
+                        Text("\(Int((p * 100).rounded()))%").font(.caption).foregroundColor(.secondary).monospacedDigit()
+                    } else {
+                        ProgressView().progressViewStyle(.linear).frame(width: 260)
+                    }
+                }
+                .padding(.horizontal, 30).padding(.vertical, 22)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color(NSColor.windowBackgroundColor)))
+                .shadow(radius: 12)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {}
+        }
     }
 }
 
@@ -426,9 +453,15 @@ struct MontageTimelineZone: View {
                         Button(T("Связать выбранные")) { m.linkSelected() }.disabled(m.selectedIDs.count < 2)
                         Button(T("Связать с другим клипом…")) { m.linkingFrom = m.selection }.disabled(m.selection == nil)
                         Button(T("Отвязать")) { m.unlinkSelected() }.disabled(m.selected?.linkID == nil)
+                        Divider()
+                        Button(T("Свернуть в составной клип")) { m.makeCompound() }.disabled(!m.canMakeCompound)
+                            .help(T("Выбранные клипы (вместе со связанными) собираются в один клип-файл сразу: просмотр и вывод читают его, а не пересобирают слои."))
+                        Button(T("Свернуть весь монтаж в составной клип")) { m.makeCompound(all: true) }.disabled(!m.canMakeCompoundAll)
+                            .help(T("Все клипы на всех дорожках (картинка, титры, звук) собираются в один клип, как они сейчас выглядят и звучат"))
+                        Button(T("Развернуть составной клип")) { m.expandCompound() }.disabled(!m.canExpandCompound)
                     } label: { Text(T("Связи")) }
                         .menuStyle(.borderlessButton).fixedSize().mMenuIcon("link", .teal)
-                        .help(T("Связать клипы, чтобы они резались, двигались и удалялись вместе"))
+                        .help(T("Связать клипы, чтобы они резались, двигались и удалялись вместе; свернуть несколько клипов в один составной"))
                     if m.linkingFrom != nil {
                         Text(T("Щёлкните по клипу, с которым связать (Esc — отмена)")).font(.caption).foregroundColor(.orange)
                     }
@@ -595,6 +628,7 @@ struct MontageProjectBar: View {
     @ObservedObject var m: MontageModel
     @Binding var showExport: Bool
     @Binding var showComponents: Bool
+    @State private var proxyOn = MProxy.enabled
 
     /// Готовые размеры кадра: подпись и «ширина x высота»
     static let presets: [(String, String)] = [
@@ -641,9 +675,21 @@ struct MontageProjectBar: View {
                 Divider()
                 Button(T("Вывод в файл…")) { showExport = true }
                     .disabled(m.total < 0.1 || ToolsManager.shared.tools == nil)
+                Menu(T("Экспорт для другой программы")) {
+                    ForEach(MExchangeFormat.allCases, id: \.self) { f in
+                        Button(f.title) { MExchange.run(f, m) }
+                    }
+                }
                 Divider()
                 Button(T("Компоненты (ffmpeg)…")) { showComponents = true }
                 Button(T("Очистить кеш просмотра")) { m.clearPreviewCache(); m.schedulePrep(delay: 1) }
+                Toggle(T("Лёгкие копии тяжёлых видео для просмотра"), isOn: Binding(get: { proxyOn }, set: { v in
+                    proxyOn = v
+                    UserDefaults.standard.set(v, forKey: MProxy.settingKey)
+                    if v { m.probeMissing() }
+                }))
+                    .help(T("4K, HEVC, ProRes и другие тяжёлые ролики копируются в фоне в уменьшенный вид, и просмотр идёт по ним. Вывод в файл всегда берёт исходники"))
+                Button(T("Очистить прокси-копии")) { MProxy.clear() }
                 Divider()
                 Menu(T("Окна монтажа")) {
                     ForEach([(1, "Одно окно"), (2, "Два окна"), (4, "Четыре окна")], id: \.0) { n, title in
@@ -1442,7 +1488,8 @@ struct MontagePreview: View {
                     }
                     .aspectRatio(CGFloat(m.project.width) / CGFloat(max(1, m.project.height)), contentMode: .fit)
                 }
-                if let c = editorClip, !(m.playerURL != nil && m.isPlaying) { MFrameEditor(m: m, id: c.id) }   // пока видео идёт, рамка не нужна
+                if let c = editorClip, !(m.playerURL != nil && m.isPlaying) { MFrameEditor(m: m, id: c.id) }
+                if let c = editorClip, (c.keys?.count ?? 0) >= 2, !(m.playerURL != nil && m.isPlaying) { MPathEditor(m: m, id: c.id) }   // пока видео идёт, рамка не нужна
                 if m.waitingNext && m.rendering == nil {
                     Text(T("Собираю следующий кусок…")).font(.caption).foregroundColor(.white)
                         .padding(.horizontal, 10).padding(.vertical, 5).background(Color.black.opacity(0.7)).cornerRadius(8)
@@ -1513,6 +1560,13 @@ struct MontagePreview: View {
                     Button(T("Исходник")) { m.showSource(of: c) }
                         .help(T("Показать исходный файл выделенного клипа"))
                 }
+                Menu {
+                    Button(T("Сохранить кадр в PNG…")) { m.snapshotFrame(toTimeline: false) }
+                    Button(T("Положить кадр на дорожку как картинку")) { m.snapshotFrame(toTimeline: true) }
+                } label: { Image(systemName: "camera") }
+                    .menuIndicator(.hidden)
+                    .disabled(m.sourcePath != nil || m.total < 0.1 || m.rendering != nil || m.busyText != nil || ToolsManager.shared.tools == nil)
+                    .help(T("Снимок кадра под маркером: сохранить в PNG или положить на дорожку картинкой"))
                 Button { fullscreen() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
                     .disabled(m.sourcePath != nil ? m.sourceIsImage : (m.total < 0.1 || m.rendering != nil || ToolsManager.shared.tools == nil))
                     .help(T("Воспроизвести на весь экран (выход — Esc)"))
@@ -2175,7 +2229,17 @@ struct MontageTimeline: View {
                         ForEach(MTracks.order, id: \.self) { t in
                             HStack(spacing: 2) {
                                 VStack(spacing: 3) {
-                                    Text(MTracks.name(t)).font(.system(size: 11, weight: .semibold)).foregroundColor(.secondary)
+                                    HStack(spacing: 3) {
+                                        Text(MTracks.name(t)).font(.system(size: 11, weight: .semibold)).foregroundColor(.secondary)
+                                        Button { m.toggleTrackLock(t) } label: {
+                                            Image(systemName: m.trackLocked(t) ? "lock.fill" : "lock.open")
+                                                .font(.system(size: 10))
+                                                .foregroundColor(m.trackLocked(t) ? .orange : Color.secondary.opacity(0.55))
+                                                .frame(width: 14, height: 14).contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help(T("Замок дорожки: клипы закрытой дорожки и всё, что с ними связано, не двигаются и не правятся, пока замок не снят."))
+                                    }
                                     let st = m.trackSoundDisplay(t)
                                     Button { m.cycleTrackSound(t) } label: {
                                         Image(systemName: st == 1 ? "speaker.slash.fill" : "speaker.wave.2.fill")
@@ -2195,6 +2259,8 @@ struct MontageTimeline: View {
                                 .onTapGesture { m.selection = nil; m.activeTrack = t }
                                 .help(T("Щелчок выбирает дорожку: туда пойдёт вставка"))
                                 .contextMenu {
+                                    Button(m.trackLocked(t) ? T("Снять замок с дорожки") : T("Закрыть дорожку замком")) { m.toggleTrackLock(t) }
+                                    Divider()
                                     Button(T("Звук дорожки: играет")) { m.setTrackSound(t, 0) }
                                     Button(T("Звук дорожки: без звука")) { m.setTrackSound(t, 1) }
                                     Button(T("Звук дорожки: только эта (solo)")) { m.setTrackSound(t, 2) }
@@ -2356,6 +2422,7 @@ struct MontageTimeline: View {
             VStack(spacing: 0) {
                 ForEach(Array(MTracks.order.enumerated()), id: \.element) { i, t in
                     Rectangle().fill(m.activeTrack == t ? Color.accentColor.opacity(0.18) : rowColor(t, i)).frame(width: contentWidth, height: rowH)
+                        .overlay(m.trackLocked(t) ? Color.orange.opacity(0.10) : Color.clear)
                         .overlay(Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1), alignment: .bottom)
                         .contentShape(Rectangle())
                         .onTapGesture { m.selection = nil; m.activeTrack = t }
@@ -2497,7 +2564,10 @@ struct MClipView: View {
     @State private var trimOrig: MClip?
     @State private var trimMates: [MClip] = []
 
+    private static let compoundColor = Color(red: 0.58, green: 0.30, blue: 0.85)
+
     private var color: Color {
+        if clip.compound != nil { return Self.compoundColor }
         switch clip.kind {
         case .video: return Color(red: 0.20, green: 0.45, blue: 0.85)
         case .image: return Color(red: 0.10, green: 0.60, blue: 0.62)
@@ -2508,6 +2578,7 @@ struct MClipView: View {
 
     private var label: String {
         var s = clip.kind == .title ? clip.text.replacingOccurrences(of: "\n", with: " ") : clip.name
+        if m.isLocked(clip) { s = "🔒 " + s }
         if clip.kind == .video || clip.kind == .audio, abs(clip.speed - 1) > 0.01 { s += "  ×" + String(format: "%g", clip.speed) }
         if clip.kind == .video && clip.muted { s += "  🔇" }
         return s
@@ -2581,9 +2652,25 @@ struct MClipView: View {
                 .clipShape(shape)
                 .allowsHitTesting(false)
             }
+            if clip.compound != nil {      // составной клип: фиолетовая полоса снизу и значок «стопка» — отличается от обычного даже в середине стола
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Rectangle().fill(Self.compoundColor).frame(height: 6)
+                }
+                .clipShape(shape)
+                .allowsHitTesting(false)
+                shape.stroke(Self.compoundColor, style: StrokeStyle(lineWidth: 2, dash: [5, 3]))
+                    .allowsHitTesting(false)
+            }
             if clip.kind != .title {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 3) {
+                        if clip.compound != nil {
+                            Image(systemName: "square.stack.3d.up.fill").font(.system(size: 10, weight: .bold))
+                                .padding(.horizontal, 4).padding(.vertical, 1)
+                                .background(Capsule().fill(Self.compoundColor))
+                                .help(T("Составной клип: несколько клипов, собранных в один"))
+                        }
                         if m.missingPaths.contains(clip.path) { Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 9)) }
                         if clip.linkID != nil { Image(systemName: "link").font(.system(size: 9, weight: .bold)) }
                         if clip.isRev {      // разворот: двойная стрелка «назад» (как перемотка)
@@ -2766,6 +2853,8 @@ struct PosGrid: View {
 
 struct MontageInspector: View {
     @ObservedObject var m: MontageModel
+    @State private var pathAmp = 0.2
+    @State private var pathTurns = 1.0
 
     private func bind<V>(_ c: MClip, _ kp: WritableKeyPath<MClip, V>) -> Binding<V> {
         Binding(get: { m.project.clips.first(where: { $0.id == c.id })?[keyPath: kp] ?? c[keyPath: kp] },
@@ -2781,6 +2870,29 @@ struct MontageInspector: View {
             Button { m.addKey(c.id) } label: { Label(T("Ключ на маркере"), systemImage: "diamond") }
                 .buttonStyle(.bordered)
                 .help(T("Запомнить положение клипа на месте красного маркера"))
+            if c.kind == .video || c.kind == .image || c.kind == .title {
+                Menu {
+                    Button(T("Круг")) { m.applyPath(0, turns: pathTurns, amount: pathAmp) }
+                    Button(T("Овал")) { m.applyPath(1, turns: pathTurns, amount: pathAmp) }
+                    Button(T("Восьмёрка")) { m.applyPath(2, turns: pathTurns, amount: pathAmp) }
+                    Button(T("Волна")) { m.applyPath(3, turns: pathTurns, amount: pathAmp) }
+                    Button(T("Зигзаг")) { m.applyPath(4, turns: pathTurns, amount: pathAmp) }
+                    Button(T("Спираль")) { m.applyPath(5, turns: pathTurns, amount: pathAmp) }
+                    Button(T("Отскок")) { m.applyPath(6, turns: pathTurns, amount: pathAmp) }
+                    Button(T("Облёт")) { m.applyPath(7, turns: pathTurns, amount: pathAmp) }
+                } label: { Label(T("Путь по фигуре"), systemImage: "scribble.variable") }
+                    .help(T("Расставить ключи по готовой траектории вокруг текущего положения"))
+                HStack {
+                    Text(T("Размах")).font(.caption).foregroundColor(.secondary)
+                    Slider(value: $pathAmp, in: 0.05...0.5)
+                }
+                Stepper(Tf("Витков: %@", String(format: "%g", pathTurns)), value: $pathTurns, in: 0.5...8, step: 0.5).font(.caption)
+            }
+            if c.kind == .video || c.kind == .image || c.kind == .title {
+                Button { MAnimWindow.shared.show(m) } label: { Label(T("Расширенные…"), systemImage: "slider.horizontal.3") }
+                    .buttonStyle(.bordered)
+                    .help(T("Отдельное окно: готовые пути, плавная кривая через ключи, скорость каждого отрезка"))
+            }
             if let ks = c.keys, !ks.isEmpty {
                 ForEach(ks.sorted { $0.t < $1.t }) { k in
                     VStack(alignment: .leading, spacing: 2) {
@@ -2874,10 +2986,20 @@ struct MontageInspector: View {
 
     // MARK: подложка титра (графическая вставка)
 
+    /// Строка панели подложки: узкая панель, поэтому подпись переносится по словам, а содержимое сжимается по ширине
+    private func plateRow<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            Text(title).font(.callout).foregroundColor(.secondary).multilineTextAlignment(.trailing)
+                .lineLimit(2).minimumScaleFactor(0.8).fixedSize(horizontal: false, vertical: true)
+                .frame(width: 78, alignment: .trailing)
+            content().frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     private func plateSlider(_ title: String, _ value: Double, _ range: ClosedRange<Double>, _ set: @escaping (inout MClip, Double) -> Void) -> some View {
-        row(title) {
+        plateRow(title) {
             Slider(value: Binding(get: { value }, set: { v in m.editSelected { set(&$0, v) } }), in: range)
-            Text("\(Int((value * 100).rounded()))%").monospacedDigit().font(.caption).frame(width: 44, alignment: .trailing)
+            Text("\(Int((value * 100).rounded()))%").monospacedDigit().font(.caption).frame(width: 36, alignment: .trailing)
         }
     }
 
@@ -2888,14 +3010,14 @@ struct MontageInspector: View {
         Divider()
         sectionHeader("plate", T("Подложка"))
         if isOpen("plate") {
-            row(T("Вид")) {
+            plateRow(T("Вид")) {
                 Picker("", selection: Binding<String>(get: { cur.plate ?? "" }, set: { v in m.editSelected { $0.plate = v } })) {
                     ForEach(MPlateStyle.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
                 }
                 .labelsHidden()
             }
             if st == .custom {
-                row(T("Картинка")) {
+                plateRow(T("Картинка")) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(cur.plateImage.map { ($0 as NSString).lastPathComponent } ?? T("не выбрана")).font(.caption).lineLimit(1).truncationMode(.middle)
                         if let pth = cur.plateImage, !FileManager.default.fileExists(atPath: pth) {
@@ -2910,18 +3032,18 @@ struct MontageInspector: View {
                         }
                     }
                 }
-                row(T("Размер картинки")) {
+                plateRow(T("Размер картинки")) {
                     Toggle(T("Вписать с сохранением пропорций"), isOn: Binding(get: { cur.plateFit ?? true }, set: { v in m.editSelected { $0.plateFit = v ? nil : false } }))
                 }
             }
-            row(st == .custom ? T("Окрасить") : T("Цвет")) {
+            plateRow(st == .custom ? T("Окрасить") : T("Цвет")) {
                 ColorPicker("", selection: Binding(get: { Self.color(from: cur.plateColor ?? defHex) },
                                                    set: { v in m.editSelected { $0.plateColor = Self.hex(v) } }), supportsOpacity: false)
                     .labelsHidden()
                 Button(T("Родной")) { m.editSelected { $0.plateColor = nil } }.disabled(cur.plateColor == nil)
             }
             if st == .custom, cur.plateColor != nil {
-                row(T("Способ окраски")) {
+                plateRow(T("Способ окраски")) {
                     Picker("", selection: Binding<Bool>(get: { cur.plateSolid == true }, set: { v in m.editSelected { $0.plateSolid = v ? true : nil } })) {
                         Text(T("Тонировка")).tag(false)
                         Text(T("Заливка")).tag(true)
@@ -2935,7 +3057,7 @@ struct MontageInspector: View {
             plateSlider(T("Мягкость краёв"), cur.plateFeather ?? 0, 0...1) { $0.plateFeather = $1 < 0.01 ? nil : $1 }
             plateSlider(T("Тень"), (cur.plateShadow ?? 1) / 2, 0...1) { $0.plateShadow = $1 * 2 }
             plateSlider(T("Контур"), (cur.plateBorder ?? 0) / 0.08, 0...1) { $0.plateBorder = $1 < 0.01 ? nil : $1 * 0.08 }
-            row(T("Цвет контура")) {
+            plateRow(T("Цвет контура")) {
                 ColorPicker("", selection: Binding(get: { Self.color(from: cur.plateBorderColor ?? "0x000000") },
                                                    set: { v in m.editSelected { $0.plateBorderColor = Self.hex(v) } }), supportsOpacity: false)
                     .labelsHidden()
@@ -3035,6 +3157,38 @@ struct MontageInspector: View {
             Slider(value: bind(c, \.fadeOut), in: 0...10)
             Text(String(format: "%.1f", c.fadeOut)).monospacedDigit().font(.caption).frame(width: 28)
         }
+        if c.kind == .title, c.crawl != true { animRows(c) }
+        if sel.count == 1, c.compound != nil {
+            row(T("Составной клип")) {
+                Button(T("Развернуть")) { m.expandCompound() }
+                    .help(T("Вернуть отдельные клипы на их дорожки. Работает, если длина и скорость составного клипа не менялись."))
+            }
+        }
+    }
+
+    /// Анимация появления и ухода титра и подложки (заезд сбоку, масштаб текста, «стирание» подложки)
+    @ViewBuilder
+    private func animRows(_ c: MClip) -> some View {
+        let isPlate = c.plate != nil
+        let opts: [(String, String)] = [("", T("Нет")), ("left", T("Слева")), ("right", T("Справа")), ("top", T("Сверху")), ("bottom", T("Снизу")),
+                                        isPlate ? ("wipe", T("Стирание")) : ("zoom", T("Масштаб"))]
+        row(T("Вход")) {
+            Picker("", selection: Binding(get: { c.animIn ?? "" }, set: { v in m.editSelected { $0.animIn = v.isEmpty ? nil : v } })) {
+                ForEach(opts, id: \.0) { Text($0.1).tag($0.0) }
+            }.labelsHidden().fixedSize()
+                .help(T("Как титр появляется: выезжает сбоку, нарастает или, у подложки, «стирается» слева направо. Работает вместе с «Появлением» (плавным проявлением). Не действует у титров с ключевыми кадрами и у наклонной строки."))
+        }
+        row(T("Уход")) {
+            Picker("", selection: Binding(get: { c.animOut ?? "" }, set: { v in m.editSelected { $0.animOut = v.isEmpty ? nil : v } })) {
+                ForEach(opts, id: \.0) { Text($0.1).tag($0.0) }
+            }.labelsHidden().fixedSize()
+        }
+        if c.animIn != nil || c.animOut != nil {
+            row(T("Длительность хода")) {
+                Slider(value: Binding(get: { c.animDur ?? 0.6 }, set: { v in m.editSelected { $0.animDur = abs(v - 0.6) < 0.02 ? nil : v } }), in: 0.2...2)
+                Text(String(format: "%.1f", c.animDur ?? 0.6)).monospacedDigit().font(.caption).frame(width: 28)
+            }
+        }
     }
 
     /// Ползунок сдвига центра от середины кадра: 0 — по центру (так стоит клип по умолчанию и после «Вернуть размер и место»)
@@ -3098,6 +3252,108 @@ struct MontageInspector: View {
             }.labelsHidden().fixedSize()
         }
         row("") { Toggle(T("Срез низких (гул, вздохи)"), isOn: Binding(get: { cur.lowCut }, set: { v in voiceSet { $0.lowCut = v } })).toggleStyle(.checkbox) }
+    }
+
+    // MARK: Эквалайзер по полосам и звуковые эффекты
+
+    private func fxSet(_ f: @escaping (inout MAudioFx) -> Void) {
+        m.editSelected { var x = $0.fx ?? MAudioFx(); f(&x); $0.fx = x.isActive ? x : nil }
+    }
+
+    private func fxSliderT(_ title: String, _ value: Double, _ range: ClosedRange<Double>, _ text: String, _ set: @escaping (Double) -> Void) -> some View {
+        let t = text.replacingOccurrences(of: "кГц", with: T("кГц")).replacingOccurrences(of: "Гц", with: T("Гц"))
+            .replacingOccurrences(of: "дБ", with: T("дБ")).replacingOccurrences(of: "мс", with: T("мс"))
+        return row(title) {
+            Slider(value: Binding(get: { value }, set: { set($0) }), in: range)
+            Text(t).monospacedDigit().font(.caption).frame(width: 62, alignment: .trailing)
+        }
+    }
+
+    private func fxSlider(_ title: String, _ value: Double, _ range: ClosedRange<Double>, _ fmt: String, _ set: @escaping (Double) -> Void) -> some View {
+        fxSliderT(title, value, range, String(format: fmt, value), set)
+    }
+
+    @ViewBuilder
+    private func fxRows(_ c: MClip) -> some View {
+        let cur = (m.project.clips.first(where: { $0.id == c.id }) ?? c).fx ?? MAudioFx()
+        Divider()
+        row(T("Эффекты звука")) {
+            Menu {
+                Button(T("Выключить всё")) { fxSet { $0 = MAudioFx() } }
+                Button(T("Добавить полосу эквалайзера")) { fxSet { if $0.bands.count < 6 { $0.bands.append(MEQBand()) } } }
+                Button(T("Голос: тепло и чёткость")) {
+                    fxSet { $0.bands = [MEQBand(f: 120, g: 2.5, q: 0.9), MEQBand(f: 3200, g: 3, q: 1.0), MEQBand(f: 9000, g: 1.5, q: 0.8)] }
+                }
+                Button(T("Телефон")) {
+                    fxSet { $0.bands = [MEQBand(f: 300, g: -9, q: 0.5), MEQBand(f: 1800, g: 5, q: 0.8), MEQBand(f: 5000, g: -10, q: 0.5)] }
+                }
+                Button(T("Убрать гул и бубнение")) {
+                    fxSet { $0.bands = [MEQBand(f: 100, g: -6, q: 1.2), MEQBand(f: 350, g: -3, q: 1.0)] }
+                }
+            } label: { Text(cur.isActive ? T("Включены") : T("Готовые…")) }
+                .menuStyle(.borderlessButton).fixedSize()
+                .help(T("Эквалайзер по полосам, шумоподавление, эхо, реверберация и ограничитель. Работают в просмотре и в готовом файле."))
+        }
+        ForEach(Array(cur.bands.enumerated()), id: \.element.id) { i, b in
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text(T("Полоса") + " \(i + 1)").font(.caption).foregroundColor(.secondary)
+                    Spacer()
+                    Button { fxSet { if i < $0.bands.count { $0.bands.remove(at: i) } } } label: { Image(systemName: "xmark.circle") }
+                        .buttonStyle(.plain).foregroundColor(.secondary).help(T("Убрать полосу"))
+                }
+                fxSliderT(T("Частота"), log10(b.f), log10(20)...log10(20000), b.f >= 1000 ? String(format: "%.1f кГц", b.f / 1000) : String(format: "%.0f Гц", b.f)) { v in fxSet { if i < $0.bands.count { $0.bands[i].f = pow(10, v) } } }
+                fxSlider(T("Усиление"), b.g, -18...18, "%+.1f дБ") { v in fxSet { if i < $0.bands.count { $0.bands[i].g = v } } }
+                fxSlider(T("Добротность"), b.q, 0.2...8, "%.1f") { v in fxSet { if i < $0.bands.count { $0.bands[i].q = v } } }
+            }
+        }
+        if cur.bands.isEmpty {
+            row("") { Button(T("Добавить полосу эквалайзера")) { fxSet { $0.bands.append(MEQBand()) } }.controlSize(.small) }
+        }
+        row(T("Шумоподавление")) {
+            Toggle("", isOn: Binding(get: { cur.nr != nil }, set: { v in fxSet { $0.nr = v ? 15 : nil } })).toggleStyle(.checkbox).labelsHidden()
+        }
+        if let nr = cur.nr {
+            fxSlider(T("Сила"), nr, 1...40, "%.0f дБ") { v in fxSet { $0.nr = v } }
+            fxSlider(T("Уровень шума"), cur.nf, -80...(-20), "%.0f дБ") { v in fxSet { $0.nf = v } }
+        }
+        row(T("Шум по образцу")) {
+            Menu {
+                Button(T("Между метками «вход» и «выход»")) { m.captureNoise(c.id, kind: 0) }
+                Button(T("Первая секунда клипа")) { m.captureNoise(c.id, kind: 1) }
+                Button(T("Секунда от маркера")) { m.captureNoise(c.id, kind: 2) }
+                if cur.profile != nil {
+                    Divider()
+                    Button(T("Убрать образец")) { fxSet { $0.profile = nil } }
+                }
+            } label: { Text(cur.profile != nil ? T("Образец взят") : T("Взять образец…")) }
+                .menuStyle(.borderlessButton).fixedSize()
+                .help(T("Выделите участок, где слышен только шум (комната, гул, шипение), и программа вычтет именно этот шум из всего клипа"))
+        }
+        if cur.profile != nil {
+            fxSlider(T("Сила"), cur.profileAmount, 0...1, "%.2f") { v in fxSet { $0.profileAmount = v } }
+        }
+        row(T("Эхо")) {
+            Toggle("", isOn: Binding(get: { cur.echoMs != nil }, set: { v in fxSet { $0.echoMs = v ? 300 : nil } })).toggleStyle(.checkbox).labelsHidden()
+        }
+        if let e = cur.echoMs {
+            fxSlider(T("Задержка"), e, 20...1000, "%.0f мс") { v in fxSet { $0.echoMs = v } }
+            fxSlider(T("Повторы"), cur.echoDecay, 0.05...0.9, "%.2f") { v in fxSet { $0.echoDecay = v } }
+        }
+        row(T("Реверберация")) {
+            Picker("", selection: Binding(get: { cur.reverb }, set: { v in fxSet { $0.reverb = v } })) {
+                Text(T("Нет")).tag(0); Text(T("Комната")).tag(1); Text(T("Зал")).tag(2); Text(T("Собор")).tag(3)
+            }.labelsHidden().fixedSize()
+        }
+        if cur.reverb > 0 {
+            fxSlider(T("Сила"), cur.reverbMix, 0.05...1, "%.2f") { v in fxSet { $0.reverbMix = v } }
+        }
+        row(T("Ограничитель")) {
+            Toggle("", isOn: Binding(get: { cur.limit != nil }, set: { v in fxSet { $0.limit = v ? -3 : nil } })).toggleStyle(.checkbox).labelsHidden()
+        }
+        if let l = cur.limit {
+            fxSlider(T("Потолок"), l, -24...0, "%.1f дБ") { v in fxSet { $0.limit = v } }
+        }
     }
 
     // MARK: Кеинг
@@ -3506,6 +3762,9 @@ struct MontageInspector: View {
             }
             .disabled(sel.contains { $0.kind == .video && $0.muted })
         }
+        if isOpen("sound"), sel.allSatisfy({ ($0.kind == .video && $0.hasAudio) || $0.kind == .audio }) {
+            fxRows(c).disabled(sel.contains { $0.kind == .video && $0.muted })
+        }
         if sel.allSatisfy({ $0.kind == .audio }) { keyframeSection(c) }
 
         if sel.allSatisfy({ $0.kind == .video || $0.kind == .image }) {
@@ -3514,6 +3773,21 @@ struct MontageInspector: View {
             if isOpen("frame") {
             if c.box != nil || c.crop != nil || c.keys?.isEmpty == false || c.rot != nil || c.flipH != nil || c.flipV != nil || c.angle != nil || c.scale < 0.999 || c.posX != nil {
                 Button(T("Вернуть настройки")) { if let id = m.selection { m.resetGeometry(id) } }
+            }
+            row(T("Наезд / отъезд")) {
+                Menu {
+                    Button(T("Без эффекта")) { m.kenBurns(-1, amount: 0) }
+                    Divider()
+                    ForEach([(0, T("Наезд")), (1, T("Отъезд")), (2, T("Панорама вправо")), (3, T("Панорама влево")), (4, T("Панорама вверх")), (5, T("Панорама вниз"))], id: \.0) { item in
+                        Menu(item.1) {
+                            Button(T("Слабо (10%)")) { m.kenBurns(item.0, amount: 0.10) }
+                            Button(T("Средне (20%)")) { m.kenBurns(item.0, amount: 0.20) }
+                            Button(T("Сильно (35%)")) { m.kenBurns(item.0, amount: 0.35) }
+                        }
+                    }
+                } label: { Text(T("Выбрать…")) }
+                    .menuStyle(.borderlessButton).fixedSize()
+                    .help(T("Медленное приближение, отдаление или проезд по кадру на всё время клипа (эффект Кена Бёрнса): особенно хорошо для фото. Ключи можно править дальше; «Вернуть настройки» убирает эффект."))
             }
             row(T("Размер кадра")) {
                 // шкала логарифмическая: 100 % (вписан в кадр) посередине, влево до 25 %, вправо до 400 %
@@ -3605,6 +3879,18 @@ struct MontageInspector: View {
                 Button { b.wrappedValue = 0 } label: { Image(systemName: "arrow.counterclockwise") }
                     .buttonStyle(.plain).foregroundColor(.secondary).help(T("Сбросить"))
             }.disabled(c.animOpa)
+            if c.kind == .video || c.kind == .image {
+                row(T("Наложение")) {
+                    Picker("", selection: Binding<String>(get: { m.project.clips.first(where: { $0.id == c.id })?.blendMode ?? "" },
+                                                          set: { v in m.editSelected { $0.blendMode = v.isEmpty ? nil : v } })) {
+                        Text(T("Обычное")).tag("")
+                        Divider()
+                        ForEach(MBlend.allCases) { Text($0.title).tag($0.rawValue) }
+                    }
+                    .labelsHidden()
+                    .help((MBlend(rawValue: c.blendMode ?? "")?.help) ?? T("Как слой ложится на всё, что под ним: обычно (по прозрачности) или смешиванием цветов — умножение, экран, перекрытие и другие. Видно, когда под клипом на нижней дорожке что-то лежит."))
+                }
+            }
             colorRow(c, T("Яркость"), \.brightness, -1...1, 0, pct: true).disabled(c.animBri)
             colorRow(c, T("Контраст"), \.contrast, 0.2...2, 1, pct: true).disabled(c.animCon)
             colorRow(c, T("Цветность"), \.saturation, 0...3, 1, pct: true).disabled(c.animSat)

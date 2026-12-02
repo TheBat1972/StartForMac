@@ -110,18 +110,25 @@ struct MediaInfo {
     var width: Int?
     var height: Int?
     var rotation: Double = 0
+    var codec: String?
     /// Пропорции кадра с учётом поворота (у снятого на телефон видео)
     var aspect: Double? {
         guard let w = width, let h = height, w > 0, h > 0 else { return nil }
         let r = Int(abs(rotation).rounded()) % 180
         return r == 90 ? Double(h) / Double(w) : Double(w) / Double(h)
     }
+    /// Тяжёлый для просмотра ролик: 4K и выше, HEVC, ProRes, AV1, VP9 (HDR не трогаем: у него своя обработка цвета)
+    var isHeavy: Bool {
+        if isHDR { return false }
+        if let c = codec, ["hevc", "h265", "prores", "av1", "vp9", "dnxhd"].contains(c) { return true }
+        return max(width ?? 0, height ?? 0) > 1920
+    }
     var isHDR: Bool { transfer == "smpte2084" || transfer == "arib-std-b67" }
 
     static func probe(_ t: FFTools, _ url: URL) -> MediaInfo {
         var info = MediaInfo()
         let v = capture(t.ffprobe, ["-v", "error", "-select_streams", "v:0",
-                                    "-show_entries", "stream=width,height,color_transfer,color_primaries,color_space:stream_side_data=rotation:format=duration",
+                                    "-show_entries", "stream=codec_name,width,height,color_transfer,color_primaries,color_space:stream_side_data=rotation:format=duration",
                                     "-of", "default=nw=1", url.path]).text
         for line in v.split(separator: "\n") {
             let kv = line.split(separator: "=", maxSplits: 1).map { String($0).trimmingCharacters(in: .whitespaces) }
@@ -131,6 +138,7 @@ struct MediaInfo {
             case "color_transfer": info.transfer = kv[1]
             case "color_primaries": info.primaries = kv[1]
             case "color_space": info.colorSpace = kv[1]
+            case "codec_name": info.codec = kv[1]
             case "width": info.width = Int(kv[1])
             case "height": info.height = Int(kv[1])
             case "rotation": info.rotation = Double(kv[1]) ?? 0

@@ -24,7 +24,7 @@ enum MontageLauncher {
             MontageWindowController.shared.show()
             if let f = files.first { MontageModel.shared.openProject(f) }
         }
-        guard let app = nestedURL else { inProcess(); return }
+        guard let app = MontageInstall.installedURL ?? nestedURL else { inProcess(); return }
         let cfg = NSWorkspace.OpenConfiguration()
         cfg.activates = true
         let done: (NSRunningApplication?, Error?) -> Void = { _, err in
@@ -88,6 +88,7 @@ final class MontageAppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openProjectItem() { MontageIO.open(MontageModel.shared) }
     @objc private func saveProjectItem() { MontageIO.save(MontageModel.shared, asNew: false) }
+    @objc private func exchangeItem(_ s: NSMenuItem) { MExchange.run(MExchangeFormat.allCases[s.tag], MontageModel.shared) }
     @objc private func saveProjectAsItem() { MontageIO.save(MontageModel.shared, asNew: true) }
     @objc private func showSettings() { MontageSettingsWindow.shared.show() }
     @objc private func showAbout() { NSApp.orderFrontStandardAboutPanel(nil) }
@@ -114,6 +115,15 @@ final class MontageAppDelegate: NSObject, NSApplicationDelegate {
         let asNew = file.addItem(withTitle: T("Сохранить как…"), action: #selector(saveProjectAsItem), keyEquivalent: "s")
         asNew.keyEquivalentModifierMask = [.command, .shift]
         asNew.target = self
+        file.addItem(.separator())
+        let exch = NSMenuItem(title: T("Экспорт для другой программы"), action: nil, keyEquivalent: "")
+        let exchMenu = NSMenu(title: T("Экспорт для другой программы"))
+        for (i, f) in MExchangeFormat.allCases.enumerated() {
+            let it = exchMenu.addItem(withTitle: f.title, action: #selector(exchangeItem(_:)), keyEquivalent: "")
+            it.tag = i; it.target = self
+        }
+        exch.submenu = exchMenu
+        file.addItem(exch)
 
         let editItem = NSMenuItem(); main.addItem(editItem)
         let edit = NSMenu(title: T("Правка")); editItem.submenu = edit
@@ -138,7 +148,7 @@ final class MontageSettingsWindow: NSObject {
 
     func show() {
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 350),
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 520),
                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
             w.level = .floating          // настройки всегда выше окон монтажа, даже когда те перестраиваются
@@ -160,6 +170,8 @@ struct MontageSettingsView: View {
     @State private var language = Loc.setting
     @State private var theme = AppTheme.setting
     @State private var layout = MontageWindowController.layout
+    @State private var proxyOn = MProxy.enabled
+    @State private var proxyInfo = ""
 
     private func languageTitle(_ l: AppLanguage) -> String {
         switch l {
@@ -174,6 +186,13 @@ struct MontageSettingsView: View {
         case .light: return T("Светлая")
         case .dark: return T("Тёмная")
         }
+    }
+
+    private func refreshProxyInfo() {
+        let mb = Double(MProxy.sizeBytes) / 1_048_576
+        var s = String(format: "%.0f ", mb) + T("МБ")
+        if MProxy.active > 0 { s = T("Делается копий:") + " \(MProxy.active) · " + s }
+        proxyInfo = s
     }
 
     var body: some View {
@@ -210,7 +229,24 @@ struct MontageSettingsView: View {
             .pickerStyle(.segmented).labelsHidden()
             Text(T("Одно окно — всё вместе. Два окна — вверху библиотека, просмотр и свойства, отдельно монтажный стол. Четыре окна — библиотека, просмотр, свойства и монтажный стол каждый в своём окне. Окна можно разнести по мониторам."))
                 .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            Spacer().frame(height: 8)
+            Text(T("Прокси-файлы")).font(.headline)
+            Toggle(T("Лёгкие копии тяжёлых видео для просмотра"), isOn: Binding(get: { proxyOn }, set: { v in
+                proxyOn = v
+                UserDefaults.standard.set(v, forKey: MProxy.settingKey)
+                if v { MontageModel.shared.probeMissing() }
+                refreshProxyInfo()
+            })).toggleStyle(.checkbox)
+            HStack {
+                Text(proxyInfo).font(.caption).foregroundColor(.secondary)
+                Spacer()
+                Button(T("Очистить копии")) { MProxy.clear(); refreshProxyInfo() }.controlSize(.small)
+            }
+            Text(T("4K, HEVC, ProRes и другие тяжёлые ролики копируются в фоне в уменьшенный вид, и просмотр идёт по ним — на слабом Mac заметно легче. Вывод в файл всегда берёт исходники. Копии лежат в папке приложения, их можно очистить: они сделаются заново."))
+                .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
         }
+        .onAppear { refreshProxyInfo() }
+        .onReceive(NotificationCenter.default.publisher(for: .montageProxyChanged)) { _ in refreshProxyInfo() }
         .onReceive(NotificationCenter.default.publisher(for: .montageSplitChanged)) { _ in layout = MontageWindowController.layout }
         .padding(24)
         .frame(width: 420, alignment: .leading)

@@ -94,6 +94,44 @@ enum MTransition: String, Codable, CaseIterable, Identifiable {
     var pushes: Bool { self == .push || self == .pushLeft || self == .pushTop || self == .pushBottom }
 }
 
+/// Режимы наложения слоя на всё, что лежит под ним (имя режима у фильтра blend в ffmpeg)
+enum MBlend: String, CaseIterable, Identifiable {
+    case multiply, screen, overlay, softlight, hardlight, lighten, darken, difference, exclusion, addition, dodge, burn
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .multiply: return T("Умножение")
+        case .screen: return T("Экран")
+        case .overlay: return T("Перекрытие")
+        case .softlight: return T("Мягкий свет")
+        case .hardlight: return T("Жёсткий свет")
+        case .lighten: return T("Осветление")
+        case .darken: return T("Затемнение")
+        case .difference: return T("Разница")
+        case .exclusion: return T("Исключение")
+        case .addition: return T("Сложение")
+        case .dodge: return T("Осветление основы")
+        case .burn: return T("Затемнение основы")
+        }
+    }
+    var help: String {
+        switch self {
+        case .multiply: return T("Тёмное затемняет, белое не меняет: тени, текстуры, рукописные надписи на светлом фоне")
+        case .screen: return T("Светлое осветляет, чёрное не меняет: огонь, искры, свет, дым, частицы на чёрном фоне")
+        case .overlay: return T("Усиливает контраст нижнего слоя узором верхнего: плёнка, зерно, текстуры")
+        case .softlight: return T("Мягкая подсветка и тонировка нижнего слоя")
+        case .hardlight: return T("Жёсткая версия «Перекрытия»")
+        case .lighten: return T("Остаётся более светлое из двух слоёв")
+        case .darken: return T("Остаётся более тёмное из двух слоёв")
+        case .difference: return T("Разность слоёв: необычные цвета и сравнение двух кадров")
+        case .exclusion: return T("Мягкая версия «Разницы»")
+        case .addition: return T("Яркости складываются: сильные вспышки и свечение")
+        case .dodge: return T("Сильное осветление нижнего слоя")
+        case .burn: return T("Сильное затемнение нижнего слоя")
+        }
+    }
+}
+
 enum MKind: String, Codable { case video, image, audio, title }
 
 /// Дорожки: 0…2 — видео (V1 внизу, V3 сверху), 3…5 — звук (A1…A3)
@@ -120,6 +158,8 @@ struct MMedia: Identifiable, Codable, Equatable {
     var hasVideo = true
     var isImage = false
     var hdr = false
+    var codec: String? = nil      // видеокодек файла (для выбора: читать ли видеокартой)
+    var heavy: Bool? = nil        // тяжёлый ролик: для просмотра делается лёгкая копия (прокси)
     var probed = false
     var aspect: Double?
     var folder: UUID? = nil       // папка библиотеки; nil — корень
@@ -303,19 +343,85 @@ struct MKey: Identifiable, Codable, Equatable {
     var eqL: Double? = nil        // низкие частоты
     var eqM: Double? = nil        // средние
     var eqH: Double? = nil        // высокие
+    var ease: Int? = nil          // как идёт отрезок от этого ключа к следующему: 0 ровно, 1 плавно, 2 разгон, 3 торможение, 4 ступенька, 5 своя кривая; nil — как у клипа
+    var bz: [Double]? = nil       // своя кривая (ease = 5): x1, y1, x2, y2 кубической кривой Безье
 }
 
-/// Значение между ключевыми кадрами: линейно, а при «плавно» — с замедлением к ключам
-func mkInterp(_ keys: [MKey], _ t: Double, ease: Bool, _ val: (MKey) -> Double) -> Double {
+/// Как идёт отрезок между ключами: 0 ровно, 1 плавно (замедление с обеих сторон), 2 разгон, 3 торможение, 4 ступенька, 5 кривая Безье
+enum MEase {
+    static let names: [(Int, String)] = [(0, "Ровно"), (1, "Плавно"), (2, "Разгон"), (3, "Торможение"), (4, "Ступенька"), (5, "Своя кривая")]
+    static let defaultBezier: [Double] = [0.42, 0, 0.58, 1]
+
+    /// Кубическая кривая Безье (0,0)-(x1,y1)-(x2,y2)-(1,1): значение y при заданном x
+    static func bezier(_ u: Double, _ b: [Double]) -> Double {
+        guard b.count == 4 else { return u }
+        let x1 = min(1, max(0, b[0])), y1 = b[1], x2 = min(1, max(0, b[2])), y2 = b[3]
+        func bx(_ t: Double) -> Double { let m = 1 - t; return 3 * m * m * t * x1 + 3 * m * t * t * x2 + t * t * t }
+        func by(_ t: Double) -> Double { let m = 1 - t; return 3 * m * m * t * y1 + 3 * m * t * t * y2 + t * t * t }
+        var lo = 0.0, hi = 1.0
+        for _ in 0..<28 { let mid = (lo + hi) / 2; if bx(mid) < u { lo = mid } else { hi = mid } }
+        return by((lo + hi) / 2)
+    }
+
+    /// Значение 0…1 по ходу отрезка, который начинается ключом k; def — как у клипа (плавно или ровно)
+    static func shape(_ u: Double, _ k: MKey, def: Bool) -> Double {
+        let u = min(1, max(0, u))
+        switch k.ease ?? (def ? 1 : 0) {
+        case 1: return u * u * (3 - 2 * u)
+        case 2: return u * u
+        case 3: return u * (2 - u)
+        case 4: return u >= 1 ? 1 : 0
+        case 5: return bezier(u, k.bz ?? defaultBezier)
+        default: return u
+        }
+    }
+
+    /// То же выражением ffmpeg; u — выражение хода отрезка 0…1
+    static func shapeExpr(_ u: String, _ k: MKey, def: Bool) -> String {
+        switch k.ease ?? (def ? 1 : 0) {
+        case 1: return "(\(u)*\(u)*(3-2*\(u)))"
+        case 2: return "(\(u)*\(u))"
+        case 3: return "(\(u)*(2-\(u)))"
+        case 4: return "0"
+        case 5:
+            // кривая — ломаная из 12 звеньев, посчитанная заранее
+            let b = k.bz ?? defaultBezier
+            let pts = (0...12).map { i -> (Double, Double) in let x = Double(i) / 12; return (x, bezier(x, b)) }
+            var e = String(format: "%.4f", pts[12].1)
+            for i in stride(from: 11, through: 0, by: -1) {
+                let (x0, y0) = pts[i], (x1, y1) = pts[i + 1]
+                e = String(format: "if(lt(%@,%.4f),%.4f+%.4f*(%@-%.4f),%@)", u, x1, y0, (y1 - y0) / (x1 - x0), u, x0, e)
+            }
+            return "(\(e))"
+        default: return u
+        }
+    }
+
+    /// Сплайн Катмулла — Рома: значение между p1 и p2 при ходе s (0…1), соседние p0 и p3 задают наклон
+    static func catmull(_ p0: Double, _ p1: Double, _ p2: Double, _ p3: Double, _ s: Double) -> Double {
+        let a = 2 * p1, b = p2 - p0, c = 2 * p0 - 5 * p1 + 4 * p2 - p3, d = -p0 + 3 * p1 - 3 * p2 + p3
+        return 0.5 * (a + s * (b + s * (c + s * d)))
+    }
+}
+
+/// Значение между ключевыми кадрами: линейно, а при «плавно» — с замедлением к ключам; у ключа может быть своя кривая отрезка.
+/// spline — путь по плавной кривой через ключи (для положения)
+func mkInterp(_ keys: [MKey], _ t: Double, ease: Bool, spline: Bool = false, _ val: (MKey) -> Double) -> Double {
     let ks = keys.sorted { $0.t < $1.t }
     guard let first = ks.first, let last = ks.last else { return 0 }
     if t <= first.t { return val(first) }
     if t >= last.t { return val(last) }
     for i in 0..<(ks.count - 1) where t < ks[i + 1].t {
         let a = ks[i], b = ks[i + 1]
-        var u = (t - a.t) / max(0.001, b.t - a.t)
-        if ease { u = u * u * (3 - 2 * u) }
-        return val(a) + (val(b) - val(a)) * u
+        let u = (t - a.t) / max(0.001, b.t - a.t)
+        let s = MEase.shape(u, a, def: ease)
+        if spline && ks.count >= 3 {
+            let p1 = val(a), p2 = val(b)
+            let p0 = i > 0 ? val(ks[i - 1]) : 2 * p1 - p2
+            let p3 = i + 2 < ks.count ? val(ks[i + 2]) : 2 * p2 - p1
+            return MEase.catmull(p0, p1, p2, p3, s)
+        }
+        return val(a) + (val(b) - val(a)) * s
     }
     return val(last)
 }
@@ -329,6 +435,56 @@ struct MBox: Codable, Equatable {
 }
 
 /// Обработка голоса: шумоподавление, срез низких, компрессор (0 — выключено, 1…3 — сила)
+/// Полоса параметрического эквалайзера: частота (Гц), усиление (дБ), добротность
+struct MEQBand: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var f: Double = 1000
+    var g: Double = 0
+    var q: Double = 1.0
+}
+
+/// Звуковые эффекты клипа: параметрический эквалайзер, шумоподавление, эхо, реверберация, ограничитель
+struct MAudioFx: Codable, Equatable {
+    var bands: [MEQBand] = []
+    var nr: Double? = nil            // шумоподавление: на сколько дБ убирать шум (nil — выключено)
+    var nf: Double = -45             // уровень шума, дБ: ниже него шум считается тишиной
+    var echoMs: Double? = nil        // эхо: задержка, мс (nil — выключено)
+    var echoDecay: Double = 0.4      // эхо: сколько остаётся от каждого повтора
+    var reverb: Int = 0              // 0 — нет, 1 — комната, 2 — зал, 3 — собор
+    var reverbMix: Double = 0.5      // сила реверберации
+    var limit: Double? = nil         // ограничитель: потолок, дБ (nil — выключен)
+    var profile: [Double]? = nil     // шумоподавление по образцу: спектр шума по 15 полосам (nil — образца нет)
+    var profileAmount: Double = 0.6  // сила шумоподавления по образцу, 0…1
+    var isActive: Bool {
+        !bands.isEmpty || nr != nil || profile != nil || echoMs != nil || reverb > 0 || limit != nil
+    }
+    /// Фильтры до громкости клипа: шумоподавление, эквалайзер, эхо, реверберация
+    var pre: [String] {
+        var a: [String] = []
+        if let p = profile, p.count == 15 { a.append(MNoise.filter(p, amount: profileAmount)) }
+        if let r = nr { a.append("afftdn=nr=\(Int(min(40, max(1, r)))):nf=\(Int(min(-20, max(-80, nf)))):tn=1") }
+        for b in bands where abs(b.g) > 0.05 {
+            a.append(String(format: "equalizer=f=%.1f:t=q:w=%.2f:g=%.2f", min(20000, max(20, b.f)), min(10, max(0.1, b.q)), min(18, max(-18, b.g))))
+        }
+        if let e = echoMs {
+            a.append(String(format: "aecho=0.8:0.85:%d:%.2f", Int(min(1000, max(20, e))), min(0.9, max(0.05, echoDecay))))
+        }
+        if reverb > 0 {
+            let m = min(1, max(0.05, reverbMix))
+            let (delays, base): (String, [Double]) = reverb == 1 ? ("25|47|71|103", [0.5, 0.4, 0.3, 0.2])
+                : (reverb == 2 ? ("60|113|181|263|371", [0.5, 0.45, 0.35, 0.28, 0.2]) : ("90|177|293|431|617|853", [0.5, 0.45, 0.4, 0.33, 0.26, 0.2]))
+            let decays = base.map { String(format: "%.2f", $0 * m) }.joined(separator: "|")
+            a.append("aecho=0.85:0.9:\(delays):\(decays)")
+        }
+        return a
+    }
+    /// Фильтры после громкости: ограничитель
+    var post: [String] {
+        guard let l = limit else { return [] }
+        return [String(format: "alimiter=limit=%.4f:attack=5:release=60:level=0", max(0.0625, min(1, pow(10, l / 20))))]
+    }
+}
+
 struct MVoice: Codable, Equatable {
     var noise = 0
     var comp = 0
@@ -355,6 +511,7 @@ struct MClip: Identifiable, Codable, Equatable {
     var eqHigh: Double? = nil     // высокие
     var stab: Int? = nil          // стабилизация изображения: 1 слабая, 2 средняя, 3 сильная
     var voice: MVoice? = nil      // обработка голоса
+    var fx: MAudioFx? = nil       // эквалайзер по полосам, эхо, реверберация, ограничитель, шумоподавление
     var freeze: Bool? = nil       // стоп-кадр: показывает один кадр файла
     var freezeAt: Double? = nil   // время кадра в файле
     var rec: Bool? = nil          // записано с микрофона: при записи следующих дублей в просмотр не входит
@@ -374,6 +531,7 @@ struct MClip: Identifiable, Codable, Equatable {
     var color: MColorAdj? = nil   // яркость, контраст, цвет, резкость, размытие
     var keys: [MKey]? = nil       // ключевые кадры: анимация положения и размера (nil — клип стоит на месте)
     var keyEase: Bool? = nil      // true — плавное движение между ключами
+    var pathSpline: Bool? = nil   // true — положение идёт по плавной кривой через ключи (сплайн Катмулла — Рома), а не по ломаной
     var linkID: UUID? = nil       // клипы с одинаковым linkID связаны: режутся, удаляются, двигаются и копируются вместе
     var box: MBox? = nil          // если задано — клип растянут ровно на этот прямоугольник (можно больше кадра и не по центру)
     var fontName: String? = nil   // семейство шрифта титра; nil — стандартный (Arial)
@@ -381,6 +539,11 @@ struct MClip: Identifiable, Codable, Equatable {
     var italic: Bool? = nil
     var shadow: Bool? = nil       // тень у титра; nil — есть
     var textAlign: Int? = nil     // выравнивание строк многострочного титра: nil или 0 — по левому краю, 1 — по центру, 2 — по правому
+    var compound: MCompound? = nil   // составной клип: что внутри (сам клип — готовый файл, собранный из этого)
+    var animIn: String? = nil     // появление титра или подложки: left, right, top, bottom (заезд сбоку), zoom (текст), wipe (подложка); nil — без анимации
+    var animOut: String? = nil    // уход титра или подложки: то же
+    var animDur: Double? = nil    // длительность появления и ухода, секунды (nil — 0,6)
+    var blendMode: String? = nil  // режим наложения видео и картинки на всё, что под ними (имя из MBlend; nil — обычный)
     var opacity: Double? = nil    // непрозрачность картинки или видео, 0…1 (nil — полностью видно)
     var tx: Double? = nil         // свободное положение титра без ключей (доля свободного места по X и Y); nil — по готовой настройке textPos
     var ty: Double? = nil
@@ -465,6 +628,7 @@ struct MProject: Codable, Equatable {
     var bookmarkLabels: Bool? = nil   // false — подписи закладок на линии времени скрыты
     var markIn: Double? = nil         // отметка «вход»: с неё начинается вывод части проекта
     var markOut: Double? = nil        // отметка «выход»
+    var lockTracks: [String]? = nil   // закрытые замком дорожки («V1», «A2»…): их клипы нельзя двигать и править
     var muteTracks: [String]? = nil   // дорожки без звука («V1», «A2»…)
     var soloTracks: [String]? = nil   // если не пусто — звучат только эти дорожки
     var masterVolume: Double? = nil   // общая громкость проекта (в просмотре — живой ползунок, в файл попадает при выводе)
@@ -527,6 +691,8 @@ final class MontageExportSettings: ObservableObject, VideoSettingsHolder {
     }
     /// Выводить только отрезок между отметками «вход» и «выход» (если они стоят)
     @Published var useRange = true
+    /// Сборка составного клипа: 1 — обычный файл, 2 — файл с прозрачностью (ProRes 4444); размер, формат и громкость — как у проекта
+    var compoundOut = 0
     @Published var format: VideoFormat { didSet { if !format.hasAudio { sound = .both } } }
     @Published var codec: Codec
     @Published var quality: VideoQuality
@@ -617,7 +783,7 @@ enum MontageRender {
     private static func n(_ v: Double) -> String { String(format: "%.3f", v) }
 
     /// Выражение ffmpeg для значения между ключевыми кадрами; local — выражение «секунд от начала клипа»
-    private static func keyExpr(_ keys: [MKey], local: String, ease: Bool, _ val: (MKey) -> Double) -> String {
+    private static func keyExpr(_ keys: [MKey], local: String, ease: Bool, spline: Bool = false, _ val: (MKey) -> Double) -> String {
         let ks = keys.sorted { $0.t < $1.t }
         guard let last = ks.last else { return "0" }
         var e = "(\(n(val(last))))"
@@ -625,8 +791,16 @@ enum MontageRender {
             for i in stride(from: ks.count - 2, through: 0, by: -1) {
                 let a = ks[i], b = ks[i + 1]
                 let u = "clip((\(local)-(\(n(a.t))))/\(n(max(0.001, b.t - a.t))),0,1)"
-                let f = ease ? "(\(u)*\(u)*(3-2*\(u)))" : u
-                e = "if(lt(\(local),\(n(b.t))),(\(n(val(a))))+(\(n(val(b) - val(a))))*\(f),\(e))"
+                let f = MEase.shapeExpr(u, a, def: ease)
+                if spline && ks.count >= 3 {
+                    let p1 = val(a), p2 = val(b)
+                    let p0 = i > 0 ? val(ks[i - 1]) : 2 * p1 - p2
+                    let p3 = i + 2 < ks.count ? val(ks[i + 2]) : 2 * p2 - p1
+                    let ca = 2 * p1, cb = p2 - p0, cc = 2 * p0 - 5 * p1 + 4 * p2 - p3, cd = -p0 + 3 * p1 - 3 * p2 + p3
+                    e = "if(lt(\(local),\(n(b.t))),0.5*((\(n(ca)))+\(f)*((\(n(cb)))+\(f)*((\(n(cc)))+\(f)*(\(n(cd)))))),\(e))"
+                } else {
+                    e = "if(lt(\(local),\(n(b.t))),(\(n(val(a))))+(\(n(val(b) - val(a))))*\(f),\(e))"
+                }
             }
         }
         return e
@@ -749,8 +923,9 @@ enum MontageRender {
         // чтение исходников видеокартой — только при выводе и если сборка ffmpeg умеет VideoToolbox
         var isPreviewMode = false
         if case .preview = mode { isPreviewMode = true }
-        let useHWDecode = ((isExport && exportSettings?.hardware == true) || (isPreviewMode && MontageModel.previewHardwareDecode)) && t.has(encoder: "h264_videotoolbox")
+        let useHWDecode = ((isExport && exportSettings?.hardware == true && exportSettings?.compoundOut == 0) || (isPreviewMode && MontageModel.previewHardwareDecode)) && t.has(encoder: "h264_videotoolbox")
         // видимые клипы
+        let transparentBase = exportSettings?.compoundOut == 2          // составной клип с прозрачностью: подложка кадра прозрачная
         var vcs: [VC] = []
         var inputs: [String] = []
         var inputCount = 0
@@ -786,8 +961,13 @@ enum MontageRender {
                 if soundOnly && !c.hasOwnSound { continue }
                 if isStill && c.kind == .audio { continue }
                 guard FileManager.default.fileExists(atPath: c.path) else { throw MError(Tf("Не найден файл: %@", c.name)) }
-                if useHWDecode && c.kind == .video { inputs += ["-hwaccel", "videotoolbox"] }
-                inputs += ["-ss", n(v.srcIn), "-t", n(v.srcSpan), "-i", c.path]
+                // видеокарта читает не всё (например, MPEG-4 не берёт): только известные кодеки, иначе ffmpeg падает с ошибкой
+                if useHWDecode && c.kind == .video, ["h264", "hevc", "prores"].contains(project.media.first(where: { $0.path == c.path })?.codec ?? "") {
+                    inputs += ["-hwaccel", "videotoolbox"]
+                }
+                // просмотр и кадры собираются по лёгкой копии (прокси), если она готова; вывод — всегда по исходнику
+                let srcPath = (isExport || !MProxy.enabled) ? c.path : (MProxy.lookup(c.path) ?? c.path)
+                inputs += ["-ss", n(v.srcIn), "-t", n(v.srcSpan), "-i", srcPath]
                 v.index = inputCount; inputCount += 1
             }
             vcs.append(v)
@@ -800,10 +980,33 @@ enum MontageRender {
         // видео
         var haveVideo = false
         if !soundOnly {
-            parts.append("color=c=black:s=\(W)x\(H):r=\(fps):d=\(n(D)),format=yuv420p[base]")
+            parts.append(transparentBase ? "color=c=black@0:s=\(W)x\(H):r=\(fps):d=\(n(D)),format=yuva444p[base]" : "color=c=black:s=\(W)x\(H):r=\(fps):d=\(n(D)),format=yuv420p[base]")
             var cur = "base"
             var step = 0
             let toneMap = "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
+            // появление и уход титра и подложки: заезд сбоку, масштаб текста, «стирание» подложки; tv — имя времени в выражении ("t", у geq — "T")
+            func animTerms(_ c: MClip, tv: String = "t") -> (dx: String, dy: String, sc: String?, wipe: String?)? {
+                guard c.animIn != nil || c.animOut != nil else { return nil }
+                let s0 = c.start - a, e0 = c.end - a
+                let d = max(0.1, min(c.animDur ?? 0.6, c.duration / 2))
+                func ease(_ u: String) -> String { "(\(u)*\(u)*(3-2*\(u)))" }
+                let ein = ease("clip((\(tv)-\(n(s0)))/\(n(d)),0,1)"), eout = ease("clip((\(n(e0))-\(tv))/\(n(d)),0,1)")
+                func dir(_ k: String?) -> (Int, Int) {
+                    switch k { case "left": return (-1, 0); case "right": return (1, 0); case "top": return (0, -1); case "bottom": return (0, 1); default: return (0, 0) }
+                }
+                let di = dir(c.animIn), dout = dir(c.animOut)
+                func axis(_ ai: Int, _ ao: Int, _ size: Int) -> String {
+                    var terms: [String] = []
+                    if ai != 0 { terms.append("\(ai * size)*(1-\(ein))") }
+                    if ao != 0 { terms.append("\(ao * size)*(1-\(eout))") }
+                    return terms.isEmpty ? "0" : terms.joined(separator: "+")
+                }
+                func both(_ key: String) -> String? {
+                    let p = [c.animIn == key ? ein : nil, c.animOut == key ? eout : nil].compactMap { $0 }
+                    return p.isEmpty ? nil : p.joined(separator: "*")
+                }
+                return (axis(di.0, dout.0, W), axis(di.1, dout.1, H), both("zoom").map { "max(0.02,\($0))" }, both("wipe"))
+            }
             for v in vcs where v.c.isVisual {
                 let c = v.c
                 step += 1
@@ -821,8 +1024,17 @@ enum MontageRender {
                     if fi > 0.01, c.start >= v.cs - 0.001 { pf.append("fade=t=in:st=0:d=\(n(fi)):alpha=1") }
                     if fo > 0.01, c.end - fo < v.cs + (v.e - v.s) + 0.001 { pf.append("fade=t=out:st=\(n(max(0, c.end - fo - v.cs))):d=\(n(fo)):alpha=1") }
                     pf.append("setpts=PTS+\(n(v.s))/TB")
+                    var ox = "\(px)", oy = "\(py)"
+                    if c.animIn != nil || c.animOut != nil {
+                        if let w = animTerms(c, tv: "T")?.wipe {
+                            pf.append("format=gbrap")
+                            pf.append("geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lt(X,W*(\(w))),alpha(X,Y),0)'")
+                            pf.append("format=rgba")
+                        }
+                        if let an = animTerms(c) { ox = "\(px)+\(an.dx)"; oy = "\(py)+\(an.dy)" }
+                    }
                     parts.append("[\(v.index):v]" + pf.joined(separator: ",") + "[pl\(step)]")
-                    parts.append("[\(cur)][pl\(step)]overlay=x=\(px):y=\(py):eof_action=pass:enable='gte(t,\(n(v.s)))*lt(t,\(n(v.e)))'[\(next)]")
+                    parts.append("[\(cur)][pl\(step)]overlay=x='\(ox)':y='\(oy)':eof_action=pass:enable='gte(t,\(n(v.s)))*lt(t,\(n(v.e)))'[\(next)]")
                     cur = next
                     haveVideo = true
                     continue
@@ -848,8 +1060,8 @@ enum MontageRender {
                     if !titleKeys.isEmpty {
                         let o = c.start - a
                         let lt = o >= 0 ? "(t-\(n(o)))" : "(t+\(n(-o)))"
-                        x = "\(24 * ss)+(w-text_w-\(48 * ss))*" + keyExpr(titleKeys, local: lt, ease: c.linearKeys != true) { $0.x }
-                        y = "\(24 * ss)+(h-text_h-\(48 * ss))*" + keyExpr(titleKeys, local: lt, ease: c.linearKeys != true) { $0.y }
+                        x = "\(24 * ss)+(w-text_w-\(48 * ss))*" + keyExpr(titleKeys, local: lt, ease: c.linearKeys != true, spline: c.pathSpline == true) { $0.x }
+                        y = "\(24 * ss)+(h-text_h-\(48 * ss))*" + keyExpr(titleKeys, local: lt, ease: c.linearKeys != true, spline: c.pathSpline == true) { $0.y }
                     }
                     var alpha = ""
                     let fi = min(c.fadeIn, c.duration / 2), fo = min(c.fadeOut, c.duration / 2)
@@ -867,6 +1079,10 @@ enum MontageRender {
                         let o = c.start - a
                         let lt = o >= 0 ? "(t-\(n(o)))" : "(t+\(n(-o)))"
                         sizeStr = "'max(\(8 * ss),(\(keyExpr(ks, local: lt, ease: c.linearKeys != true) { $0.tsize ?? c.textSize }))*\(H * ss))'"
+                    }
+                    if titleKeys.isEmpty, !rotated, c.crawl != true, let an = animTerms(c) {
+                        x = "(\(x))+\(an.dx)"; y = "(\(y))+\(an.dy)"
+                        if let sc = an.sc { sizeStr = "'max(8,\(max(8, Int(Double(H) * c.textSize)) * ss)*\(sc))'" }
                     }
                     let shadow = c.shadow == false ? "" : ":shadowcolor=black@0.7:shadowx=\(2 * ss):shadowy=\(2 * ss)"
                     let align = c.textAlign == 1 ? ":text_align=center" : (c.textAlign == 2 ? ":text_align=right" : "")
@@ -906,8 +1122,8 @@ enum MontageRender {
                         let ref = model.titleTextSize(c, size: 0.1)
                         let aw = Double(ref.width) / 0.1, ah = Double(ref.height) / 0.1
                         let szE = c.animSize ? keyExpr(titleKeys, local: lt, ease: c.linearKeys != true) { $0.tsize ?? c.textSize } : n(c.textSize)
-                        let fxE = titleKeys.isEmpty ? n(c.tx ?? Double(c.textPos % 3) / 2) : keyExpr(titleKeys, local: lt, ease: c.linearKeys != true) { $0.x }
-                        let fyE = titleKeys.isEmpty ? n(c.ty ?? Double(c.textPos / 3) / 2) : keyExpr(titleKeys, local: lt, ease: c.linearKeys != true) { $0.y }
+                        let fxE = titleKeys.isEmpty ? n(c.tx ?? Double(c.textPos % 3) / 2) : keyExpr(titleKeys, local: lt, ease: c.linearKeys != true, spline: c.pathSpline == true) { $0.x }
+                        let fyE = titleKeys.isEmpty ? n(c.ty ?? Double(c.textPos / 3) / 2) : keyExpr(titleKeys, local: lt, ease: c.linearKeys != true, spline: c.pathSpline == true) { $0.y }
                         let wE = "(\(n(aw))*(\(szE)))", hE = "(\(n(ah))*(\(szE)))"
                         let cxE = "(24+(\(W)-\(wE)-48)*(\(fxE))+\(wE)/2)"
                         let cyE = "(24+(\(H)-\(hE)-48)*(\(fyE))+\(hE)/2)"
@@ -941,6 +1157,7 @@ enum MontageRender {
                     filters.append(c.kind == .video ? "setpts=(PTS-STARTPTS)/\(n(c.speed))" : "setpts=PTS-STARTPTS")
                 }
                 filters.append("fps=\(fps)")
+                if c.compound?.alpha == true { filters.append("format=yuva420p") }          // файл составного клипа с прозрачностью: альфа доходит до наложения
                 // Кадры клипа идут от его начала с шагом 1/fps, а разрез падает куда угодно между кадрами проекта: поток клипа может
                 // кончиться чуть раньше его границы, и кадр проекта в этот промежуток остался бы без картинки (стык «моргал»).
                 // Последний кадр продлевается; сам клип обрезается по своей границе условием показа
@@ -1137,7 +1354,7 @@ enum MontageRender {
                     let PB = 2
                     let lt = "(in/\(fps)+\(n(v.cs - c.start)))"
                     func perspective(_ rect: [MKey]) -> String {
-                        let fx = keyExpr(rect, local: lt, ease: true) { $0.x }, fy = keyExpr(rect, local: lt, ease: true) { $0.y }
+                        let fx = keyExpr(rect, local: lt, ease: true, spline: c.pathSpline == true) { $0.x }, fy = keyExpr(rect, local: lt, ease: true, spline: c.pathSpline == true) { $0.y }
                         let fw = keyExpr(rect, local: lt, ease: true) { $0.w }, fh = keyExpr(rect, local: lt, ease: true) { $0.h }
                         let sx = "((\(fw))*\(W)/\(bwMax))", sy = "((\(fh))*\(H)/\(bhMax))"
                         // вокруг картинки пустая рамка в PB пикселей: perspective за краем источника тянет крайние пиксели, а они должны быть прозрачными
@@ -1147,8 +1364,8 @@ enum MontageRender {
                             return "perspective=x0='\(x0)':y0='\(y0)':x1='\(x1)':y1='\(y0)':x2='\(x0)':y2='\(y2)':x3='\(x1)':y3='\(y2)':sense=destination:interpolation=linear:eval=frame"
                         }
                         // доворот: углы повёрнуты вокруг центра видимой части клипа
-                        let cx = "(\(ml)+(\(keyExpr(ks, local: lt, ease: true) { $0.x + $0.w / 2 }))*\(W))"
-                        let cy = "(\(mt)+(\(keyExpr(ks, local: lt, ease: true) { $0.y + $0.h / 2 }))*\(H))"
+                        let cx = "(\(ml)+(\(keyExpr(ks, local: lt, ease: true, spline: c.pathSpline == true) { $0.x + $0.w / 2 }))*\(W))"
+                        let cy = "(\(mt)+(\(keyExpr(ks, local: lt, ease: true, spline: c.pathSpline == true) { $0.y + $0.h / 2 }))*\(H))"
                         let th = "((\(keyExpr(ks, local: lt, ease: true) { $0.ang ?? 0 }))*PI/180)"
                         func rx(_ px: String, _ py: String) -> String { "(\(cx)+((\(px))-\(cx))*cos(\(th))-((\(py))-\(cy))*sin(\(th)))" }
                         func ry(_ px: String, _ py: String) -> String { "(\(cy)+((\(px))-\(cx))*sin(\(th))+((\(py))-\(cy))*cos(\(th)))" }
@@ -1288,7 +1505,22 @@ enum MontageRender {
                     }
                 }
                 if enE <= enS { enE = enS + 0.04 }
+                if let bm = c.blendMode.flatMap({ MBlend(rawValue: $0) }) {
+                    // режим наложения: слой ставится на прозрачный кадр, смешивается с тем, что под ним, и кладётся поверх по своей прозрачности
+                    let k = "\(step)"
+                    // метка стола используется в графе один раз, поэтому он делится на три копии: для смешивания, для прозрачного холста того же размера и для подкладки
+                    parts.append("[\(cur)]split=3[bs1\(k)][bs2\(k)][bs3\(k)]")
+                    parts.append("[bs2\(k)]format=rgba,colorchannelmixer=rr=0:gg=0:bb=0:aa=0[bc\(k)]")
+                    parts.append("[bc\(k)][\(lab)]overlay=x='\(x)':y='\(y)':eof_action=pass:format=auto,format=rgba,split[bf\(k)][bg\(k)]")
+                    parts.append("[bg\(k)]alphaextract[bm\(k)]")
+                    parts.append("[bs1\(k)]format=gbrp[bb\(k)]")
+                    parts.append("[bf\(k)]format=gbrp[bt\(k)]")
+                    parts.append("[bb\(k)][bt\(k)]blend=all_mode=\(bm.rawValue):eof_action=pass[bx\(k)]")
+                    parts.append("[bx\(k)][bm\(k)]alphamerge[by\(k)]")
+                    parts.append("[bs3\(k)][by\(k)]overlay=eof_action=pass:enable='gte(t,\(n(enS)))*lt(t,\(n(enE)))'[\(next)]")
+                } else {
                 parts.append("[\(cur)][\(lab)]overlay=x='\(x)':y='\(y)':eof_action=pass:enable='gte(t,\(n(enS)))*lt(t,\(n(enE)))'[\(next)]")
+                }
                 cur = next
                 haveVideo = true
                 if extra.count == 2 {
@@ -1300,12 +1532,18 @@ enum MontageRender {
                 }
             }
             _ = haveVideo
+            if transparentBase {
+                parts = parts.map { $0.contains("overlay=") && !$0.contains("format=auto") ? $0.replacingOccurrences(of: "overlay=", with: "overlay=format=auto:") : $0 }
+            }
 
             // итоговая цепочка: размер и формат вывода
             if let s = exportSettings {
                 let f = s.format
                 var chain: [String] = []
-                if f == .gif {
+                if s.compoundOut == 2 {
+                    chain.append("scale=trunc(iw/2)*2:trunc(ih/2)*2")
+                    chain.append("format=yuva444p10le")
+                } else if f == .gif {
                     chain.append("fps=\(s.quality.gifFPS)")
                     chain.append("scale=w=min(\(s.quality.gifWidth)\\,iw):h=-2:flags=lanczos")
                     chain.append("split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=5")
@@ -1342,6 +1580,7 @@ enum MontageRender {
                         af.append("acompressor=threshold=\(n(pow(10, [-18.0, -22.0, -26.0][i] / 20))):ratio=\([2.0, 3.0, 4.0][i]):attack=10:release=120:makeup=\([1.6, 2.2, 3.2][i])")
                     }
                 }
+                if let fx = c.fx, fx.isActive { af += fx.pre }
                 do {
                     let ks = c.keys ?? []
                     let off = v.cs - c.start
@@ -1366,6 +1605,7 @@ enum MontageRender {
                     // громкость по ключевым кадрам: считается на каждом отрезке звука
                     af.append("volume='\(keyExpr(ks, local: "(t+\(n(v.cs - c.start)))", ease: true) { $0.vol ?? c.volume })':eval=frame")
                 } else if abs(c.volume - 1) > 0.01 { af.append("volume=\(n(c.volume))") }
+                if let fx = c.fx, fx.isActive { af += fx.post }
                 let dur = v.e - v.s
                 let startsHere = c.start >= a - 0.0001
                 if startsHere && c.fadeIn > 0.01 { af.append("afade=t=in:st=0:d=\(n(min(c.fadeIn, dur)))") }
@@ -1417,7 +1657,7 @@ enum MontageRender {
         if !audioLabels.isEmpty, case .export(let es) = mode {
             var post: [String] = []
             if let g = project.masterVolume, abs(g - 1) > 0.01 { post.append("volume=\(n(g))") }
-            if es.loudness { post.append("loudnorm=I=\(n(es.loudTarget)):TP=-1.5:LRA=11") }
+            if es.loudness && es.compoundOut == 0 { post.append("loudnorm=I=\(n(es.loudTarget)):TP=-1.5:LRA=11") }
             if !post.isEmpty, let k = parts.lastIndex(where: { $0.hasSuffix("[aout]") }) {
                 parts[k] = String(parts[k].dropLast("[aout]".count)) + "[amst]"
                 parts.append("[amst]" + post.joined(separator: ",") + ",aformat=sample_rates=48000:channel_layouts=stereo[aout]")
@@ -1452,6 +1692,20 @@ enum MontageRender {
             args += ["-map", "[aout]", "-t", n(D)]
             args += af.encodeArgs(kbps: s.audioKbps)
             args += ["-progress", "pipe:1", "-nostats", "-loglevel", "error", "-f", af.muxer, "__OUTPUT__"]
+            return Plan(args: args, duration: D, temp: temps)
+        }
+        if s.compoundOut != 0 {
+            args += ["-map", "[vout]"]
+            if haveAudio { args += ["-map", "[aout]"] }
+            args += ["-t", n(D)]
+            if s.compoundOut == 2 {
+                guard t.has(encoder: "prores_ks") else { throw MError(LF("common.noEncoder", "prores_ks")) }
+                args += ["-c:v", "prores_ks", "-profile:v", "4", "-qscale:v", "14", "-pix_fmt", "yuva444p10le", "-vendor", "apl0"]
+            } else {
+                args += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-pix_fmt", "yuv420p"]
+            }
+            args += haveAudio ? ["-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2"] : ["-an"]
+            args += ["-progress", "pipe:1", "-nostats", "-loglevel", "error", "-f", "mov", "__OUTPUT__"]
             return Plan(args: args, duration: D, temp: temps)
         }
         let f = s.format
@@ -1680,6 +1934,9 @@ final class MontageModel: ObservableObject {
     @Published var exportResult: String?
     @Published var exportedURL: URL?
     @Published var message: String?
+    @Published var busyProgress: Double?       // доля готового у долгой операции (nil — неизвестно, полоса бегает)
+    @Published var busyText: String?          // идёт долгая операция: окно закрыто табличкой без кнопок, пока она не кончится
+    @Published var compoundBusy = false     // идёт сборка составного клипа
     /// Файл, в который проект сохранён или из которого открыт (⌘S пишет сюда)
     @Published var projectURL: URL? {
         didSet {
@@ -1876,7 +2133,9 @@ final class MontageModel: ObservableObject {
 
     func probeMissing() {
         guard let t = ToolsManager.shared.tools else { return }
-        let targets = project.media.filter { (!$0.probed || $0.aspect == nil) && !$0.isImage }.map { ($0.id, URL(fileURLWithPath: $0.path)) }
+        ensureCompounds()
+        for x in project.media where x.heavy == true { MProxy.ensure(x.path, duration: x.duration) }
+        let targets = project.media.filter { (!$0.probed || $0.aspect == nil || ($0.heavy == nil && $0.hasVideo) || ($0.codec == nil && $0.hasVideo)) && !$0.isImage }.map { ($0.id, URL(fileURLWithPath: $0.path)) }
         for i in project.media.indices where project.media[i].isImage {
             project.media[i].probed = true
             if project.media[i].aspect == nil, let im = NSImage(contentsOfFile: project.media[i].path), im.size.height > 0 {
@@ -1892,6 +2151,9 @@ final class MontageModel: ObservableObject {
                     self.project.media[i].duration = info.duration ?? 0
                     self.project.media[i].hasAudio = info.hasAudio
                     self.project.media[i].hdr = info.isHDR
+                    self.project.media[i].heavy = info.isHeavy
+                    self.project.media[i].codec = info.codec ?? "?"
+                    if info.isHeavy { MProxy.ensure(self.project.media[i].path, duration: info.duration) }
                     self.project.media[i].aspect = info.aspect
                     self.project.media[i].probed = true
                 }
@@ -1937,7 +2199,13 @@ final class MontageModel: ObservableObject {
         if c.bold == true { tr.insert(.boldFontMask) }
         if c.italic == true { tr.insert(.italicFontMask) }
         let fam = (c.fontName?.isEmpty == false) ? c.fontName! : "Arial"
-        let f = NSFontManager.shared.font(withFamily: fam, traits: tr, weight: 5, size: px) ?? NSFont.systemFont(ofSize: px)
+        // тот самый файл шрифта, которым рисует ffmpeg (иначе рамка считается по другому шрифту и ложится мимо текста)
+        var ff: NSFont? = nil
+        if let path = MFonts.file(family: c.fontName, bold: c.bold == true, italic: c.italic == true) ?? MontageRender.fontPath(),
+           let ds = CTFontManagerCreateFontDescriptorsFromURL(URL(fileURLWithPath: path) as CFURL) as? [CTFontDescriptor], let d = ds.first {
+            ff = CTFontCreateWithFontDescriptor(d, px, nil) as NSFont
+        }
+        let f = ff ?? NSFontManager.shared.font(withFamily: fam, traits: tr, weight: 5, size: px) ?? NSFont.systemFont(ofSize: px)
         let lines = (c.text.isEmpty ? " " : c.text).components(separatedBy: "\n")
         let w = lines.map { ($0 as NSString).size(withAttributes: [.font: f]).width }.max() ?? px
         // ffmpeg считает высоту текста по самим буквам: от верха самой высокой до низа самой низкой, а строки идут с шагом высоты строки шрифта
@@ -1957,7 +2225,7 @@ final class MontageModel: ObservableObject {
     func titleState(_ c: MClip, local: Double) -> (fx: Double, fy: Double, size: Double) {
         let ks = c.keys ?? []
         if !ks.isEmpty {
-            return (mkInterp(ks, local, ease: c.linearKeys != true) { $0.x }, mkInterp(ks, local, ease: c.linearKeys != true) { $0.y },
+            return (mkInterp(ks, local, ease: c.linearKeys != true, spline: c.pathSpline == true) { $0.x }, mkInterp(ks, local, ease: c.linearKeys != true, spline: c.pathSpline == true) { $0.y },
                     c.animSize ? mkInterp(ks, local, ease: c.linearKeys != true) { $0.tsize ?? c.textSize } : c.textSize)
         }
         return (c.tx ?? Double(c.textPos % 3) / 2, c.ty ?? Double(c.textPos / 3) / 2, c.textSize)
@@ -1967,6 +2235,11 @@ final class MontageModel: ObservableObject {
     func titleRect(_ c: MClip) -> CGRect? {
         guard c.kind == .title else { return nil }
         let W = Double(project.width), H = Double(project.height)
+        if c.plate != nil {
+            // подложка: рамка — сама картинка подложки (центр tx, ty и размеры в долях кадра), а не крошечный пустой текст
+            let pw = max(32, (W * (c.plateW ?? 0.8)).rounded()), ph = max(32, (H * (c.plateH ?? 0.2)).rounded())
+            return CGRect(x: (W * (c.tx ?? 0.5)).rounded() - (pw / 2).rounded(.down), y: (H * (c.ty ?? 0.5)).rounded() - (ph / 2).rounded(.down), width: pw, height: ph)
+        }
         let st = titleState(c, local: keyLocal(c))
         let sz = titleTextSize(c, size: st.size)
         let x = 24 + (W - Double(sz.width) - 48) * st.fx
@@ -1997,6 +2270,13 @@ final class MontageModel: ObservableObject {
     func applyTitleRect(_ c: inout MClip, rect: CGRect) {
         guard let cur = titleRect(c), cur.height > 1 else { return }
         let W = Double(project.width), H = Double(project.height)
+        if c.plate != nil {
+            c.plateW = min(max(Double(rect.width) / W, 0.02), 1.5)
+            c.plateH = min(max(Double(rect.height) / H, 0.02), 1.5)
+            c.tx = min(max(Double(rect.midX) / W, -0.2), 1.2)
+            c.ty = min(max(Double(rect.midY) / H, -0.2), 1.2)
+            return
+        }
         let local = keyLocal(c)
         let st = titleState(c, local: local)
         let ratio = Double(rect.height / cur.height)
@@ -2023,7 +2303,7 @@ final class MontageModel: ObservableObject {
     func keyedBox(_ c: MClip, local: Double) -> MBox? {
         guard let ks = c.keys, !ks.isEmpty, c.kind != .title else { return nil }
         let e = true
-        return MBox(x: mkInterp(ks, local, ease: e) { $0.x }, y: mkInterp(ks, local, ease: e) { $0.y },
+        return MBox(x: mkInterp(ks, local, ease: e, spline: c.pathSpline == true) { $0.x }, y: mkInterp(ks, local, ease: e, spline: c.pathSpline == true) { $0.y },
                     w: mkInterp(ks, local, ease: e) { $0.w }, h: mkInterp(ks, local, ease: e) { $0.h })
     }
 
@@ -2037,13 +2317,126 @@ final class MontageModel: ObservableObject {
     }
 
     /// Ключ со всем, что клип показывает в момент local (значения между уже стоящими ключами или обычные)
+    /// «Наезд / отъезд / панорама» (эффект Кена Бёрнса) для выбранных видео и картинок: два ключа положения и размера.
+    /// kind: 0 — наезд, 1 — отъезд, 2 — панорама вправо, 3 — влево, 4 — вверх, 5 — вниз; amount — на сколько приближается кадр (0,1 = на 10 %)
+    func kenBurns(_ kind: Int, amount: Double) {
+        let W = Double(project.width), H = Double(project.height)
+        guard !selectedIDs.isEmpty else { return }
+        if selLocked() { return }
+        if kind < 0 {       // «Без эффекта»: убрать наезд, отъезд или панораму — клип стоит неподвижно, как был
+            editSelected { c in
+                guard c.kind == .image || c.kind == .video, c.keys != nil else { return }
+                c.keys = nil; c.linearKeys = nil; c.pathSpline = nil
+            }
+            return
+        }
+        editSelected { c in
+            guard c.kind == .image || c.kind == .video else { return }
+            // основа: кадр без полей (картинка закрывает весь кадр); если клип уже уменьшен или поставлен рамкой — как есть
+            var base = CGRect(x: 0, y: 0, width: 1, height: 1)
+            if c.box != nil || c.scale < 0.999 {
+                if let r = frameRect(c) { base = CGRect(x: r.minX / W, y: r.minY / H, width: r.width / W, height: r.height / H) }
+            } else {
+                let a = aspect(of: c)
+                if a >= W / H { base = CGRect(x: (1 - a * H / W) / 2, y: 0, width: a * H / W, height: 1) }
+                else { base = CGRect(x: 0, y: (1 - W / a / H) / 2, width: 1, height: W / a / H) }
+            }
+            // положение кадра внутри увеличенной картинки: u, v от 0 (левый/верхний край) до 1
+            func box(_ s: Double, _ u: Double, _ v: Double) -> MKey {
+                let w = base.width * s, h = base.height * s
+                var k = MKey(t: 0, x: base.minX + (base.width - w) * u, y: base.minY + (base.height - h) * v)
+                k.w = w; k.h = h
+                return k
+            }
+            let z = 1 + max(0.02, amount)
+            var a: MKey, b: MKey
+            switch kind {
+            case 1: a = box(z, 0.5, 0.5); b = box(1, 0.5, 0.5)
+            case 2: a = box(z, 0, 0.5); b = box(z, 1, 0.5)
+            case 3: a = box(z, 1, 0.5); b = box(z, 0, 0.5)
+            case 4: a = box(z, 0.5, 1); b = box(z, 0.5, 0)
+            case 5: a = box(z, 0.5, 0); b = box(z, 0.5, 1)
+            default: a = box(1, 0.5, 0.5); b = box(z, 0.5, 0.5)
+            }
+            a.t = 0; b.t = max(0.2, c.duration)
+            c.keys = [a, b]
+            c.linearKeys = true
+        }
+    }
+
+    /// Путь по готовой фигуре: ключи вокруг текущего положения клипа на участке от `from` до `to` (доли длины клипа).
+    /// kind: 0 круг, 1 овал, 2 восьмёрка, 3 волна, 4 зигзаг, 5 спираль, 6 отскок, 7 облёт (по овалу, вдали клип меньше)
+    func applyPath(_ kind: Int, turns: Double, amount: Double, from: Double = 0, to: Double = 1) {
+        guard !selectedIDs.isEmpty, !selLocked() else { return }
+        let W = Double(project.width), H = Double(project.height)
+        let n = max(0.5, turns), amp = max(0.02, amount)
+        let t0 = min(max(from, 0), 0.95), t1 = min(max(to, t0 + 0.05), 1)
+        struct P { var u: Double; var dx: Double; var dy: Double; var sc: Double = 1; var ease: Int = 0 }
+        var pts: [P] = []
+        switch kind {
+        case 4:     // зигзаг: n «зубцов» туда-обратно
+            let m = max(2, Int((2 * n).rounded()))
+            for j in 0...m { let u = Double(j) / Double(m); pts.append(P(u: u, dx: 2 * u - 1, dy: j % 2 == 0 ? 0 : -1)) }
+        case 6:     // отскок: падение разгоняется, подъём тормозит
+            let m = max(2, Int((2 * n).rounded()))
+            for j in 0...m { let u = Double(j) / Double(m); pts.append(P(u: u, dx: 2 * u - 1, dy: j % 2 == 0 ? 0 : -1.6, ease: j % 2 == 0 ? 3 : 2)) }
+        default:
+            let per = kind == 3 ? 8.0 : 12.0
+            let steps = max(8, Int((per * n).rounded()))
+            for i in 0...steps {
+                let u = Double(i) / Double(steps), th = 2 * Double.pi * n * u
+                switch kind {
+                case 1: pts.append(P(u: u, dx: sin(th), dy: 0.5 * (cos(th) - 1)))
+                case 2: pts.append(P(u: u, dx: sin(th), dy: 0.5 * sin(2 * th)))
+                case 3: pts.append(P(u: u, dx: 2 * u - 1, dy: 0.5 * sin(th)))
+                case 5: pts.append(P(u: u, dx: u * sin(th), dy: u * (cos(th) - 1)))
+                case 7: pts.append(P(u: u, dx: sin(th), dy: 0.35 * (cos(th) - 1), sc: 1 - amp * (1 - cos(th))))
+                default: pts.append(P(u: u, dx: sin(th), dy: cos(th) - 1))
+                }
+            }
+        }
+        let first = pts[0]
+        let curved = [0, 1, 2, 3, 5, 7].contains(kind)
+        editSelected { c in
+            guard c.kind == .image || c.kind == .video || c.kind == .title else { return }
+            let dur = max(0.2, c.duration)
+            let cur = snapshotKey(c, at: 0)
+            func key(_ q: P, at t: Double) -> MKey {
+                var k = cur
+                k.id = UUID()
+                k.t = t
+                k.ease = q.ease
+                let dx = (q.dx - first.dx) * amp, dy = (q.dy - first.dy) * amp * (c.kind == .title ? 1 : W / H)
+                if c.kind == .title {
+                    k.x = min(1, max(0, cur.x + dx)); k.y = min(1, max(0, cur.y + dy))
+                } else {
+                    let w = cur.w * q.sc, h = cur.h * q.sc
+                    k.x = cur.x + dx - (w - cur.w) / 2; k.y = cur.y + dy - (h - cur.h) / 2
+                    k.w = w; k.h = h
+                }
+                return k
+            }
+            var out: [MKey] = []
+            if t0 > 0.001 { out.append(key(pts[0], at: 0)) }
+            for q in pts { out.append(key(q, at: (t0 + (t1 - t0) * q.u) * dur)) }
+            if t1 < 0.999 { var e = key(pts[pts.count - 1], at: dur); e.ease = 0; out.append(e) }
+            out.sort { $0.t < $1.t }
+            // совпавшие по времени ключи (начало 0) не нужны
+            var clean: [MKey] = []
+            for k in out where !(clean.last.map { abs($0.t - k.t) < 0.02 } ?? false) { clean.append(k) }
+            c.keys = clean
+            c.linearKeys = true
+            c.pathSpline = curved ? true : nil
+        }
+    }
+
     func snapshotKey(_ c: MClip, at local: Double) -> MKey {
         var k = MKey(t: local, x: 0, y: 0)
         let ks = c.keys ?? []
         if c.kind == .title {
             if !ks.isEmpty {
-                k.x = mkInterp(ks, local, ease: c.linearKeys != true) { $0.x }
-                k.y = mkInterp(ks, local, ease: c.linearKeys != true) { $0.y }
+                k.x = mkInterp(ks, local, ease: c.linearKeys != true, spline: c.pathSpline == true) { $0.x }
+                k.y = mkInterp(ks, local, ease: c.linearKeys != true, spline: c.pathSpline == true) { $0.y }
             } else {
                 k.x = c.tx ?? Double(c.textPos % 3) / 2
                 k.y = c.ty ?? Double(c.textPos / 3) / 2
@@ -2280,14 +2673,15 @@ final class MontageModel: ObservableObject {
                 c.opacity = o < 0.999 ? o : nil
             }
             if c.kind == .title, !ks.isEmpty {
-                let x = mkInterp(ks, local, ease: c.linearKeys != true) { $0.x }
-                let y = mkInterp(ks, local, ease: c.linearKeys != true) { $0.y }
+                let x = mkInterp(ks, local, ease: c.linearKeys != true, spline: c.pathSpline == true) { $0.x }
+                let y = mkInterp(ks, local, ease: c.linearKeys != true, spline: c.pathSpline == true) { $0.y }
                 c.textPos = min(2, Int((y * 2).rounded())) * 3 + min(2, Int((x * 2).rounded()))
                 c.tx = x; c.ty = y
                 if c.animSize { c.textSize = mkInterp(ks, local, ease: c.linearKeys != true) { $0.tsize ?? c.textSize } }
             }
             c.keys = nil
             c.keyEase = nil
+            c.pathSpline = nil
             c.linearKeys = nil
         }
     }
@@ -2438,7 +2832,11 @@ final class MontageModel: ObservableObject {
 
     /// Правка всех выбранных клипов разом
     func editSelected(_ f: (inout MClip) -> Void) {
-        let ids = Set(selectedIDs)
+        var ids = Set(selectedIDs)
+        guard !ids.isEmpty else { return }
+        let open = ids.filter { id in clip(id).map { !isLocked($0) } ?? false }
+        if open.count < ids.count { warnLocked() }
+        ids = open
         guard !ids.isEmpty else { return }
         if Date().timeIntervalSince(lastCheckpoint) > 1.0 { checkpoint() }
         lastCheckpoint = Date()
@@ -2457,6 +2855,7 @@ final class MontageModel: ObservableObject {
 
     /// Разворот выбранных клипов; оторванный звук — отдельный клип, его разворот видео не затрагивает
     func setReversed(_ on: Bool) {
+        if selLocked() { return }
         let ids = Set(selectedIDs)
         checkpoint()
         for i in project.clips.indices where ids.contains(project.clips[i].id) && (project.clips[i].kind == .video || project.clips[i].kind == .audio) {
@@ -2524,6 +2923,7 @@ final class MontageModel: ObservableObject {
 
     /// Звук видеоклипа переносится на свободную звуковую дорожку точно на то же время и связывается с видео
     func detachAudio() {
+        if selLocked() { return }
         guard let s = selection, let i = project.clips.firstIndex(where: { $0.id == s }), canDetachAudio else { return }
         let c = project.clips[i]
         guard let tr = MTracks.audioTracks.first(where: { overlapping($0, c.start, c.end, excluding: c.id).isEmpty }) else {
@@ -2556,6 +2956,7 @@ final class MontageModel: ObservableObject {
 
     /// Возвращает оторванный звук обратно в видео
     func reattachAudio() {
+        if selLocked() { return }
         guard canReattachAudio, let s = selection, let c = clip(s) else { return }
         let vid = c.kind == .audio ? group(of: s).first(where: { $0.kind == .video && $0.muted && $0.path == c.path })! : c
         checkpoint()
@@ -2869,14 +3270,15 @@ final class MontageModel: ObservableObject {
 
     // MARK: клипы
 
-    private func freeTrack(_ video: Bool, at t: Double, length: Double) -> Int {
+    func freeTrack(_ video: Bool, at t: Double, length: Double) -> Int {
         let range = video ? MTracks.videoTracks : MTracks.audioTracks
-        for tr in range where !project.clips.contains(where: { $0.track == tr && $0.start < t + length - 0.01 && $0.end > t + 0.01 }) { return tr }
+        for tr in range where !trackLocked(tr) && !project.clips.contains(where: { $0.track == tr && $0.start < t + length - 0.01 && $0.end > t + 0.01 }) { return tr }
         return range[0]
     }
 
     /// Кладёт файл на дорожку (если дорожка не указана — на первую свободную)
     func add(_ m: MMedia, track: Int?, at time: Double?) {
+        if let tr = track, trackLocked(tr) { warnLocked(); return }
         let t0 = max(0, time ?? playhead)
         let audioOnlyFile = !m.hasVideo
         var c = MClip(kind: .video, track: 0)
@@ -2914,8 +3316,8 @@ final class MontageModel: ObservableObject {
             if let hit = project.clips.first(where: { $0.track == c.track && $0.start < c.start - 0.001 && $0.end > c.start + 0.001 }) {
                 c.start = (c.start - hit.start) < (hit.end - c.start) ? hit.start : hit.end
             }
-            // прилипание: файл притягивается к концу ближайшего клипа слева или к началу дорожки
-            if snap {
+            // прилипание: файл притягивается к концу ближайшего клипа слева или к началу дорожки (фотографии, как и титры, встают точно, куда положили)
+            if snap && !m.isImage {
                 let left = project.clips.filter { $0.track == c.track && $0.start < c.start - 0.001 }.max(by: { $0.start < $1.start })
                 c.start = left?.end ?? 0
             }
@@ -2989,6 +3391,7 @@ final class MontageModel: ObservableObject {
         let bottomUp: [Int] = hasPlate ? [made.count - 1] + Array(0..<(made.count - 1)) : Array(0..<made.count)
         func fits(_ s0: Int) -> Bool {
             for (k, i) in bottomUp.enumerated() {
+                if trackLocked(s0 + k) { return false }
                 let c = made[i]
                 let cs = t0 + c.start, ce = cs + c.duration
                 if project.clips.contains(where: { $0.track == s0 + k && $0.start < ce - 0.01 && $0.end > cs + 0.01 }) { return false }
@@ -3034,6 +3437,9 @@ final class MontageModel: ObservableObject {
             ids = expandedSelection().filter { $0.start + 0.05 < t && $0.end - 0.05 > t }.map { $0.id }
         }
         else if selection == nil { ids = project.clips.filter { $0.start + 0.05 < t && $0.end - 0.05 > t }.map { $0.id } }
+        let openIDs = ids.filter { id in clip(id).map { !isLocked($0) } ?? false }
+        if openIDs.count < ids.count { warnLocked() }
+        ids = openIDs
         guard !ids.isEmpty else { return }
         checkpoint()
         var newLinks: [UUID: UUID] = [:]
@@ -3080,6 +3486,7 @@ final class MontageModel: ObservableObject {
 
     /// Стоп-кадр: на маркере клип режется, кадр под маркером растягивается на secs секунд, остальное сдвигается вправо
     func insertFreeze(_ secs: Double) {
+        if selLocked() { return }
         let t = playhead
         let pick = selected.flatMap { c -> MClip? in (c.kind == .video && c.freeze != true && c.start + 0.05 < t && c.end - 0.05 > t) ? c : nil }
             ?? project.clips.filter({ $0.kind == .video && $0.freeze != true && $0.start + 0.05 < t && $0.end - 0.05 > t }).max(by: { $0.track < $1.track })
@@ -3130,6 +3537,7 @@ final class MontageModel: ObservableObject {
     var canJoin: Bool { joinPair() != nil }
 
     func joinSelected() {
+        if selLocked() { return }
         guard let (x, y) = joinPair() else { return }
         checkpoint()
         var ids = Set<UUID>()
@@ -3153,6 +3561,7 @@ final class MontageModel: ObservableObject {
 
     /// Выбирает тип перехода; при включённом прилипании клип сам втягивается на левый клип на длину перехода
     func setTransition(_ t: MTransition) {
+        if selLocked() { return }
         let ids = selectedIDs
         editSelected { $0.transition = t }
         if t == .none {
@@ -3251,6 +3660,7 @@ final class MontageModel: ObservableObject {
 
     /// Убирает стоп-кадр: то, что правее, сдвигается назад, а разрезанные им половинки клипа склеиваются обратно
     func removeFreeze(_ id: UUID) {
+        if let c0 = clip(id), isLocked(c0) { warnLocked(); return }
         guard let f = clip(id), f.freeze == true else { return }
         let eps = 0.02
         let side = project.clips.filter { $0.id != f.id && $0.track == f.track && $0.path == f.path }
@@ -3273,6 +3683,7 @@ final class MontageModel: ObservableObject {
 
     /// Плавное изменение скорости от текущей до to: клип режется на ступеньки с постепенно меняющейся скоростью (связанные части — так же)
     func rampSpeed(to s1: Double) {
+        if selLocked() { return }
         guard let sid = selection, let c = clip(sid), c.kind == .video || c.kind == .audio, c.freeze != true else { return }
         let members = expandedSelection().filter { abs($0.start - c.start) < 0.001 && abs($0.inPoint - c.inPoint) < 0.001 && abs($0.outPoint - c.outPoint) < 0.001 && $0.speed == c.speed && !$0.isRev }
         guard !members.isEmpty, !c.isRev else { message = T("Для развёрнутых клипов плавная скорость не поддерживается"); return }
@@ -3310,6 +3721,7 @@ final class MontageModel: ObservableObject {
 
     func deleteSelected() {
         guard selection != nil else { return }
+        if selLocked() { return }
         let ids = expandedSelection().map { $0.id }
         checkpoint()
         project.clips.removeAll { ids.contains($0.id) }
@@ -3319,6 +3731,7 @@ final class MontageModel: ObservableObject {
     /// Удалить клип и сдвинуть то, что правее него на той же дорожке, влево
     func deleteAndClose() {
         guard let s = selection, let c = project.clips.first(where: { $0.id == s }) else { return }
+        if selLocked() { return }
         checkpoint()
         let gone = expandedSelection()
         let ids = gone.map { $0.id }
@@ -3335,6 +3748,7 @@ final class MontageModel: ObservableObject {
     func duplicate() {
         guard let sel = selection, clip(sel) != nil else { return }
         let members = expandedSelection()
+        if anyLocked(members) { warnLocked(); return }
         checkpoint()
         // копия всего выбранного (со связками) идёт сразу за ним; связи копируются как отдельные новые связки
         let shift = (members.map { $0.end }.max() ?? 0) - (members.map { $0.start }.min() ?? 0)
@@ -3426,6 +3840,27 @@ final class MontageModel: ObservableObject {
         p.duckTracks = d.filter { $0 != o }.map { $0 > o ? $0 - 1 : $0 }
     }
 
+    // MARK: замок дорожки: клипы закрытой дорожки (и всё, что с ними связано) не двигаются и не правятся, пока замок не снят
+    func trackLocked(_ t: Int) -> Bool { (project.lockTracks ?? []).contains(MTracks.name(t)) }
+    /// Закрыт ли клип: сам он или кто-то из связанных с ним лежит на закрытой дорожке
+    func isLocked(_ c: MClip) -> Bool { trackLocked(c.track) || group(of: c.id).contains { trackLocked($0.track) } }
+    func anyLocked(_ cs: [MClip]) -> Bool { cs.contains { isLocked($0) } }
+    func warnLocked() { message = T("Дорожка закрыта замком: клипы на ней не меняются. Снимите замок (значок у названия дорожки).") }
+    /// Выбранные клипы (со связанными) закрыты: правка отменяется с сообщением
+    func selLocked() -> Bool {
+        if anyLocked(expandedSelection()) { warnLocked(); return true }
+        return false
+    }
+    func setTrackLock(_ t: Int, _ on: Bool) {
+        let n = MTracks.name(t)
+        checkpoint()
+        var l = project.lockTracks ?? []
+        l.removeAll { $0 == n }
+        if on { l.append(n) }
+        project.lockTracks = l.isEmpty ? nil : l
+    }
+    func toggleTrackLock(_ t: Int) { setTrackLock(t, !trackLocked(t)) }
+
     // MARK: звук дорожек: 0 — играет, 1 — без звука, 2 — играет только она
     func trackSoundState(_ t: Int) -> Int {
         let n = MTracks.name(t)
@@ -3481,7 +3916,7 @@ final class MontageModel: ObservableObject {
             }
             return r.isEmpty ? nil : r
         }
-        p.muteTracks = fix(p.muteTracks); p.soloTracks = fix(p.soloTracks)
+        p.muteTracks = fix(p.muteTracks); p.soloTracks = fix(p.soloTracks); p.lockTracks = fix(p.lockTracks)
     }
     /// Звучит ли дорожка при текущих «без звука» и «solo»
     func trackAudible(_ t: Int) -> Bool {
@@ -3555,6 +3990,7 @@ final class MontageModel: ObservableObject {
     }
 
     func pasteProps() {
+        if selLocked() { return }
         guard let s = propsClip else { return }
         let ids = Set(selectedIDs.filter { $0 != s.id })
         guard !ids.isEmpty else { return }
@@ -3613,6 +4049,7 @@ final class MontageModel: ObservableObject {
 
     func cutSelection() {
         guard selection != nil else { return }
+        if selLocked() { return }
         copySelection()
         deleteSelected()
     }
@@ -3675,8 +4112,9 @@ final class MontageModel: ObservableObject {
 
     func paste() {
         guard !clipboard.isEmpty else { return }
-        checkpoint()
         let items = clipboardForPaste()
+        if items.contains(where: { trackLocked($0.track) }) { warnLocked(); return }
+        checkpoint()
         let base = items.map { $0.start }.min() ?? 0
         let tracks = Set(items.map { $0.track })
         let len = items.map { $0.end - base }.max() ?? 0
@@ -3763,6 +4201,7 @@ final class MontageModel: ObservableObject {
         let kindRange = c.isVisual ? MTracks.videoTracks : MTracks.audioTracks
         while dT != 0 && !sameKind.allSatisfy({ kindRange.contains($0.track + dT) }) { dT += dT > 0 ? -1 : 1 }
         let tr = c.track + dT
+        if isLocked(c) || companions(of: id).contains(where: { isLocked($0) }) || (dT != 0 && sameKind.contains { trackLocked($0.track + dT) }) { return }
         var want = max(0, start)
         if !others.isEmpty {
             let lowest = p.clips.filter { moving.contains($0.id) }.map { $0.start }.min() ?? 0
@@ -3890,6 +4329,7 @@ final class MontageModel: ObservableObject {
 
     /// Обрезка с левого края; у связанных клипов с тем же файлом (видео и его звук) обрезается так же
     func trimLeft(_ id: UUID, to newStart: Double) {
+        if let c0 = clip(id), isLocked(c0) { return }
         trimLeftOne(id, to: newStart)
         guard let c = clip(id), c.kind != .title else { return }
         for o in group(of: id) where o.id != id && o.path == c.path && o.kind != .title { trimLeftOne(o.id, to: c.start) }
@@ -3898,10 +4338,11 @@ final class MontageModel: ObservableObject {
     /// Изменение длины нескольких клипов разом (выбранные и связанные, в том числе слои художественного титра): каждый край
     /// сдвигается на то же время, что у главного клипа; у кого длина кончилась (файл, соседний клип) — тот просто перестаёт
     func trimMates(_ id: UUID, left: Bool, delta: Double, origs: [MClip]) {
-        guard let c = clip(id) else { return }
+        guard let c = clip(id), !isLocked(c) else { return }
         let linked = Set(group(of: id).map { $0.id })
         for o in origs {
             if o.id == id { continue }
+            if trackLocked(o.track) { continue }
             // видео и его звук из того же файла уже обрезаны вместе с главным клипом
             if c.kind != .title, o.kind != .title, o.path == c.path, linked.contains(o.id) { continue }
             if left { trimLeftOne(o.id, to: o.start + delta) } else { trimRightOne(o.id, to: o.end + delta) }
@@ -3909,13 +4350,14 @@ final class MontageModel: ObservableObject {
     }
 
     func trimRight(_ id: UUID, to newEnd: Double) {
+        if let c0 = clip(id), isLocked(c0) { return }
         trimRightOne(id, to: newEnd)
         guard let c = clip(id), c.kind != .title else { return }
         for o in group(of: id) where o.id != id && o.path == c.path && o.kind != .title { trimRightOne(o.id, to: c.end) }
     }
 
     private func trimLeftOne(_ id: UUID, to newStart: Double) {
-        guard let i = project.clips.firstIndex(where: { $0.id == id }) else { return }
+        guard let i = project.clips.firstIndex(where: { $0.id == id }), !trackLocked(project.clips[i].track) else { return }
         var c = project.clips[i]
         let lb = project.clips.filter { $0.id != id && $0.track == c.track && $0.end <= c.start + 0.001 }.map { $0.end }.max() ?? 0
         var ns = max(lb, min(newStart, c.end - 0.1))
@@ -3939,7 +4381,7 @@ final class MontageModel: ObservableObject {
     }
 
     private func trimRightOne(_ id: UUID, to newEnd: Double) {
-        guard let i = project.clips.firstIndex(where: { $0.id == id }) else { return }
+        guard let i = project.clips.firstIndex(where: { $0.id == id }), !trackLocked(project.clips[i].track) else { return }
         var c = project.clips[i]
         let ub = project.clips.filter { $0.id != id && $0.track == c.track && $0.start >= c.end - 0.001 }.map { $0.start }.min() ?? Double.greatestFiniteMagnitude
         let e = min(max(newEnd, c.start + 0.1), ub)

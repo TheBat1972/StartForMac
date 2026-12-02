@@ -1,17 +1,21 @@
 # Что нового / What's new
 
-### Версия 17.1
-
-**Добавлено**
-
-### Version 17.1
-
-**Added**
-
 ### Версия 17.0
 
 **Добавлено**
 
+- Снимок кадра (кнопка с фотоаппаратом над просмотром): кадр под маркером в размере проекта, со всеми слоями, титрами и цветом — в PNG или сразу на верхнюю свободную дорожку картинкой. Файл кладётся рядом с файлом проекта, а если проекта ещё нет, спрашивается куда.
+- Настройка «Значок «Монтаж» в «Программах»» («Интерфейс» → «Видео монтаж», выключатель): копирует «Монтаж» в /Applications (если туда нельзя писать — в ~/Applications), приложение получает категорию «Видео» и появляется в «Медиа», Launchpad и поиске; «Видео монтаж» в «Пуске» запускает уже его. Копия сама обновляется после обновления «Пуска» (если «Монтаж» запущен — когда его закроют). Настройки и проекты остаются на месте. Выключатель убирает копию в Корзину, и всё работает как раньше.
+- Составной клип (меню «Связи» → «Свернуть в составной клип» или «Свернуть весь монтаж в составной клип»): выбранные клипы вместе со связанными сразу собираются в один клип-файл (если внутри есть прозрачные места — с альфа-каналом, ProRes 4444), и просмотр и вывод читают этот файл, а не пересобирают слои. «Развернуть составной клип» возвращает отдельные клипы на их дорожки. Если файл пропал (проект открыт на другом Маке), он собирается заново из того, что сохранено внутри.
+- Анимация входа и ухода у титров и подложек (свойства титра → «Вход» и «Уход»): заезд слева, справа, сверху или снизу; у текста — нарастание (масштаб), у подложки — «стирание» слева направо; длительность хода настраивается. Работает вместе с плавным проявлением и затуханием.
+- Расширенная анимация (кнопка «Расширенные…» в разделе «Анимация» свойств клипа, отдельное окно, как у цветокоррекции): готовые пути по фигуре — круг, овал, восьмёрка, волна, зигзаг, спираль, отскок и облёт — с размахом, числом оборотов, началом и концом; плавная кривая через ключи (сплайн) вместо ломаной; своя скорость на каждом отрезке между ключами (ровно, плавно, разгон, торможение, ступенька или кривая Безье с двумя ручками). Путь рисуется в окне просмотра пунктиром, его точки можно тянуть мышью.
+- Шумоподавление по образцу (звук клипа → «Шум по образцу»): выберите участок, где слышен только шум (между метками «вход» и «выход», первая секунда клипа или секунда от маркера), и программа вычтет именно этот шум из всего клипа; сила настраивается.
+- «Наезд / отъезд» для фото и видео (свойства клипа → «Размер и место»): медленное приближение, отдаление или панорама вправо, влево, вверх, вниз на всё время клипа (эффект Кена Бёрнса), на выбор слабо, средне или сильно. Делается ключевыми кадрами, их можно править дальше.
+- Звук клипа: эквалайзер по полосам (до 6 полос: частота, усиление, добротность; готовые «Голос», «Телефон», «Убрать гул»), шумоподавление с силой и уровнем шума (подстраивается под шум само), эхо (задержка и повторы), реверберация (комната, зал, собор) и ограничитель с потолком. Работают в просмотре и в готовом файле. Раздел «Эффекты звука» в свойствах звука клипа.
+- Прокси-файлы: тяжёлые ролики (4K и выше, HEVC, ProRes, AV1, VP9) в фоне копируются в лёгкий вид (до 1280 пикселей, внутрикадровое кодирование), и просмотр и кадры собираются по этим копиям — на слабом Mac заметно легче. Вывод в файл всегда берёт исходники. Включается и очищается в настройках «Монтажа» («Прокси-файлы»); по умолчанию включено.
+- Обмен проектом с другими программами: меню «Файл» → «Экспорт для другой программы» — FCPXML (Final Cut Pro и DaVinci Resolve), Premiere XML (Premiere Pro и DaVinci Resolve) и список склеек EDL (CMX 3600). Переносятся дорожки, места клипов, обрезки, скорость, громкость, прозрачность и простые титры; цвет, кеинг, подложки и переходы остаются в «Монтаже». Файлы-источники не копируются, в проекте они указаны путями.
+- Режимы наложения у видео и картинок (свойства клипа → «Цвет и изображение» → «Наложение»): умножение, экран, перекрытие, мягкий и жёсткий свет, осветление, затемнение, разница, исключение, сложение, осветление и затемнение основы. Клип смешивается с тем, что лежит под ним на нижних дорожках, с учётом прозрачности, размера и места клипа.
+- Замок дорожки: значок замка у названия дорожки (и пункт в меню дорожки) закрывает её. Клипы закрытой дорожки и всё, что с ними связано (видео со звуком, слои титров), нельзя двигать, обрезать, резать, удалять и править, и на закрытую дорожку ничего не ложится, пока замок не снят. Закрытые дорожки подкрашены, клипы на них помечены замком.
 - Титр «Давным-давно» в библиотеке художественных титров (бегущие строки): наклонная строка, уходящая вдаль в перспективе, как открывающий титр космической саги; вдали текст плавно растворяется.
 - Набор «Графические вставки» в библиотеке титров: 8 шаблонов с готовой подложкой и раскладкой текста (рваная бумага, крафт, листок в клетку, малярная лента, мазок кисти, маркер, стекло, новостная плашка). Подложка рисуется программно и стоит отдельным клипом под текстом.
 - Если для титра из библиотеки или обычного титра не хватает свободных дорожек видео, дорожка добавляется сама (до восьми), а не появляется сообщение об отказе.
@@ -20,10 +24,25 @@
 - Набор «Мои титры» в библиотеке титров: кнопка «Сохранить в «Мои титры»…» в панели свойств подложки сохраняет её вместе со связанным текстом; своя картинка копируется в папку программы. Из набора подложки добавляются перетаскиванием или двойным щелчком, их можно переименовать и удалить.
 - Подложку титра можно настроить в панели свойств: вид, цвет, прозрачность, неровность и мягкость краёв, тень, контур, размер и место.
 
+**Исправлено**
+
+- Рамка титра в окне просмотра часто ложилась мимо текста: размер текста считался по другому шрифту, чем рисует сборка. Теперь берётся тот же файл шрифта.
 ### Version 17.0
 
 **Added**
 
+- Frame snapshot (camera button above the preview): the frame under the marker at project size with all layers, titles and colour — as a PNG or straight onto the top free track as a picture. The file goes next to the project file; if there is no project yet, you are asked where.
+- “Montage icon in Applications” setting (Interface → Video Editor, a switch): copies Montage to /Applications (or ~/Applications if that is not writable), gives it the “Video” category so it shows under Media, in Launchpad and in search; “Video Editor” in Start then launches that copy. The copy refreshes itself after Start is updated (once Montage is closed if it is running). Settings and projects stay where they are. Switching it off moves the copy to the Trash and everything works as before.
+- Compound clip (“Links” menu → “Collapse into a compound clip” or “Collapse the whole edit into a compound clip”): the selected clips with their linked ones are rendered into one clip file right away (with an alpha channel, ProRes 4444, if there are transparent areas inside), and the preview and export read that file instead of rebuilding the layers. “Expand compound clip” puts the separate clips back on their tracks. If the file is missing (the project was opened on another Mac), it is rendered again from what is stored inside.
+- Entrance and exit animation for titles and backings (title properties → “In” and “Out”): slide in from the left, right, top or bottom; text can also grow (scale), a backing can be wiped in from left to right; the move duration is adjustable. It works together with the soft fade in and out.
+- Advanced animation (the “Advanced…” button in the “Animation” section of clip properties, a separate window like colour grading): ready-made shape paths — circle, oval, figure eight, wave, zigzag, spiral, bounce and fly-around — with range, number of turns, start and end; a smooth curve through the keys (spline) instead of straight lines; its own speed for every segment between keys (even, smooth, ease in, ease out, step or a Bézier curve with two handles). The path is drawn dashed in the preview and its points can be dragged with the mouse.
+- Noise reduction from a sample (clip sound → “Noise from sample”): pick a stretch with nothing but noise (between the In and Out marks, the first second of the clip or one second from the marker) and the program subtracts exactly that noise from the whole clip; the strength is adjustable.
+- “Zoom in / out” for photos and video (clip properties → “Size and position”): a slow zoom in, zoom out or pan right, left, up or down over the whole clip (the Ken Burns effect), subtle, medium or strong. It is made of keyframes, which you can keep editing.
+- Clip sound: a band equalizer (up to 6 bands: frequency, gain, Q; presets “Voice”, “Telephone”, “Remove rumble”), noise reduction with amount and noise level (adapts to the noise by itself), echo (delay and repeats), reverb (room, hall, cathedral) and a limiter with a ceiling. They work in the preview and in the exported file. The “Sound effects” section is in the clip's sound properties.
+- Proxy files: heavy clips (4K and above, HEVC, ProRes, AV1, VP9) are copied in the background to a light version (up to 1280 pixels, short keyframe interval), and the preview and frames are built from these copies — noticeably lighter on a slow Mac. Export always uses the originals. Turn on or clear them in Montage settings (“Proxy files”); on by default.
+- Project exchange with other apps: File → “Export for another app” — FCPXML (Final Cut Pro and DaVinci Resolve), Premiere XML (Premiere Pro and DaVinci Resolve) and an EDL (CMX 3600). Tracks, clip positions, trims, speed, volume, opacity and simple titles are carried over; colour, keying, backings and transitions stay in Montage. Source files are not copied; the project refers to them by path.
+- Blend modes for video and pictures (clip properties → “Colour and image” → “Blend”): multiply, screen, overlay, soft and hard light, lighten, darken, difference, exclusion, add, colour dodge and burn. The clip is mixed with whatever lies under it on lower tracks, respecting the clip's opacity, size and position.
+- Track lock: the lock icon next to a track name (and an item in the track menu) locks it. Clips on a locked track and everything linked to them (video with its sound, title layers) cannot be moved, trimmed, split, deleted or edited, and nothing is placed onto a locked track until it is unlocked. Locked tracks are tinted and their clips are marked with a lock.
 - “Long ago” title in the title library (scrolling lines): a slanted crawl receding into the distance in perspective, like the opening crawl of a space saga; the text fades out in the distance.
 - “Graphic inserts” set in the title library: 8 templates with a ready-made backing and text layout (torn paper, kraft, grid notepaper, masking tape, brush stroke, highlighter, glass, news bar). The backing is drawn in code and sits as a separate clip under the text.
 - If a library title or a plain title lacks free video tracks, a track is added automatically (up to eight) instead of showing a refusal.
@@ -32,6 +51,9 @@
 - “My titles” set in the title library: the “Save to My titles…” button in the backing properties saves it together with its linked text; your own picture is copied into the app's folder. Backings from the set are added by dragging or double-clicking, and can be renamed and deleted.
 - A title backing can be tuned in the properties panel: style, colour, opacity, edge roughness and softness, shadow, outline, size and position.
 
+**Fixed**
+
+- The title frame in the preview often missed the text: the text size was measured with a different font than the render uses. The same font file is now used.
 ### Версия 16.0
 
 **Изменено**

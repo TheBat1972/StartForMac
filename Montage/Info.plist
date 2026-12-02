@@ -25,5 +25,6 @@
             <key>LSHandlerRank</key><string>Owner</string>
         </dict>
     </array>
+    <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
 </dict>
 </plist>

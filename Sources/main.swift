@@ -6691,6 +6691,7 @@ struct SettingsView: View {
 
     @State private var clipRemember = ClipboardHistory.remember
     @State private var updateAuto = AppUpdater.auto
+    @State private var montageIcon = MontageInstall.isInstalled
     @ObservedObject private var updater = AppUpdater.shared
 
     private func toggleRow(_ title: String, _ on: Bool, disabled: Bool = false, _ set: @escaping (Bool) -> Void) -> some View {
@@ -6842,6 +6843,22 @@ struct SettingsView: View {
                                 .font(.caption).foregroundColor(.secondary)
                             toggleRow(T("Запускать при входе в систему"), mc.loginOn || mc.watchOn, disabled: mc.watchOn) { mc.setLogin($0) }
                             toggleRow(T("Значок в верхней панели"), mc.trayOn) { mc.setTray($0) }
+                        }
+                        sep()
+                        section(T("Видео монтаж")) {
+                            toggleRow(T("Значок «Монтаж» в «Программах»"), montageIcon) { on in
+                                montageIcon = on
+                                MontageInstall.setEnabled(on) { err in
+                                    montageIcon = MontageInstall.isInstalled
+                                    if let err = err {
+                                        let al = NSAlert(); al.alertStyle = .warning
+                                        al.messageText = T("Не получилось"); al.informativeText = err
+                                        al.runModal()
+                                    }
+                                }
+                            }
+                            Text(T("Копия «Монтажа» кладётся в «Программы»: он появляется в «Медиа», Launchpad и поиске, «Видео монтаж» запускает её, а при обновлении «Пуска» она обновляется сама. Выключили — копия уходит в Корзину, и всё работает как раньше. Настройки и проекты не затрагиваются."))
+                                .font(.caption).foregroundColor(.secondary)
                         }
                         sep()
                         section(T("Окно «Пуска»")) {
@@ -8729,6 +8746,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setupMenu()
         TMExtras.bootstrap()
         AppUpdater.shared.start()
+        MontageInstall.syncIfNeeded()
         NotificationCenter.default.addObserver(forName: .languageChanged, object: nil, queue: .main) { [weak self] _ in
             self?.setupMenu()
         }
