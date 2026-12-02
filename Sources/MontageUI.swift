@@ -399,6 +399,7 @@ struct MontageTimelineZone: View {
                     Menu {
                         Button(T("Обычный титр")) { m.addTitle() }
                         Button(T("Художественные титры…")) { MontageTitleLibraryController.shared.show() }
+                        Button(T("Значки…")) { MontageIconLibraryController.shared.show() }
                     } label: { Text(T("Титры")) }
                         .menuStyle(.borderlessButton).fixedSize().mMenuIcon("textformat", .purple)
                         .help(T("Обычный титр — текст на месте указателя; «Художественные титры» открывают окно готовых шаблонов, которые можно перетащить на монтажный стол"))
@@ -2015,6 +2016,21 @@ struct MontageDrop: DropDelegate {
                 }
                 return
             }
+            if str.hasPrefix("micon:") {
+                // значок из окна «Значки»: id|цвет|размер|длительность
+                DispatchQueue.main.async {
+                    let parts = String(str.dropFirst(6)).components(separatedBy: "|")
+                    guard let ic = MIcons.byID[parts[0]] else { return }
+                    let color: NSColor? = parts.count > 1 && parts[1] != "-" ? NSColor(hexString: parts[1]) : nil
+                    let size = parts.count > 2 ? Double(parts[2]) ?? 0.2 : 0.2
+                    let dur = parts.count > 3 ? Double(parts[3]) ?? 4 : 4
+                    let row = min(max(Int((loc.y - rulerH) / rowH), 0), MTracks.count - 1)
+                    let t = max(0, Double(loc.x) / pps)
+                    let tr = MTracks.order[row]
+                    m.addIcon(ic, color: color, at: t, track: MTracks.isVideo(tr) ? tr : nil, size: size, duration: dur)
+                }
+                return
+            }
             if str.hasPrefix("mtitle:") {
                 // художественный титр из окна библиотеки титров
                 DispatchQueue.main.async {
@@ -2938,16 +2954,27 @@ struct MontageInspector: View {
         DisclosureGroup(T("Свойства ключа")) {
             VStack(alignment: .leading, spacing: 4) {
                 if c.kind == .title {
-                    row("X") { Slider(value: Binding(get: { k.x }, set: { v in m.editKey(c.id, k.id) { $0.x = v } }), in: 0...1) }
-                    row("Y") { Slider(value: Binding(get: { k.y }, set: { v in m.editKey(c.id, k.id) { $0.y = v } }), in: 0...1) }
+                    row("X") {
+                        Slider(value: Binding(get: { k.x }, set: { v in m.editKey(c.id, k.id) { $0.x = v } }), in: 0...1)
+                        Text("\(Int((k.x * 100).rounded()))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                        Color.clear.frame(width: 16, height: 1)
+                    }
+                    row("Y") {
+                        Slider(value: Binding(get: { k.y }, set: { v in m.editKey(c.id, k.id) { $0.y = v } }), in: 0...1)
+                        Text("\(Int((k.y * 100).rounded()))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                        Color.clear.frame(width: 16, height: 1)
+                    }
                     row(T("Размер")) {
                         Slider(value: Binding(get: { k.tsize ?? c.textSize }, set: { v in m.editKey(c.id, k.id) { $0.tsize = v } }), in: 0.03...0.25)
+                        Text("\(Int(((k.tsize ?? c.textSize) * 100).rounded()))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                        Color.clear.frame(width: 16, height: 1)
                     }
                 }
                 if c.hasOwnSound {
                     row(T("Громкость")) {
                         Slider(value: Binding(get: { k.vol ?? c.volume }, set: { v in m.editKey(c.id, k.id) { $0.vol = v < 0.03 ? 0 : v } }), in: 0...2)
-                        Text("\(Int((k.vol ?? c.volume) * 100))%").monospacedDigit().font(.caption).frame(width: 40, alignment: .trailing)
+                        Text("\(Int((k.vol ?? c.volume) * 100))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                        Color.clear.frame(width: 16, height: 1)
                     }
                 }
                 if c.kind == .video || c.kind == .image {
@@ -2980,7 +3007,8 @@ struct MontageInspector: View {
         return row(title) {
             Slider(value: Binding(get: { k[keyPath: kp] ?? base }, set: { v in m.editKey(c.id, k.id) { $0[keyPath: kp] = v } }), in: range)
             Text(pct ? "\(Int((val * 100).rounded()))%" : (unit == "°" || unit == " dB" ? "\(Int(val.rounded()))\(unit)" : String(format: "%.1f", val)))
-                .monospacedDigit().font(.caption).frame(width: 46, alignment: .trailing)
+                .monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                Color.clear.frame(width: 16, height: 1)
         }
     }
 
@@ -2991,7 +3019,7 @@ struct MontageInspector: View {
         HStack(alignment: .center, spacing: 6) {
             Text(title).font(.callout).foregroundColor(.secondary).multilineTextAlignment(.trailing)
                 .lineLimit(2).minimumScaleFactor(0.8).fixedSize(horizontal: false, vertical: true)
-                .frame(width: 78, alignment: .trailing)
+                .frame(width: 82, alignment: .trailing)
             content().frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -2999,7 +3027,8 @@ struct MontageInspector: View {
     private func plateSlider(_ title: String, _ value: Double, _ range: ClosedRange<Double>, _ set: @escaping (inout MClip, Double) -> Void) -> some View {
         plateRow(title) {
             Slider(value: Binding(get: { value }, set: { v in m.editSelected { set(&$0, v) } }), in: range)
-            Text("\(Int((value * 100).rounded()))%").monospacedDigit().font(.caption).frame(width: 36, alignment: .trailing)
+            Text("\(Int((value * 100).rounded()))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+            Color.clear.frame(width: 16, height: 1)
         }
     }
 
@@ -3151,11 +3180,13 @@ struct MontageInspector: View {
         }
         row(T("Появление")) {
             Slider(value: bind(c, \.fadeIn), in: 0...10)
-            Text(String(format: "%.1f", c.fadeIn)).monospacedDigit().font(.caption).frame(width: 28)
+            Text(String(format: "%.1f", c.fadeIn)).monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+            Color.clear.frame(width: 16, height: 1)
         }
         row(T("Затухание")) {
             Slider(value: bind(c, \.fadeOut), in: 0...10)
-            Text(String(format: "%.1f", c.fadeOut)).monospacedDigit().font(.caption).frame(width: 28)
+            Text(String(format: "%.1f", c.fadeOut)).monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+            Color.clear.frame(width: 16, height: 1)
         }
         if c.kind == .title, c.crawl != true { animRows(c) }
         if sel.count == 1, c.compound != nil {
@@ -3186,7 +3217,8 @@ struct MontageInspector: View {
         if c.animIn != nil || c.animOut != nil {
             row(T("Длительность хода")) {
                 Slider(value: Binding(get: { c.animDur ?? 0.6 }, set: { v in m.editSelected { $0.animDur = abs(v - 0.6) < 0.02 ? nil : v } }), in: 0.2...2)
-                Text(String(format: "%.1f", c.animDur ?? 0.6)).monospacedDigit().font(.caption).frame(width: 28)
+                Text(String(format: "%.1f", c.animDur ?? 0.6)).monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                Color.clear.frame(width: 16, height: 1)
             }
         }
     }
@@ -3205,9 +3237,9 @@ struct MontageInspector: View {
             })
         return row(title) {
             Slider(value: value, in: -1...1)
-            Text("\(Int((value.wrappedValue * 100).rounded()))%").monospacedDigit().font(.caption).frame(width: 44, alignment: .trailing)
+            Text("\(Int((value.wrappedValue * 100).rounded()))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
             Button { value.wrappedValue = 0 } label: { Image(systemName: "arrow.counterclockwise") }
-                .buttonStyle(.plain).foregroundColor(.secondary).help(T("По центру"))
+                .buttonStyle(.plain).frame(width: 16).foregroundColor(.secondary).help(T("По центру"))
         }
     }
 
@@ -3217,44 +3249,17 @@ struct MontageInspector: View {
             set: { v in m.editSelected { $0[keyPath: kp] = abs(v) < 0.05 ? nil : v } })
         return row(title) {
             Slider(value: b, in: -15...15)
-            Text(String(format: "%+.0f дБ", b.wrappedValue)).monospacedDigit().font(.caption).frame(width: 52, alignment: .trailing)
+            Text(String(format: "%+.0f дБ", b.wrappedValue)).monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
             Button { b.wrappedValue = 0 } label: { Image(systemName: "arrow.counterclockwise") }
-                .buttonStyle(.plain).foregroundColor(.secondary).help(T("Сбросить"))
+                .buttonStyle(.plain).frame(width: 16).foregroundColor(.secondary).help(T("Сбросить"))
         }
     }
 
-    // MARK: Обработка голоса
+    // MARK: Звук: очистка, тембр, динамика, эффекты
 
     private func voiceSet(_ f: @escaping (inout MVoice) -> Void) {
         m.editSelected { var v = $0.voice ?? MVoice(); f(&v); $0.voice = v.isActive ? v : nil }
     }
-
-    @ViewBuilder
-    private func voiceRows(_ c: MClip) -> some View {
-        let cur = (m.project.clips.first(where: { $0.id == c.id }) ?? c).voice ?? MVoice()
-        row(T("Голос")) {
-            Menu {
-                Button(T("Выключить")) { voiceSet { $0 = MVoice() } }
-                Button(T("Чистый голос (шумодав, срез низких, мягкий компрессор)")) { voiceSet { $0 = MVoice(noise: 2, comp: 1, lowCut: true) } }
-                Button(T("Радио (сильнее сжатие)")) { voiceSet { $0 = MVoice(noise: 2, comp: 3, lowCut: true) } }
-            } label: { Text(cur.isActive ? T("Включена") : T("Готовые…")) }
-                .menuStyle(.borderlessButton).fixedSize()
-                .help(T("Обработка голоса: убирает шум и гул, выравнивает громкость. Работает в просмотре и в готовом файле."))
-        }
-        row(T("Шумодав")) {
-            Picker("", selection: Binding(get: { cur.noise }, set: { v in voiceSet { $0.noise = v } })) {
-                Text(T("Нет")).tag(0); Text(T("Слабый")).tag(1); Text(T("Средний")).tag(2); Text(T("Сильный")).tag(3)
-            }.labelsHidden().fixedSize()
-        }
-        row(T("Компрессор")) {
-            Picker("", selection: Binding(get: { cur.comp }, set: { v in voiceSet { $0.comp = v } })) {
-                Text(T("Нет")).tag(0); Text(T("Мягкий")).tag(1); Text(T("Средний")).tag(2); Text(T("Сильный")).tag(3)
-            }.labelsHidden().fixedSize()
-        }
-        row("") { Toggle(T("Срез низких (гул, вздохи)"), isOn: Binding(get: { cur.lowCut }, set: { v in voiceSet { $0.lowCut = v } })).toggleStyle(.checkbox) }
-    }
-
-    // MARK: Эквалайзер по полосам и звуковые эффекты
 
     private func fxSet(_ f: @escaping (inout MAudioFx) -> Void) {
         m.editSelected { var x = $0.fx ?? MAudioFx(); f(&x); $0.fx = x.isActive ? x : nil }
@@ -3265,7 +3270,8 @@ struct MontageInspector: View {
             .replacingOccurrences(of: "дБ", with: T("дБ")).replacingOccurrences(of: "мс", with: T("мс"))
         return row(title) {
             Slider(value: Binding(get: { value }, set: { set($0) }), in: range)
-            Text(t).monospacedDigit().font(.caption).frame(width: 62, alignment: .trailing)
+            Text(t).monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+            Color.clear.frame(width: 16, height: 1)
         }
     }
 
@@ -3273,26 +3279,90 @@ struct MontageInspector: View {
         fxSliderT(title, value, range, String(format: fmt, value), set)
     }
 
+    @State private var noisePick: Int?
+
+    private func subhead(_ t: String) -> some View {
+        Text(t).font(.caption.weight(.semibold)).foregroundColor(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+    }
+
+    /// Одно изменение голоса и эффектов сразу: одна запись в истории отмены
+    private func soundSet(_ f: @escaping (inout MVoice, inout MAudioFx) -> Void) {
+        m.editSelected {
+            var v = $0.voice ?? MVoice(), x = $0.fx ?? MAudioFx()
+            f(&v, &x)
+            $0.voice = v.isActive ? v : nil
+            $0.fx = x.isActive ? x : nil
+        }
+    }
+
     @ViewBuilder
-    private func fxRows(_ c: MClip) -> some View {
-        let cur = (m.project.clips.first(where: { $0.id == c.id }) ?? c).fx ?? MAudioFx()
-        Divider()
-        row(T("Эффекты звука")) {
+    private func soundRows(_ c: MClip) -> some View {
+        let cl = m.project.clips.first(where: { $0.id == c.id }) ?? c
+        let vc = cl.voice ?? MVoice(), cur = cl.fx ?? MAudioFx()
+        // способы убрать шум собраны в один список: быстрые уровни, точная настройка и вычитание по образцу
+        let mode = cur.profile != nil ? 5 : (cur.nr != nil ? 4 : (noisePick == 5 ? 5 : vc.noise))
+
+        row(T("Готовые")) {
             Menu {
-                Button(T("Выключить всё")) { fxSet { $0 = MAudioFx() } }
-                Button(T("Добавить полосу эквалайзера")) { fxSet { if $0.bands.count < 6 { $0.bands.append(MEQBand()) } } }
+                Button(T("Выключить всё")) { soundSet { v, x in v = MVoice(); x = MAudioFx() } }
+                Divider()
+                Button(T("Чистый голос (шумодав, срез низких, мягкий компрессор)")) { soundSet { v, _ in v = MVoice(noise: 2, comp: 1, lowCut: true) } }
+                Button(T("Радио (сильнее сжатие)")) { soundSet { v, _ in v = MVoice(noise: 2, comp: 3, lowCut: true) } }
+                Divider()
                 Button(T("Голос: тепло и чёткость")) {
-                    fxSet { $0.bands = [MEQBand(f: 120, g: 2.5, q: 0.9), MEQBand(f: 3200, g: 3, q: 1.0), MEQBand(f: 9000, g: 1.5, q: 0.8)] }
+                    soundSet { _, x in x.bands = [MEQBand(f: 120, g: 2.5, q: 0.9), MEQBand(f: 3200, g: 3, q: 1.0), MEQBand(f: 9000, g: 1.5, q: 0.8)] }
                 }
                 Button(T("Телефон")) {
-                    fxSet { $0.bands = [MEQBand(f: 300, g: -9, q: 0.5), MEQBand(f: 1800, g: 5, q: 0.8), MEQBand(f: 5000, g: -10, q: 0.5)] }
+                    soundSet { _, x in x.bands = [MEQBand(f: 300, g: -9, q: 0.5), MEQBand(f: 1800, g: 5, q: 0.8), MEQBand(f: 5000, g: -10, q: 0.5)] }
                 }
                 Button(T("Убрать гул и бубнение")) {
-                    fxSet { $0.bands = [MEQBand(f: 100, g: -6, q: 1.2), MEQBand(f: 350, g: -3, q: 1.0)] }
+                    soundSet { _, x in x.bands = [MEQBand(f: 100, g: -6, q: 1.2), MEQBand(f: 350, g: -3, q: 1.0)] }
                 }
-            } label: { Text(cur.isActive ? T("Включены") : T("Готовые…")) }
+            } label: { Text(vc.isActive || cur.isActive ? T("Включены") : T("Выбрать…")) }
                 .menuStyle(.borderlessButton).fixedSize()
-                .help(T("Эквалайзер по полосам, шумоподавление, эхо, реверберация и ограничитель. Работают в просмотре и в готовом файле."))
+                .help(T("Готовые настройки звука: обработка голоса и эквалайзер. Работают в просмотре и в готовом файле."))
+        }
+
+        subhead(T("Очистка"))
+        row(T("Шум")) {
+            Picker("", selection: Binding(get: { mode }, set: { v in
+                noisePick = v == 5 ? 5 : nil
+                soundSet { vo, x in
+                    vo.noise = (1...3).contains(v) ? v : 0
+                    x.nr = v == 4 ? (x.nr ?? 15) : nil
+                    if v != 5 { x.profile = nil }
+                }
+            })) {
+                Text(T("Нет")).tag(0); Text(T("Слабый")).tag(1); Text(T("Средний")).tag(2); Text(T("Сильный")).tag(3)
+                Text(T("Точная настройка")).tag(4); Text(T("По образцу")).tag(5)
+            }.labelsHidden().fixedSize()
+        }
+        if mode == 4, let nr = cur.nr {
+            fxSlider(T("Сила"), nr, 1...40, "%.0f дБ") { v in fxSet { $0.nr = v } }
+            fxSlider(T("Уровень шума"), cur.nf, -80...(-20), "%.0f дБ") { v in fxSet { $0.nf = v } }
+        }
+        if mode == 5 {
+            row(T("Образец")) {
+                Menu {
+                    Button(T("Между метками «вход» и «выход»")) { m.captureNoise(c.id, kind: 0) }
+                    Button(T("Первая секунда клипа")) { m.captureNoise(c.id, kind: 1) }
+                    Button(T("Секунда от маркера")) { m.captureNoise(c.id, kind: 2) }
+                } label: { Text(cur.profile != nil ? T("Образец взят") : T("Взять образец…")) }
+                    .menuStyle(.borderlessButton).fixedSize()
+                    .help(T("Выделите участок, где слышен только шум (комната, гул, шипение), и программа вычтет именно этот шум из всего клипа"))
+            }
+            if cur.profile != nil {
+                fxSlider(T("Сила"), cur.profileAmount, 0...1, "%.2f") { v in fxSet { $0.profileAmount = v } }
+            }
+        }
+        row("") { Toggle(T("Срез низких (гул, вздохи)"), isOn: Binding(get: { vc.lowCut }, set: { v in voiceSet { $0.lowCut = v } })).toggleStyle(.checkbox) }
+
+        subhead(T("Тембр"))
+        Group {
+            eqRow(c, T("Низкие"), \.eqLow).disabled(c.animEqL)
+            eqRow(c, T("Средние"), \.eqMid).disabled(c.animEqM)
+            eqRow(c, T("Высокие"), \.eqHigh).disabled(c.animEqH)
         }
         ForEach(Array(cur.bands.enumerated()), id: \.element.id) { i, b in
             VStack(alignment: .leading, spacing: 2) {
@@ -3307,32 +3377,24 @@ struct MontageInspector: View {
                 fxSlider(T("Добротность"), b.q, 0.2...8, "%.1f") { v in fxSet { if i < $0.bands.count { $0.bands[i].q = v } } }
             }
         }
-        if cur.bands.isEmpty {
-            row("") { Button(T("Добавить полосу эквалайзера")) { fxSet { $0.bands.append(MEQBand()) } }.controlSize(.small) }
+        if cur.bands.count < 6 {
+            row("") { Button(T("Добавить полосу эквалайзера")) { fxSet { if $0.bands.count < 6 { $0.bands.append(MEQBand()) } } }.controlSize(.small) }
         }
-        row(T("Шумоподавление")) {
-            Toggle("", isOn: Binding(get: { cur.nr != nil }, set: { v in fxSet { $0.nr = v ? 15 : nil } })).toggleStyle(.checkbox).labelsHidden()
+
+        subhead(T("Динамика"))
+        row(T("Компрессор")) {
+            Picker("", selection: Binding(get: { vc.comp }, set: { v in voiceSet { $0.comp = v } })) {
+                Text(T("Нет")).tag(0); Text(T("Мягкий")).tag(1); Text(T("Средний")).tag(2); Text(T("Сильный")).tag(3)
+            }.labelsHidden().fixedSize()
         }
-        if let nr = cur.nr {
-            fxSlider(T("Сила"), nr, 1...40, "%.0f дБ") { v in fxSet { $0.nr = v } }
-            fxSlider(T("Уровень шума"), cur.nf, -80...(-20), "%.0f дБ") { v in fxSet { $0.nf = v } }
+        row(T("Ограничитель")) {
+            Toggle("", isOn: Binding(get: { cur.limit != nil }, set: { v in fxSet { $0.limit = v ? -3 : nil } })).toggleStyle(.checkbox).labelsHidden()
         }
-        row(T("Шум по образцу")) {
-            Menu {
-                Button(T("Между метками «вход» и «выход»")) { m.captureNoise(c.id, kind: 0) }
-                Button(T("Первая секунда клипа")) { m.captureNoise(c.id, kind: 1) }
-                Button(T("Секунда от маркера")) { m.captureNoise(c.id, kind: 2) }
-                if cur.profile != nil {
-                    Divider()
-                    Button(T("Убрать образец")) { fxSet { $0.profile = nil } }
-                }
-            } label: { Text(cur.profile != nil ? T("Образец взят") : T("Взять образец…")) }
-                .menuStyle(.borderlessButton).fixedSize()
-                .help(T("Выделите участок, где слышен только шум (комната, гул, шипение), и программа вычтет именно этот шум из всего клипа"))
+        if let l = cur.limit {
+            fxSlider(T("Потолок"), l, -24...0, "%.1f дБ") { v in fxSet { $0.limit = v } }
         }
-        if cur.profile != nil {
-            fxSlider(T("Сила"), cur.profileAmount, 0...1, "%.2f") { v in fxSet { $0.profileAmount = v } }
-        }
+
+        subhead(T("Эффекты"))
         row(T("Эхо")) {
             Toggle("", isOn: Binding(get: { cur.echoMs != nil }, set: { v in fxSet { $0.echoMs = v ? 300 : nil } })).toggleStyle(.checkbox).labelsHidden()
         }
@@ -3347,12 +3409,6 @@ struct MontageInspector: View {
         }
         if cur.reverb > 0 {
             fxSlider(T("Сила"), cur.reverbMix, 0.05...1, "%.2f") { v in fxSet { $0.reverbMix = v } }
-        }
-        row(T("Ограничитель")) {
-            Toggle("", isOn: Binding(get: { cur.limit != nil }, set: { v in fxSet { $0.limit = v ? -3 : nil } })).toggleStyle(.checkbox).labelsHidden()
-        }
-        if let l = cur.limit {
-            fxSlider(T("Потолок"), l, -24...0, "%.1f дБ") { v in fxSet { $0.limit = v } }
         }
     }
 
@@ -3385,9 +3441,9 @@ struct MontageInspector: View {
         let v = b.wrappedValue
         return keyBlock(title) {
             Slider(value: b, in: range)
-            Text(pct ? "\(Int((v * 100).rounded()))%" : String(format: "%.1f", v)).monospacedDigit().font(.caption).frame(width: 44, alignment: .trailing)
+            Text(pct ? "\(Int((v * 100).rounded()))%" : String(format: "%.1f", v)).monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
             Button { b.wrappedValue = def } label: { Image(systemName: "arrow.counterclockwise") }
-                .buttonStyle(.plain).foregroundColor(.secondary).help(T("Сбросить"))
+                .buttonStyle(.plain).frame(width: 16).foregroundColor(.secondary).help(T("Сбросить"))
         }
         .help(help)
     }
@@ -3484,9 +3540,9 @@ struct MontageInspector: View {
         let text = pct ? "\(Int((v * 100).rounded()))%" : String(format: "%.1f", v) + unit
         return row(title) {
             Slider(value: b, in: range)
-            Text(text).monospacedDigit().font(.caption).frame(width: 44, alignment: .trailing)
+            Text(text).monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
             Button { b.wrappedValue = def } label: { Image(systemName: "arrow.counterclockwise") }
-                .buttonStyle(.plain).foregroundColor(.secondary).help(T("Сбросить"))
+                .buttonStyle(.plain).frame(width: 16).foregroundColor(.secondary).help(T("Сбросить"))
         }
     }
 
@@ -3496,13 +3552,14 @@ struct MontageInspector: View {
             set: { v in m.editSelected { m.editCrop(&$0) { $0[keyPath: kp] = v } } })
         return row(title) {
             Slider(value: b, in: 0...0.8)
-            Text("\(Int(b.wrappedValue * 100))%").monospacedDigit().font(.caption).frame(width: 40, alignment: .trailing)
+            Text("\(Int(b.wrappedValue * 100))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+            Color.clear.frame(width: 16, height: 1)
         }
     }
 
     private func row<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
         HStack(alignment: .center, spacing: 8) {
-            Text(title).frame(width: 82, alignment: .trailing).foregroundColor(.secondary).font(.callout)
+            Text(title).lineLimit(2).minimumScaleFactor(0.85).fixedSize(horizontal: false, vertical: true).frame(width: 82, alignment: .trailing).foregroundColor(.secondary).font(.callout)
             content()
             Spacer(minLength: 0)
         }
@@ -3704,20 +3761,25 @@ struct MontageInspector: View {
                 }
                 row(T("Размер")) {
                     Slider(value: Binding(get: { st.size }, set: { v in m.editSelected { m.applyTitleState(&$0, size: v) } }), in: 0.03...0.25)
+                    Text("\(Int((st.size * 100).rounded()))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                    Color.clear.frame(width: 16, height: 1)
                 }
                 row(T("По горизонтали")) {
                     Slider(value: Binding(get: { (st.fx - 0.5) * 2 },
                                           set: { v in m.editSelected { m.applyTitleState(&$0, fx: 0.5 + (abs(v) < 0.03 ? 0 : v) / 2) } }), in: -1...1)
-                    Text("\(Int(((st.fx - 0.5) * 200).rounded()))%").monospacedDigit().font(.caption).frame(width: 44, alignment: .trailing)
+                    Text("\(Int(((st.fx - 0.5) * 200).rounded()))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                    Color.clear.frame(width: 16, height: 1)
                 }
                 row(T("По вертикали")) {
                     Slider(value: Binding(get: { (st.fy - 0.5) * 2 },
                                           set: { v in m.editSelected { m.applyTitleState(&$0, fy: 0.5 + (abs(v) < 0.03 ? 0 : v) / 2) } }), in: -1...1)
-                    Text("\(Int(((st.fy - 0.5) * 200).rounded()))%").monospacedDigit().font(.caption).frame(width: 44, alignment: .trailing)
+                    Text("\(Int(((st.fy - 0.5) * 200).rounded()))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                    Color.clear.frame(width: 16, height: 1)
                 }
                 row(T("Поворот")) {
                     Slider(value: Binding(get: { m.angleAt(c) }, set: { v in m.setAngle(c.id, abs(v) < 1.5 ? 0 : v.rounded()) }), in: -180...180)
-                    Text("\(Int(m.angleAt(c).rounded()))°").monospacedDigit().font(.caption).frame(width: 44, alignment: .trailing)
+                    Text("\(Int(m.angleAt(c).rounded()))°").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                    Color.clear.frame(width: 16, height: 1)
                 }
                 row(T("Место")) {
                     PosGrid(value: Binding(get: { min(2, Int((st.fx * 2).rounded())) + 3 * min(2, Int((st.fy * 2).rounded())) },
@@ -3728,6 +3790,20 @@ struct MontageInspector: View {
         }
 
         if !sel.allSatisfy({ $0.kind == .title }) { timingRows(c, sel) }
+        soundSection(c, sel)
+        if sel.allSatisfy({ $0.kind == .audio }) { keyframeSection(c) }
+
+        if sel.allSatisfy({ $0.kind == .video || $0.kind == .image }) {
+            frameSection(c, sel)
+            transitionSection(c, sel)
+            colorSection(c, sel)
+            keyframeSection(c)
+            keyingSection(c)
+        }
+    }
+
+    @ViewBuilder
+    private func soundSection(_ c: MClip, _ sel: [MClip]) -> some View {
         if sel.allSatisfy({ ($0.kind == .video && $0.hasAudio) || $0.kind == .audio }) {
             sectionHeader("sound", T("Звук"))
         }
@@ -3737,7 +3813,8 @@ struct MontageInspector: View {
         if isOpen("sound"), sel.allSatisfy({ ($0.kind == .video && $0.hasAudio) || $0.kind == .audio }) {
             row(T("Громкость")) {
                 Slider(value: Binding(get: { c.volume }, set: { v in bind(c, \.volume).wrappedValue = v < 0.03 ? 0 : v }), in: 0...2)
-                Text("\(Int(c.volume * 100))%").monospacedDigit().font(.caption).frame(width: 40, alignment: .trailing)
+                Text("\(Int(c.volume * 100))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                Color.clear.frame(width: 16, height: 1)
             }
             .disabled(c.animVol)
             row(T("Панорама")) {
@@ -3746,28 +3823,18 @@ struct MontageInspector: View {
                     set: { v in m.editSelected { $0.pan = abs(v) < 0.04 ? nil : v } })
                 Slider(value: pb, in: -1...1)
                 Text(abs(pb.wrappedValue) < 0.04 ? T("центр") : (pb.wrappedValue < 0 ? "Л" : "П") + " \(Int(abs(pb.wrappedValue) * 100))%")
-                    .monospacedDigit().font(.caption).frame(width: 52, alignment: .trailing)
+                    .monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                 Button { pb.wrappedValue = 0 } label: { Image(systemName: "arrow.counterclockwise") }
-                    .buttonStyle(.plain).foregroundColor(.secondary).help(T("Сбросить"))
+                    .buttonStyle(.plain).frame(width: 16).foregroundColor(.secondary).help(T("Сбросить"))
             }
         }
         if isOpen("sound"), sel.allSatisfy({ ($0.kind == .video && $0.hasAudio) || $0.kind == .audio }) {
-            voiceRows(c)
+            soundRows(c).disabled(sel.contains { $0.kind == .video && $0.muted })
         }
-        if isOpen("sound"), sel.allSatisfy({ ($0.kind == .video && $0.hasAudio) || $0.kind == .audio }) {
-            Group {
-                eqRow(c, T("Низкие"), \.eqLow).disabled(c.animEqL)
-                eqRow(c, T("Средние"), \.eqMid).disabled(c.animEqM)
-                eqRow(c, T("Высокие"), \.eqHigh).disabled(c.animEqH)
-            }
-            .disabled(sel.contains { $0.kind == .video && $0.muted })
-        }
-        if isOpen("sound"), sel.allSatisfy({ ($0.kind == .video && $0.hasAudio) || $0.kind == .audio }) {
-            fxRows(c).disabled(sel.contains { $0.kind == .video && $0.muted })
-        }
-        if sel.allSatisfy({ $0.kind == .audio }) { keyframeSection(c) }
+    }
 
-        if sel.allSatisfy({ $0.kind == .video || $0.kind == .image }) {
+    @ViewBuilder
+    private func frameSection(_ c: MClip, _ sel: [MClip]) -> some View {
             Divider()
             sectionHeader("frame", T("Размер и место"))
             if isOpen("frame") {
@@ -3801,9 +3868,9 @@ struct MontageInspector: View {
                     })
                 let pct = Int(((m.project.clips.first(where: { $0.id == c.id }).map { m.sizeFactor($0) } ?? 1) * 100).rounded())
                 Slider(value: pos, in: 0...1)
-                Text("\(pct)%").monospacedDigit().font(.caption).frame(width: 44, alignment: .trailing)
+                Text("\(pct)%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                 Button { m.setSizeFactor(c.id, 1) } label: { Image(systemName: "arrow.counterclockwise") }
-                    .buttonStyle(.plain).foregroundColor(.secondary).help(T("Вписать в кадр (100%)"))
+                    .buttonStyle(.plain).frame(width: 16).foregroundColor(.secondary).help(T("Вписать в кадр (100%)"))
             }
             if m.centerOffset(c) != nil {
                 offsetRow(c, T("По горизонтали"), horizontal: true)
@@ -3813,7 +3880,8 @@ struct MontageInspector: View {
                 row(T("Поворот")) {
                     Slider(value: Binding(get: { m.project.clips.first(where: { $0.id == c.id }).map { m.angleAt($0) } ?? 0 },
                                           set: { v in m.setAngle(c.id, abs(v) < 1.5 ? 0 : v.rounded()) }), in: -180...180)
-                    Text("\(Int(m.angleAt(c).rounded()))°").monospacedDigit().font(.caption).frame(width: 44, alignment: .trailing)
+                    Text("\(Int(m.angleAt(c).rounded()))°").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                    Color.clear.frame(width: 16, height: 1)
                 }
             }
             if c.scale < 0.999 {
@@ -3837,6 +3905,10 @@ struct MontageInspector: View {
                 Button(T("Сбросить")) { m.editSelected { m.resetCrop(&$0) } }
             }
             }
+    }
+
+    @ViewBuilder
+    private func transitionSection(_ c: MClip, _ sel: [MClip]) -> some View {
             Divider()
             sectionHeader("transition", T("Переход"))
             if isOpen("transition") {
@@ -3850,7 +3922,8 @@ struct MontageInspector: View {
                 row(T("Длительность")) {
                     Slider(value: Binding(get: { m.project.clips.first(where: { $0.id == c.id })?.transitionDur ?? 0.6 },
                                           set: { v in m.setTransitionDur(v) }), in: 0.2...3)
-                    Text(String(format: "%.1f", c.transitionDur ?? 0.6)).monospacedDigit().font(.caption).frame(width: 28)
+                    Text(String(format: "%.1f", c.transitionDur ?? 0.6)).monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                    Color.clear.frame(width: 16, height: 1)
                 }
                 Text(T("Переход идёт по нахлёсту с предыдущим клипом — на этой или на другой дорожке (клип начинается поверх другого и тот кончается внутри него). Без нахлёста переход идёт поверх того, что лежит ниже, или поверх чёрного."))
                     .font(.caption).foregroundColor(.secondary)
@@ -3869,16 +3942,12 @@ struct MontageInspector: View {
                 }
             }
             }
+    }
+
+    @ViewBuilder
+    private func colorSection(_ c: MClip, _ sel: [MClip]) -> some View {
             Divider()
             collapsible("color", T("Цвет и изображение")) {
-            row(T("Прозрачность")) {
-                let b = Binding<Double>(get: { 1 - (m.project.clips.first(where: { $0.id == c.id })?.opacity ?? 1) },
-                                        set: { v in m.editSelected { $0.opacity = v < 0.01 ? nil : 1 - v } })
-                Slider(value: b, in: 0...1)
-                Text("\(Int((b.wrappedValue * 100).rounded()))%").monospacedDigit().font(.caption).frame(width: 44, alignment: .trailing)
-                Button { b.wrappedValue = 0 } label: { Image(systemName: "arrow.counterclockwise") }
-                    .buttonStyle(.plain).foregroundColor(.secondary).help(T("Сбросить"))
-            }.disabled(c.animOpa)
             if c.kind == .video || c.kind == .image {
                 row(T("Наложение")) {
                     Picker("", selection: Binding<String>(get: { m.project.clips.first(where: { $0.id == c.id })?.blendMode ?? "" },
@@ -3891,6 +3960,14 @@ struct MontageInspector: View {
                     .help((MBlend(rawValue: c.blendMode ?? "")?.help) ?? T("Как слой ложится на всё, что под ним: обычно (по прозрачности) или смешиванием цветов — умножение, экран, перекрытие и другие. Видно, когда под клипом на нижней дорожке что-то лежит."))
                 }
             }
+            row(T("Прозрачность")) {
+                let b = Binding<Double>(get: { 1 - (m.project.clips.first(where: { $0.id == c.id })?.opacity ?? 1) },
+                                        set: { v in m.editSelected { $0.opacity = v < 0.01 ? nil : 1 - v } })
+                Slider(value: b, in: 0...1)
+                Text("\(Int((b.wrappedValue * 100).rounded()))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                Button { b.wrappedValue = 0 } label: { Image(systemName: "arrow.counterclockwise") }
+                    .buttonStyle(.plain).frame(width: 16).foregroundColor(.secondary).help(T("Сбросить"))
+            }.disabled(c.animOpa)
             colorRow(c, T("Яркость"), \.brightness, -1...1, 0, pct: true).disabled(c.animBri)
             colorRow(c, T("Контраст"), \.contrast, 0.2...2, 1, pct: true).disabled(c.animCon)
             colorRow(c, T("Цветность"), \.saturation, 0...3, 1, pct: true).disabled(c.animSat)
@@ -3906,9 +3983,6 @@ struct MontageInspector: View {
                 Button(T("Сбросить цвет")) { m.editSelected { $0.color = nil } }
             }
             }
-            keyframeSection(c)
-            keyingSection(c)
-        }
     }
 }
 

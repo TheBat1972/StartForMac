@@ -1,5 +1,35 @@
 # Что нового / What's new
 
+### Версия 17.1
+
+**Добавлено**
+
+- «Значки» (меню «Титры» → «Значки…»): окно со знаками дорожного движения, предупреждающими, запрещающими и предписывающими знаками, знаками эвакуации и пожарной безопасности (огнетушитель, датчик дыма), медицинскими значками (змея Асклепия, аптечный крест), символами, погодой, транспортом, связью и бытом, около 450 штук (из них 250 смайликов-эмодзи) на прозрачном фоне и в общепринятых цветах. Есть поиск и разделы, значок можно перекрасить в свой цвет, задать размер и длительность до добавления. На монтажный стол значок встаёт как простой титр (точно куда бросили или на место указателя) обычной картинкой; размер и длительность меняются, как у любого клипа. У смайликов с руками выбирается оттенок кожи. Правая кнопка по значку — «Сохранить как PNG…» (1024 × 1024, прозрачный фон, в выбранном цвете).
+
+**Изменено**
+
+- Звук в свойствах клипа разложен по смыслу: «Готовые» (голос и эквалайзер в одном меню), «Очистка» (один список «Шум»: слабый, средний, сильный, точная настройка или по образцу, и срез низких), «Тембр» (низкие, средние, высокие и полосы эквалайзера), «Динамика» (компрессор, ограничитель), «Эффекты» (эхо, реверберация). Раньше шумоподавление было в трёх местах.
+- Свойства клипа, «Цвет и изображение»: режим наложения стоит первым, а «Прозрачность» идёт вместе с остальными ползунками.
+- Свойства клипа: во всех разделах движки выровнены — одинаковая ширина подписей, значений и кнопок сброса, длинные значения не переносятся и не раздвигают строку.
+
+**Исправлено**
+
+
+### Version 17.1
+
+**Added**
+
+- “Icons” (Titles menu → “Icons…”): a window with road signs, warning, prohibition and mandatory signs, evacuation and fire-safety signs (fire extinguisher, smoke detector), medical icons (rod of Asclepius, pharmacy cross), symbols, weather, transport, communication and daily-life icons, about 450 in total, 250 of them emoji, on a transparent background and in their conventional colours. It has search and categories; an icon can be recoloured, and its size and duration set before adding. On the timeline an icon lands like a plain title (exactly where dropped or at the marker) as an ordinary picture; size and duration change like for any clip. Emoji with hands have a skin tone choice. Right-click an icon → “Save as PNG…” (1024 × 1024, transparent background, in the chosen colour).
+
+**Changed**
+
+- Sound in the clip properties is laid out by purpose: “Presets” (voice and equalizer in one menu), “Cleanup” (one “Noise” list: light, medium, strong, fine tuning or from a sample, plus the low cut), “Tone” (low, mid, high and equalizer bands), “Dynamics” (compressor, limiter), “Effects” (echo, reverb). Noise reduction used to be in three places.
+- Clip properties, “Color and image”: the blend mode comes first, and “Opacity” sits with the other sliders.
+- Clip properties: sliders are aligned in every section — the same width for labels, values and reset buttons; long values no longer wrap or stretch the row.
+
+**Fixed**
+
+
 ### Версия 17.0
 
 **Добавлено**
