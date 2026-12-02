@@ -10,7 +10,7 @@ import SwiftUI
 
 enum MTitleCategory: String, CaseIterable, Identifiable {
     case cinema, modern, elegant, retro, art, broadcast, advanced, typo, atmos, design
-    case lowerClassic, lowerCreative, ticker, info, social, motionBars
+    case lowerClassic, lowerCreative, ticker, info, social, motionBars, plates, mine
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -30,6 +30,8 @@ enum MTitleCategory: String, CaseIterable, Identifiable {
         case .info: return T("Информационные плашки")
         case .social: return T("Для блогеров")
         case .motionBars: return T("Плашки с движением")
+        case .plates: return T("Графические вставки")
+        case .mine: return T("Мои титры")
         }
     }
 }
@@ -38,6 +40,7 @@ enum MTitleCategory: String, CaseIterable, Identifiable {
 enum MTitleScroll {
     case ticker(dir: Int, speed: Double)
     case credits
+    case crawl                   // наклонная уходящая вдаль строка (перспектива); движение считает рендер
 }
 
 enum MTitleAnim { case none, zoomSlow, rise, slide, slideR, pop, pulse, glitch, swing, wobble, recede, elastic, sway, orbit, fly }
@@ -82,6 +85,8 @@ struct MTitleTemplate: Identifiable {
     let subAnim: MTitleAnim
     let scroll: MTitleScroll?
     let bg: [String]
+    var extra: MTitleLayer? = nil      // третий текстовый слой (например, дата справа на подложке)
+    var plate: MTitlePlate? = nil      // графическая подложка под текстом
 
     var mainKeys: [MKey]? { mtKeys(anim, dur: dur, fx: main.fx, fy: main.fy, size: main.size) }
     var subKeys: [MKey]? { sub.flatMap { mtKeys(subAnim, dur: max(0.5, dur - subDelay), fx: $0.fx, fy: $0.fy, size: $0.size) } }
@@ -118,12 +123,30 @@ struct MTitleTemplate: Identifiable {
         var out: [MClip]
         if let sc = scroll, let plan = mtScrollPlan(sc, layer: main, text: mainText, frame: frame, dur: dur, margin: 24) {
             out = [build(main, plan.text, delay: 0, keys: plan.keys, fi: fadeIn, linear: true)]
+            if case .crawl = sc { out[0].crawl = true }
         } else {
             out = [build(main, mainText, delay: 0, keys: mainKeys, fi: fadeIn)]
         }
         if let s = sub {
             // пустой текст подзаголовка в шаблоне — повтор заголовка (например, «отражение»)
             out.append(build(s, mtExpand(subText ?? (s.text.isEmpty ? mainText : T(s.text))), delay: subDelay, keys: subKeys, fi: max(0.4, fadeIn * 0.8)))
+        }
+        if let e = extra {
+            out.append(build(e, mtExpand(T(e.text)), delay: subDelay, keys: nil, fi: max(0.4, fadeIn * 0.8)))
+        }
+        if let p = plate {
+            // подложка идёт последней: ей достаётся самая нижняя из занятых дорожек, текст ложится сверху
+            var c = MClip(kind: .title, track: 0)
+            c.name = name
+            c.text = " "
+            c.start = 0
+            c.outPoint = dur
+            c.fadeIn = fadeIn
+            c.fadeOut = fadeOut
+            c.plate = p.style.rawValue
+            c.plateW = p.w; c.plateH = p.h
+            c.tx = p.cx; c.ty = p.cy
+            out.append(c)
         }
         return out
     }
@@ -258,6 +281,8 @@ func mtScrollPlan(_ sc: MTitleScroll, layer: MTitleLayer, text: String, frame: C
         let a = MKey(t: 0, x: dir < 0 ? 0 : end, y: layer.fy)
         let b = MKey(t: dur, x: dir < 0 ? end : 0, y: layer.fy)
         return (full, [a, b])
+    case .crawl:
+        return (text, [])
     case .credits:
         let lines = text.components(separatedBy: "\n")
         let h = Double(f.ascender - f.descender + f.leading) * Double(lines.count)
@@ -293,11 +318,40 @@ enum MTitleTemplates {
     private static let script = ["Snell Roundhand", "Zapfino", "Brush Script MT", "Apple Chancery"]
     private static let mono = ["American Typewriter", "Courier New", "Menlo"]
 
+    // раскладка текста на подложках: положение задаётся от левого или правого края и верха строки в долях кадра
+    private static func pfy(_ top: Double, _ size: Double) -> Double {
+        let mg = 24.0 / 1080
+        return min(1, max(0, (top - mg) / max(0.05, 1 - 2 * mg - size * 1.25)))
+    }
+    private static func pfx(left: Double, size: Double, chars: Int) -> Double {
+        let mg = 24.0 / 1920
+        let tw = size * 0.5 * Double(chars) * 9.0 / 16
+        return min(1, max(0, (left - mg) / max(0.05, 1 - 2 * mg - tw)))
+    }
+    private static func pfr(right: Double, size: Double, chars: Int) -> Double {
+        pfx(left: right - size * 0.5 * Double(chars) * 9.0 / 16, size: size, chars: chars)
+    }
+    private static let marker = ["Marker Felt", "Chalkboard SE", "Bradley Hand", "Helvetica Neue"]
+    private static let plateBG = ["0x66727C", "0x1E2429"]
+
+    /// Подложка по центру с заголовком и подписью, рассчитанными на её высоту
+    private static func plateT(_ id: String, _ name: String, _ blurb: String, _ style: MPlateStyle, cx: Double = 0.5, cy: Double = 0.5, w: Double, h: Double,
+                               mainColor: String, subColor: String, fonts: [String], bold: Bool = true, italic: Bool = false) -> MTitleTemplate {
+        let ms = min(0.075, h * 0.36), ss = ms * 0.5
+        let top = cy - (ms * 1.25 + ss * 1.45) / 2
+        return t(id, .plates, name, blurb,
+                 mtl("ЗАГОЛОВОК", fonts, ms, mainColor, bold: bold, italic: italic, fx: 0.5, fy: pfy(top, ms), shadow: false),
+                 sub: mtl("Подзаголовок", fonts, ss, subColor, italic: italic, fx: 0.5, fy: pfy(top + ms * 1.3, ss), shadow: false),
+                 delay: 0.3, dur: 6, fi: 0.5, fo: 0.5, plate: MTitlePlate(style: style, cx: cx, cy: cy, w: w, h: h), bg: plateBG)
+    }
+
     private static func t(_ id: String, _ cat: MTitleCategory, _ name: String, _ blurb: String, _ main: MTitleLayer,
                           sub: MTitleLayer? = nil, delay: Double = 0.5, dur: Double = 5, fi: Double = 0.8, fo: Double = 0.8,
-                          anim: MTitleAnim = .none, subAnim: MTitleAnim = .none, scroll: MTitleScroll? = nil, bg: [String]) -> MTitleTemplate {
-        MTitleTemplate(id: id, cat: cat, name: name, blurb: blurb, main: main, sub: sub, subDelay: delay,
+                          anim: MTitleAnim = .none, subAnim: MTitleAnim = .none, scroll: MTitleScroll? = nil, extra: MTitleLayer? = nil, plate: MTitlePlate? = nil, bg: [String]) -> MTitleTemplate {
+        var tp = MTitleTemplate(id: id, cat: cat, name: name, blurb: blurb, main: main, sub: sub, subDelay: delay,
                        dur: dur, fadeIn: fi, fadeOut: fo, anim: anim, subAnim: subAnim, scroll: scroll, bg: bg)
+        tp.extra = extra; tp.plate = plate
+        return tp
     }
 
     static let all: [MTitleTemplate] = [
@@ -582,6 +636,9 @@ enum MTitleTemplates {
         t("social-scroll", .ticker, "SOCIAL SCROLL", "Хэштеги и объявления на фиолетовой полосе",
           mtl("#монтаж  #видео  #подписывайтесь  ·  @канал", sans, 0.045, "white", bold: true, fx: 0.5, fy: 0.935, shadow: false, box: "0x7B2FF7@0.92"),
           dur: 10, fi: 0.4, fo: 0.4, scroll: .ticker(dir: -1, speed: 1.0), bg: ["0x2A1050", "0x0A0418"]),
+        t("space-crawl", .ticker, "ДАВНЫМ-ДАВНО", "Наклонная строка, уходящая вдаль: жёлтый текст ползёт вверх в перспективе",
+          mtl("Эпизод I\nНАЧАЛО ПУТИ\n\nВ далёкой галактике\nмонтажёр дописывал\nпоследний титр.\n\nСобытия шли своим\nходом, а текст всё\nуходил вдаль,\nпока не растаял\nсреди звёзд.", ["Franklin Gothic Medium", "Helvetica Neue", "Arial"], 0.06, "0xFFD84A", bold: true, shadow: false),
+          dur: 24, fi: 0.5, fo: 0.5, scroll: .crawl, bg: ["0x000010", "0x000000"]),
         t("film-credits", .ticker, "FILM CREDITS", "Вертикальная прокрутка титров снизу вверх по центру",
           mtl("РЕЖИССЁР\nИмя Фамилия\n\nОПЕРАТОР\nИмя Фамилия\n\nМОНТАЖ\nИмя Фамилия\n\nМУЗЫКА\nИмя Фамилия", serif, 0.05, "white", fx: 0.5, fy: 0.5),
           dur: 12, fi: 0.01, fo: 0.01, scroll: .credits, bg: ["0x181818", "0x000000"]),
@@ -713,6 +770,65 @@ enum MTitleTemplates {
           mtl("НАЗВАНИЕ КОМПАНИИ", ["Optima", "Futura", "Helvetica Neue"], 0.06, "white", fy: 0.46),
           sub: mtl("Короткая подпись", sans, 0.03, "0xB8B8B8", fy: 0.56), delay: 0.6, dur: 5, fi: 1.2, fo: 1.0, anim: .zoomSlow,
           bg: ["0x1E2A33", "0x06090B"]),
+
+        // 17. Графические вставки: подложка и готовая раскладка текста на ней (заголовок, подпись слева и справа)
+        t("plate-paper", .plates, "РВАНАЯ БУМАГА", "Белая бумажная полоса: заголовок слева, подпись слева и дата справа",
+          mtl("Название сюжета", heavy, 0.075, "0x4A4A4A", bold: true, fx: pfx(left: 0.075, size: 0.075, chars: 15), fy: pfy(0.70, 0.075), align: 0, shadow: false),
+          sub: mtl("Подзаголовок", heavy, 0.045, "0xE2602F", fx: pfx(left: 0.075, size: 0.045, chars: 12), fy: pfy(0.815, 0.045), align: 0, shadow: false),
+          delay: 0.3, dur: 6, fi: 0.5, fo: 0.5,
+          extra: mtl("Съёмка 4 декабря 2015 г.", heavy, 0.045, "0xE2602F", fx: pfr(right: 0.93, size: 0.045, chars: 24), fy: pfy(0.815, 0.045), align: 2, shadow: false),
+          plate: MTitlePlate(style: .paper, cx: 0.5, cy: 0.80, w: 0.92, h: 0.27), bg: plateBG),
+        t("plate-kraft", .plates, "КРАФТОВЫЙ КАРТОН", "Коричневый картон по центру: заголовок и подпись под ним",
+          mtl("ЗАГОЛОВОК", serif, 0.08, "0x3B2A1A", bold: true, fx: 0.5, fy: pfy(0.395, 0.08), shadow: false),
+          sub: mtl("Подзаголовок", serif, 0.04, "0x6A3E18", italic: true, fx: 0.5, fy: pfy(0.54, 0.04), shadow: false),
+          delay: 0.3, dur: 6, fi: 0.5, fo: 0.5,
+          plate: MTitlePlate(style: .kraft, cx: 0.5, cy: 0.5, w: 0.66, h: 0.34), bg: plateBG),
+        t("plate-grid", .plates, "ЛИСТОК В КЛЕТКУ", "Тетрадный листок внизу слева: рукописный заголовок и красная пометка",
+          mtl("Заметка из поля", marker, 0.07, "0x1F3A8A", fx: pfx(left: 0.085, size: 0.07, chars: 15), fy: pfy(0.695, 0.07), align: 0, shadow: false),
+          sub: mtl("Проверено на месте", marker, 0.042, "0xC0392B", fx: pfx(left: 0.085, size: 0.042, chars: 18), fy: pfy(0.82, 0.042), align: 0, shadow: false),
+          delay: 0.3, dur: 6, fi: 0.5, fo: 0.5,
+          plate: MTitlePlate(style: .grid, cx: 0.30, cy: 0.80, w: 0.50, h: 0.28), bg: plateBG),
+        t("plate-tape", .plates, "МАЛЯРНАЯ ЛЕНТА", "Светлая лента с рваными концами и печатной строкой, как наклеенная надпись",
+          mtl("МЕСТО СЪЁМКИ", mono, 0.055, "0x2F2F2F", bold: true, fx: 0.5, fy: pfy(0.445, 0.055), shadow: false),
+          sub: mtl("Москва, 4 декабря", mono, 0.03, "0x5A5A5A", fx: 0.5, fy: pfy(0.545, 0.03), shadow: false),
+          delay: 0.3, dur: 6, fi: 0.5, fo: 0.5,
+          plate: MTitlePlate(style: .tape, cx: 0.5, cy: 0.5, w: 0.6, h: 0.20), bg: plateBG),
+        t("plate-brush", .plates, "МАЗОК КИСТИ", "Чёрный мазок кистью с сухими краями, белый заголовок и жёлтая подпись",
+          mtl("ЗАГОЛОВОК", heavy, 0.085, "white", bold: true, fx: 0.5, fy: pfy(0.415, 0.085), shadow: false),
+          sub: mtl("Подзаголовок", sans, 0.04, "0xFFD84A", bold: true, fx: 0.5, fy: pfy(0.56, 0.04), shadow: false),
+          delay: 0.3, dur: 6, fi: 0.5, fo: 0.5,
+          plate: MTitlePlate(style: .brush, cx: 0.5, cy: 0.5, w: 0.88, h: 0.26), bg: plateBG),
+        t("plate-marker", .plates, "МАРКЕР", "Жёлтое выделение маркером под одной строкой внизу слева",
+          mtl("Важное место кадра", sans, 0.06, "0x111111", bold: true, fx: pfx(left: 0.085, size: 0.06, chars: 18), fy: pfy(0.822, 0.06), align: 0, shadow: false),
+          dur: 5, fi: 0.4, fo: 0.4,
+          plate: MTitlePlate(style: .marker, cx: 0.36, cy: 0.86, w: 0.62, h: 0.12), bg: plateBG),
+        t("plate-glass", .plates, "СТЕКЛО", "Тёмная стеклянная плашка внизу слева: белый заголовок и серая строка",
+          mtl("Имя Фамилия", sans, 0.06, "white", bold: true, fx: pfx(left: 0.075, size: 0.06, chars: 12), fy: pfy(0.75, 0.06), align: 0, shadow: false),
+          sub: mtl("Должность, организация", sans, 0.034, "0xB8C4D0", fx: pfx(left: 0.075, size: 0.034, chars: 22), fy: pfy(0.85, 0.034), align: 0, shadow: false),
+          delay: 0.3, dur: 6, fi: 0.5, fo: 0.5,
+          plate: MTitlePlate(style: .glass, cx: 0.29, cy: 0.83, w: 0.50, h: 0.21), bg: plateBG),
+        t("plate-news", .plates, "НОВОСТНАЯ ПЛАШКА", "Тёмная плашка с красным акцентом на всю ширину: заголовок, строка и время справа",
+          mtl("Главная новость", sans, 0.055, "white", bold: true, fx: pfx(left: 0.085, size: 0.055, chars: 15), fy: pfy(0.815, 0.055), align: 0, shadow: false),
+          sub: mtl("Подробности сюжета в одной строке", sans, 0.03, "0xB8C4D0", fx: pfx(left: 0.085, size: 0.03, chars: 33), fy: pfy(0.895, 0.03), align: 0, shadow: false),
+          delay: 0.3, dur: 6, fi: 0.5, fo: 0.5,
+          extra: mtl("21:00", sans, 0.055, "0xE63946", bold: true, fx: pfr(right: 0.94, size: 0.055, chars: 5), fy: pfy(0.815, 0.055), align: 2, shadow: false),
+          plate: MTitlePlate(style: .accent, cx: 0.5, cy: 0.87, w: 0.94, h: 0.15), bg: plateBG),
+        plateT("plate-whitebrush", "БЕЛЫЙ МАЗОК", "Широкий мазок белой краски с сухими краями, тёмный заголовок", .whitebrush, w: 0.88, h: 0.26, mainColor: "0x161616", subColor: "0xC8102E", fonts: heavy),
+        plateT("plate-redstroke", "КРАСНЫЙ МАЗОК", "Красная экспрессивная полоса, белый заголовок", .redstroke, w: 0.88, h: 0.24, mainColor: "white", subColor: "0xFFE9E9", fonts: heavy),
+        plateT("plate-vintage", "СТАРАЯ БУМАГА", "Состаренная бумага с пятнами и тёмными краями", .vintage, w: 0.66, h: 0.34, mainColor: "0x4A2E12", subColor: "0x7A4E1F", fonts: serif, bold: false, italic: true),
+        plateT("plate-crumpled", "МЯТАЯ БУМАГА", "Мятая бумага со сгибами и объёмной фактурой", .crumpled, w: 0.70, h: 0.32, mainColor: "0x2A2A2A", subColor: "0x6B6B6B", fonts: sans),
+        plateT("plate-newspaper", "ГАЗЕТНАЯ ВЫРЕЗКА", "Серая газетная бумага с мелким набором и рваными краями", .newspaper, w: 0.72, h: 0.34, mainColor: "0x1A1A1A", subColor: "0x555555", fonts: serif),
+        plateT("plate-watercolor", "АКВАРЕЛЬ", "Полупрозрачная акварельная подложка с неровной заливкой", .watercolor, w: 0.80, h: 0.30, mainColor: "white", subColor: "0xEAF4FF", fonts: sans),
+        plateT("plate-geometric", "ГЕОМЕТРИЯ", "Тёмная плашка со срезанными углами и светлой окантовкой", .geometric, w: 0.72, h: 0.28, mainColor: "white", subColor: "0x9CC3E6", fonts: sans),
+        plateT("plate-diagonal", "ДИАГОНАЛЬНЫЙ СРЕЗ", "Наклонная тёмная плашка поверх красного слоя", .diagonal, w: 0.80, h: 0.26, mainColor: "white", subColor: "0xFFD84A", fonts: heavy),
+        plateT("plate-outline", "КОНТУРНАЯ РАМКА", "Двойная контурная рамка без заливки: видео остаётся видно", .outline, w: 0.70, h: 0.36, mainColor: "white", subColor: "0xE0E0E0", fonts: sans),
+        plateT("plate-strips", "СЛОИСТЫЕ ПОЛОСЫ", "Красная полоса с белой и тёмной полосками по краям", .strips, w: 0.84, h: 0.30, mainColor: "white", subColor: "0xFFE9E9", fonts: sans),
+        plateT("plate-film", "КИНОПЛЁНКА", "Тёмная лента с перфорацией и светлой рамкой кадра", .film, w: 0.86, h: 0.26, mainColor: "white", subColor: "0xB8B8B8", fonts: sans),
+        t("plate-custom", .plates, "СВОЯ КАРТИНКА", "Подложка из вашего PNG с прозрачным фоном: файл выбирается в панели свойств подложки",
+          mtl("ЗАГОЛОВОК", sans, 0.075, "white", bold: true, fx: 0.5, fy: pfy(0.435, 0.075), shadow: true),
+          sub: mtl("Подзаголовок", sans, 0.04, "white", fx: 0.5, fy: pfy(0.545, 0.04), shadow: true),
+          delay: 0.3, dur: 6, fi: 0.5, fo: 0.5,
+          plate: MTitlePlate(style: .custom, cx: 0.5, cy: 0.5, w: 0.7, h: 0.3), bg: plateBG),
     ]
 
     static let byID: [String: MTitleTemplate] = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
@@ -765,6 +881,7 @@ final class MontageTitleLibraryController: NSObject, NSWindowDelegate {
 struct MontageTitleLibraryView: View {
     @ObservedObject var m: MontageModel
     @ObservedObject private var st = MTitleLibraryState.shared
+    @ObservedObject private var mine = MyPlateStore.shared
     @State private var showCats = false
 
     private var list: [MTitleTemplate] { MTitleTemplates.all.filter { st.cat == nil || $0.cat == st.cat } }
@@ -793,7 +910,7 @@ struct MontageTitleLibraryView: View {
                 if showCats {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
                         chip(T("Все"), nil, MTitleTemplates.all.count)
-                        ForEach(MTitleCategory.allCases) { c in chip(c.title, c, MTitleTemplates.all.filter { $0.cat == c }.count) }
+                        ForEach(MTitleCategory.allCases) { c in chip(c.title, c, c == .mine ? mine.items.count : MTitleTemplates.all.filter { $0.cat == c }.count) }
                     }
                 }
                 VStack(spacing: 6) {
@@ -804,10 +921,22 @@ struct MontageTitleLibraryView: View {
             .padding(12)
             Divider()
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 200, maximum: 420), spacing: 14)], spacing: 14) {
-                    ForEach(list) { tpl in card(tpl) }
+                if st.cat == .mine {
+                    if mine.items.isEmpty {
+                        Text(T("Здесь будут ваши титры: выделите подложку на дорожке и нажмите «Сохранить в «Мои титры»…» в панели свойств."))
+                            .font(.caption).foregroundColor(.secondary).padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 200, maximum: 420), spacing: 14)], spacing: 14) {
+                            ForEach(mine.items) { it in userCard(it) }
+                        }
+                        .padding(14)
+                    }
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 200, maximum: 420), spacing: 14)], spacing: 14) {
+                        ForEach(list) { tpl in card(tpl) }
+                    }
+                    .padding(14)
                 }
-                .padding(14)
             }
             Divider()
             Text(T("Перетащите титр на дорожку монтажного стола или щёлкните по нему дважды: он встанет на место указателя. Над карточкой можно навести мышь — титр оживёт."))
@@ -835,6 +964,34 @@ struct MontageTitleLibraryView: View {
         .buttonStyle(.plain)
     }
 
+    private func userCard(_ it: MUserPlate) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            MUserPlateCard(item: it)
+                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.4)))
+            HStack {
+                Text(it.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                Spacer(minLength: 4)
+                Text(String(format: "%.0f ", it.dur) + T("с")).font(.caption).foregroundColor(.secondary)
+                Button { if mtConfirmDelete(it.name) { mine.remove(it.id) } } label: {
+                    Image(systemName: "trash").font(.system(size: 11)).foregroundColor(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(T("Удалить из «Моих титров»"))
+            }
+        }
+        .contentShape(Rectangle())
+        .onDrag { NSItemProvider(object: ("mplate:" + it.id) as NSString) }
+        .onTapGesture(count: 2) { m.addUserPlate(it) }
+        .contextMenu {
+            Button(T("Добавить на место указателя")) { m.addUserPlate(it) }
+            Button(T("Переименовать…")) { if let n = mtAskName(T("Название титра"), it.name) { mine.rename(it.id, to: n) } }
+            Button(T("Удалить из «Моих титров»")) { if mtConfirmDelete(it.name) { mine.remove(it.id) } }
+        }
+        .help(T("Перетащите на монтажный стол или щёлкните дважды"))
+    }
+
     private func card(_ tpl: MTitleTemplate) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             MTitleCardPreview(tpl: tpl)
@@ -842,7 +999,7 @@ struct MontageTitleLibraryView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.4)))
             HStack {
-                Text(tpl.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                Text(T(tpl.name)).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                 Spacer(minLength: 4)
                 Text(String(format: "%.0f ", tpl.dur) + T("с")).font(.caption).foregroundColor(.secondary)
             }
@@ -872,10 +1029,23 @@ struct MTitleCardPreview: View {
                     let plan = tpl.scroll.flatMap {
                         mtScrollPlan($0, layer: tpl.main, text: mtExpand(T(tpl.main.text)), frame: g.size, dur: tpl.dur, margin: Double(g.size.height) * 24 / 1080)
                     }
+                    if let p = tpl.plate {
+                        let fade = max(0, min(1, min(u / max(0.01, tpl.fadeIn), (tpl.dur - u) / max(0.01, tpl.fadeOut))))
+                        if let img = MPlateCache.image(p.style, w: max(32, Int(g.size.width * p.w * 2)), h: max(32, Int(g.size.height * p.h * 2))) {
+                            Image(nsImage: img).resizable()
+                                .frame(width: g.size.width * p.w, height: g.size.height * p.h)
+                                .position(x: g.size.width * p.cx, y: g.size.height * p.cy)
+                                .opacity(fade)
+                        }
+                    }
                     MTitleLayerView(layer: tpl.main, text: plan?.text ?? mtExpand(T(tpl.main.text)), keys: plan?.keys ?? tpl.mainKeys, ease: plan == nil,
                                     u: u, delay: 0, dur: tpl.dur, fi: tpl.fadeIn, fo: tpl.fadeOut, size: g.size)
                     if let s = tpl.sub {
                         MTitleLayerView(layer: s, text: mtExpand(s.text.isEmpty ? T(tpl.main.text) : T(s.text)), keys: tpl.subKeys, ease: true, u: u, delay: tpl.subDelay,
+                                        dur: tpl.dur, fi: max(0.4, tpl.fadeIn * 0.8), fo: tpl.fadeOut, size: g.size)
+                    }
+                    if let e = tpl.extra {
+                        MTitleLayerView(layer: e, text: mtExpand(T(e.text)), keys: nil, ease: true, u: u, delay: tpl.subDelay,
                                         dur: tpl.dur, fi: max(0.4, tpl.fadeIn * 0.8), fo: tpl.fadeOut, size: g.size)
                     }
                 }

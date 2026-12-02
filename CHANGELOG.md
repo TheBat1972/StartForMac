@@ -1,5 +1,37 @@
 # Что нового / What's new
 
+### Версия 17.1
+
+**Добавлено**
+
+### Version 17.1
+
+**Added**
+
+### Версия 17.0
+
+**Добавлено**
+
+- Титр «Давным-давно» в библиотеке художественных титров (бегущие строки): наклонная строка, уходящая вдаль в перспективе, как открывающий титр космической саги; вдали текст плавно растворяется.
+- Набор «Графические вставки» в библиотеке титров: 8 шаблонов с готовой подложкой и раскладкой текста (рваная бумага, крафт, листок в клетку, малярная лента, мазок кисти, маркер, стекло, новостная плашка). Подложка рисуется программно и стоит отдельным клипом под текстом.
+- Если для титра из библиотеки или обычного титра не хватает свободных дорожек видео, дорожка добавляется сама (до восьми), а не появляется сообщение об отказе.
+- В набор «Графические вставки» добавлено 11 подложек: белый и красный мазок, старая и мятая бумага, газетная вырезка, акварель, геометрическая плашка, диагональный срез, контурная рамка, слоистые полосы и киноплёнка.
+- Своя подложка: вид «Своя картинка» берёт ваш PNG с прозрачным фоном (или другую картинку), вписывает или растягивает его в рамку подложки; доступны окраска (тонировка — цвета и тени картинки сохраняются, или сплошная заливка силуэтом), тень по форме картинки, прозрачность, мягкость краёв и контур. Заготовка есть в наборе «Графические вставки».
+- Набор «Мои титры» в библиотеке титров: кнопка «Сохранить в «Мои титры»…» в панели свойств подложки сохраняет её вместе со связанным текстом; своя картинка копируется в папку программы. Из набора подложки добавляются перетаскиванием или двойным щелчком, их можно переименовать и удалить.
+- Подложку титра можно настроить в панели свойств: вид, цвет, прозрачность, неровность и мягкость краёв, тень, контур, размер и место.
+
+### Version 17.0
+
+**Added**
+
+- “Long ago” title in the title library (scrolling lines): a slanted crawl receding into the distance in perspective, like the opening crawl of a space saga; the text fades out in the distance.
+- “Graphic inserts” set in the title library: 8 templates with a ready-made backing and text layout (torn paper, kraft, grid notepaper, masking tape, brush stroke, highlighter, glass, news bar). The backing is drawn in code and sits as a separate clip under the text.
+- If a library title or a plain title lacks free video tracks, a track is added automatically (up to eight) instead of showing a refusal.
+- 11 more backings in the “Graphic inserts” set: white and red brush strokes, vintage and crumpled paper, newspaper clipping, watercolour, geometric bar, diagonal cut, outline frame, layered strips and film strip.
+- Own backing: the “Own picture” style takes your PNG with a transparent background (or another picture) and fits or stretches it into the backing frame; colouring (tone — the picture's colours and shadows stay, or solid silhouette fill), shadow following the picture shape, opacity, edge softness and outline all apply. A starter is in the “Graphic inserts” set.
+- “My titles” set in the title library: the “Save to My titles…” button in the backing properties saves it together with its linked text; your own picture is copied into the app's folder. Backings from the set are added by dragging or double-clicking, and can be renamed and deleted.
+- A title backing can be tuned in the properties panel: style, colour, opacity, edge roughness and softness, shadow, outline, size and position.
+
 ### Версия 16.0
 
 **Изменено**

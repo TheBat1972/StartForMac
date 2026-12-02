@@ -1950,6 +1950,17 @@ struct MontageDrop: DropDelegate {
         _ = p.loadObject(ofClass: NSString.self) { obj, _ in
             guard let s = obj as? NSString else { return }
             let str = s as String
+            if str.hasPrefix("mplate:") {
+                // подложка из «Моих титров»
+                DispatchQueue.main.async {
+                    guard let it = MyPlateStore.shared.items.first(where: { $0.id == String(str.dropFirst(7)) }) else { return }
+                    let row = min(max(Int((loc.y - rulerH) / rowH), 0), MTracks.count - 1)
+                    let t = max(0, Double(loc.x) / pps)
+                    let tr = MTracks.order[row]
+                    m.addUserPlate(it, at: t, track: MTracks.isVideo(tr) ? tr : nil)
+                }
+                return
+            }
             if str.hasPrefix("mtitle:") {
                 // художественный титр из окна библиотеки титров
                 DispatchQueue.main.async {
@@ -2861,6 +2872,95 @@ struct MontageInspector: View {
         }
     }
 
+    // MARK: подложка титра (графическая вставка)
+
+    private func plateSlider(_ title: String, _ value: Double, _ range: ClosedRange<Double>, _ set: @escaping (inout MClip, Double) -> Void) -> some View {
+        row(title) {
+            Slider(value: Binding(get: { value }, set: { v in m.editSelected { set(&$0, v) } }), in: range)
+            Text("\(Int((value * 100).rounded()))%").monospacedDigit().font(.caption).frame(width: 44, alignment: .trailing)
+        }
+    }
+
+    @ViewBuilder private func plateSection(_ c: MClip) -> some View {
+        let cur = m.project.clips.first(where: { $0.id == c.id }) ?? c
+        let st = MPlateStyle(rawValue: cur.plate ?? "") ?? .paper
+        let defHex = String(format: "0x%06X", st.defaultColor)
+        Divider()
+        sectionHeader("plate", T("Подложка"))
+        if isOpen("plate") {
+            row(T("Вид")) {
+                Picker("", selection: Binding<String>(get: { cur.plate ?? "" }, set: { v in m.editSelected { $0.plate = v } })) {
+                    ForEach(MPlateStyle.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                }
+                .labelsHidden()
+            }
+            if st == .custom {
+                row(T("Картинка")) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(cur.plateImage.map { ($0 as NSString).lastPathComponent } ?? T("не выбрана")).font(.caption).lineLimit(1).truncationMode(.middle)
+                        if let pth = cur.plateImage, !FileManager.default.fileExists(atPath: pth) {
+                            Label(T("Файл не найден"), systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundColor(.red)
+                        }
+                        Button(cur.plateImage == nil ? T("Выбрать файл…") : T("Заменить файл…")) {
+                            let pn = NSOpenPanel()
+                            pn.allowedContentTypes = [.image]
+                            pn.allowsMultipleSelection = false
+                            pn.message = T("Выберите картинку для подложки (лучше PNG с прозрачным фоном)")
+                            if pn.runModal() == .OK, let u = pn.url { m.editSelected { $0.plate = "custom"; $0.plateImage = u.path } }
+                        }
+                    }
+                }
+                row(T("Размер картинки")) {
+                    Toggle(T("Вписать с сохранением пропорций"), isOn: Binding(get: { cur.plateFit ?? true }, set: { v in m.editSelected { $0.plateFit = v ? nil : false } }))
+                }
+            }
+            row(st == .custom ? T("Окрасить") : T("Цвет")) {
+                ColorPicker("", selection: Binding(get: { Self.color(from: cur.plateColor ?? defHex) },
+                                                   set: { v in m.editSelected { $0.plateColor = Self.hex(v) } }), supportsOpacity: false)
+                    .labelsHidden()
+                Button(T("Родной")) { m.editSelected { $0.plateColor = nil } }.disabled(cur.plateColor == nil)
+            }
+            if st == .custom, cur.plateColor != nil {
+                row(T("Способ окраски")) {
+                    Picker("", selection: Binding<Bool>(get: { cur.plateSolid == true }, set: { v in m.editSelected { $0.plateSolid = v ? true : nil } })) {
+                        Text(T("Тонировка")).tag(false)
+                        Text(T("Заливка")).tag(true)
+                    }
+                    .pickerStyle(.segmented).labelsHidden()
+                    .help(T("Тонировка: цвет умножается на картинку, светлое становится цветным, тени и рисунок остаются. Заливка: вся форма картинки закрашивается одним цветом, как силуэт."))
+                }
+            }
+            plateSlider(T("Прозрачность"), cur.plateOpacity ?? 1, 0.05...1) { $0.plateOpacity = $1 >= 0.995 ? nil : $1 }
+            plateSlider(T("Неровность краёв"), (cur.plateRough ?? 1) / 2, 0...1) { $0.plateRough = $1 * 2 }
+            plateSlider(T("Мягкость краёв"), cur.plateFeather ?? 0, 0...1) { $0.plateFeather = $1 < 0.01 ? nil : $1 }
+            plateSlider(T("Тень"), (cur.plateShadow ?? 1) / 2, 0...1) { $0.plateShadow = $1 * 2 }
+            plateSlider(T("Контур"), (cur.plateBorder ?? 0) / 0.08, 0...1) { $0.plateBorder = $1 < 0.01 ? nil : $1 * 0.08 }
+            row(T("Цвет контура")) {
+                ColorPicker("", selection: Binding(get: { Self.color(from: cur.plateBorderColor ?? "0x000000") },
+                                                   set: { v in m.editSelected { $0.plateBorderColor = Self.hex(v) } }), supportsOpacity: false)
+                    .labelsHidden()
+            }
+        }
+        Divider()
+        sectionHeader("plateFrame", T("Размер и место подложки"))
+        if isOpen("plateFrame") {
+            plateSlider(T("Ширина"), cur.plateW ?? 0.8, 0.1...1) { $0.plateW = $1 }
+            plateSlider(T("Высота"), cur.plateH ?? 0.2, 0.04...0.8) { $0.plateH = $1 }
+            plateSlider(T("По горизонтали"), cur.tx ?? 0.5, 0...1) { $0.tx = $1 }
+            plateSlider(T("По вертикали"), cur.ty ?? 0.5, 0...1) { $0.ty = $1 }
+            Button(T("Сохранить в «Мои титры»…")) {
+                if let n = mtAskName(T("Название титра"), T("Мой титр")) { m.saveUserPlate(c.id, name: n) }
+            }
+            .help(T("Подложка (и связанный с ней текст) попадёт в набор «Мои титры» в библиотеке титров; своя картинка копируется в папку программы"))
+            Button(T("Вернуть оформление")) {
+                m.editSelected {
+                    $0.plateColor = nil; $0.plateOpacity = nil; $0.plateRough = nil; $0.plateBorder = nil
+                    $0.plateBorderColor = nil; $0.plateShadow = nil; $0.plateFeather = nil
+                }
+            }
+        }
+    }
+
     /// Длительность, скорость, появление и затухание — над первым раскрывающимся разделом (у титров тоже)
     @ViewBuilder
     private func timingRows(_ c: MClip, _ sel: [MClip]) -> some View {
@@ -3267,7 +3367,10 @@ struct MontageInspector: View {
             }
         }
 
-        if sel.allSatisfy({ $0.kind == .title }) {
+        if single, c.plate != nil {
+            timingRows(c, sel)
+            plateSection(c)
+        } else if sel.allSatisfy({ $0.kind == .title }) {
             if single {
                 TextEditor(text: bind(c, \.text)).frame(height: 62)
                     .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.primary.opacity(0.2)))

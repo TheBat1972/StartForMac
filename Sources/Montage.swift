@@ -395,6 +395,20 @@ struct MClip: Identifiable, Codable, Equatable {
     var outline: Double? = nil    // контур букв титра: толщина в долях размера текста (nil — без контура)
     var outlineColor: String? = nil   // цвет контура титра
     var boxColor: String? = nil   // плашка под текстом титра (цвет ffmpeg, например 0xC8102E@0.9); nil — без плашки
+    var plate: String? = nil      // титр-подложка: стиль графической вставки (бумага, лента, мазок…); положение — центр tx/ty, размер plateW/plateH в долях кадра
+    var plateW: Double? = nil
+    var plateColor: String? = nil        // оформление подложки (панель свойств): основной цвет 0xRRGGBB
+    var plateOpacity: Double? = nil
+    var plateImage: String? = nil        // своя картинка подложки (PNG с прозрачным фоном), вид «custom»
+    var plateSolid: Bool? = nil          // окраска своей картинки сплошной заливкой (nil — тонировка)
+    var plateFit: Bool? = nil            // вписать с сохранением пропорций (nil — да)
+    var plateRough: Double? = nil
+    var plateBorder: Double? = nil
+    var plateBorderColor: String? = nil
+    var plateShadow: Double? = nil
+    var plateFeather: Double? = nil
+    var plateH: Double? = nil
+    var crawl: Bool? = nil        // титр-«наклонная бегущая строка»: текст ползёт вверх и уходит вдаль в перспективе
     var linearKeys: Bool? = nil   // движение титра по ключам с постоянной скоростью, без замедления у ключей (бегущая строка, прокрутка)
 
     var animVol: Bool { keys?.contains { $0.vol != nil } == true }
@@ -756,7 +770,13 @@ enum MontageRender {
             if c.freeze == true { v.srcIn = c.freezeAt ?? c.inPoint; v.srcSpan = 0.5 }
             switch c.kind {
             case .title:
-                break
+                if let ps = c.plate, let st = MPlateStyle(rawValue: ps) {
+                    if soundOnly { continue }
+                    let pw = max(32, Int((Double(W) * (c.plateW ?? 0.8)).rounded())), ph = max(32, Int((Double(H) * (c.plateH ?? 0.2)).rounded()))
+                    guard let f = mtPlateFile(st, w: pw, h: ph, look: c.plateLook) else { continue }
+                    inputs += ["-loop", "1", "-framerate", "\(fps)", "-t", n(ce - cs), "-i", f.path]
+                    v.index = inputCount; inputCount += 1
+                }
             case .image:
                 if soundOnly { continue }
                 guard FileManager.default.fileExists(atPath: c.path) else { throw MError(Tf("Не найден файл: %@", c.name)) }
@@ -788,6 +808,25 @@ enum MontageRender {
                 let c = v.c
                 step += 1
                 let next = "o\(step)"
+                if c.kind == .title, let ps = c.plate, let st = MPlateStyle(rawValue: ps) {
+                    // графическая подложка: готовая картинка, положение — центр (tx, ty) в долях кадра
+                    guard v.index >= 0 else { continue }
+                    _ = st
+                    let pw = max(32, Int((Double(W) * (c.plateW ?? 0.8)).rounded())), ph = max(32, Int((Double(H) * (c.plateH ?? 0.2)).rounded()))
+                    let px = Int((Double(W) * (c.tx ?? 0.5)).rounded()) - pw / 2, py = Int((Double(H) * (c.ty ?? 0.5)).rounded()) - ph / 2
+                    var pf = ["format=rgba"]
+                    if let po = c.plateOpacity, po < 0.995 { pf.append("colorchannelmixer=aa=\(n(max(0, po)))") }
+                    // затухание — по настоящим началу и концу клипа, а не по границам куска просмотра (иначе на стыке кусков подложка гасла и появлялась снова)
+                    let fi = min(c.fadeIn, c.duration / 2), fo = min(c.fadeOut, c.duration / 2)
+                    if fi > 0.01, c.start >= v.cs - 0.001 { pf.append("fade=t=in:st=0:d=\(n(fi)):alpha=1") }
+                    if fo > 0.01, c.end - fo < v.cs + (v.e - v.s) + 0.001 { pf.append("fade=t=out:st=\(n(max(0, c.end - fo - v.cs))):d=\(n(fo)):alpha=1") }
+                    pf.append("setpts=PTS+\(n(v.s))/TB")
+                    parts.append("[\(v.index):v]" + pf.joined(separator: ",") + "[pl\(step)]")
+                    parts.append("[\(cur)][pl\(step)]overlay=x=\(px):y=\(py):eof_action=pass:enable='gte(t,\(n(v.s)))*lt(t,\(n(v.e)))'[\(next)]")
+                    cur = next
+                    haveVideo = true
+                    continue
+                }
                 if c.kind == .title {
                     guard fontOK, let defFont = fontPath() else { continue }
                     let font = MFonts.file(family: c.fontName, bold: c.bold == true, italic: c.italic == true) ?? defFont
@@ -841,7 +880,24 @@ enum MontageRender {
                         extra += ":box=1:boxcolor=\(mtSafeFFColor(bc)):boxborderw=\(max(1, Int(Double(H) * c.textSize * Double(ss) * 0.25)))"
                     }
                     let draw = "drawtext=fontfile='\(font)':textfile='\(file.path)':fontsize=\(sizeStr):fontcolor=\(c.textColor)\(shadow)\(extra)\(align):x='\(x)':y='\(y)'\(alpha)"
-                    if rotated {
+                    if c.crawl == true {
+                        // наклонная строка: текст ползёт снизу вверх по плоскому холсту, холст сужается кверху (перспектива)
+                        let o = c.start - a
+                        let lt = o >= 0 ? "(t-\(n(o)))" : "(t+\(n(-o)))"
+                        let cy = "\(H)-(\(H)+text_h)*\(lt)/\(n(max(0.1, c.duration)))"
+                        let fs = max(8, Int(Double(H) * c.textSize))
+                        let drawCr = "drawtext=fontfile='\(font)':textfile='\(file.path)':fontsize=\(fs):fontcolor=\(c.textColor):line_spacing=\(fs / 3):text_align=center\(extra)\(align):x='(w-text_w)/2':y='\(cy)'\(alpha)"
+                        let tw = Double(W), th = Double(H)
+                        let persp = "perspective=x0=\(n(tw * 0.38)):y0=\(n(th * 0.12)):x1=\(n(tw * 0.62)):y1=\(n(th * 0.12)):x2=0:y2=\(H):x3=\(W):y3=\(H):sense=destination:interpolation=linear"
+                        // затухание вдали: прозрачность растёт от горизонта (верх трапеции) вниз; маска считается один раз и повторяется
+                        let y0 = th * 0.12, y1 = th * 0.55
+                        parts.append("color=c=black@0:s=\(W)x\(H):r=\(fps):d=\(n(D)),format=rgba,\(drawCr),\(persp),format=rgba,split=2[cra\(step)][crb\(step)]")
+                        parts.append("[cra\(step)]alphaextract[cral\(step)]")
+                        parts.append("color=c=black:s=\(W)x\(H):r=\(fps):d=\(n(1.0 / Double(fps))),format=gray,geq=lum='255*clip((Y-\(n(y0)))/\(n(y1 - y0)),0,1)',loop=loop=-1:size=1,setpts=N/(\(fps)*TB)[crm\(step)]")
+                        parts.append("[cral\(step)][crm\(step)]blend=all_mode=multiply[cram\(step)]")
+                        parts.append("[crb\(step)][cram\(step)]alphamerge[tt\(step)]")
+                        parts.append("[\(cur)][tt\(step)]overlay=eof_action=pass:enable='gte(t,\(n(v.s)))*lt(t,\(n(v.e)))'[\(next)]")
+                    } else if rotated {
                         // повёрнутый титр: текст рисуется по центру крупного прозрачного холста, холст поворачивается вокруг центра,
                         // а потом накладывается так, чтобы центр текста встал на своё место
                         let o = c.start - a
@@ -2879,12 +2935,22 @@ final class MontageModel: ObservableObject {
         c.start = t0
         c.outPoint = 4
         c.fadeIn = 0.4; c.fadeOut = 0.4
-        // титры — на самую верхнюю свободную дорожку видео
-        guard let tr = MTracks.videoTracks.reversed().first(where: { tr in
-            !project.clips.contains(where: { $0.track == tr && $0.start < t0 + 4 - 0.01 && $0.end > t0 + 0.01 })
-        }) else { message = T("Дорожка занята — титр не добавлен"); return }
+        // титры — на самую верхнюю свободную дорожку видео; места нет — дорожка добавляется сама
+        func topFree() -> Int? {
+            MTracks.videoTracks.reversed().first(where: { tr in
+                !project.clips.contains(where: { $0.track == tr && $0.start < t0 + 4 - 0.01 && $0.end > t0 + 0.01 })
+            })
+        }
+        var found = topFree()
+        var cp = false
+        while found == nil, MTracks.video < MTracks.maxEach {
+            if !cp { checkpoint(); cp = true }
+            insertVideoTrack()
+            found = topFree()
+        }
+        guard let tr = found else { message = T("Дорожка занята — титр не добавлен"); return }
         c.track = tr
-        checkpoint()
+        if !cp { checkpoint() }
         project.clips.append(c)
         selection = c.id
     }
@@ -2894,31 +2960,69 @@ final class MontageModel: ObservableObject {
     func addTitleTemplate(_ tpl: MTitleTemplate, at time: Double? = nil, track: Int? = nil, text: String? = nil, sub: String? = nil) {
         let t0 = max(0, time ?? playhead)
         let made = tpl.makeClips(text: text, sub: sub, frame: CGSize(width: CGFloat(project.width), height: CGFloat(project.height)))
+        placeTitleClips(made, t0: t0, track: track)
+    }
+
+    /// Подложка из «Моих титров»: подложка и связанный с ней текст
+    func addUserPlate(_ item: MUserPlate, at time: Double? = nil, track: Int? = nil) {
+        var made = item.clips
+        for i in made.indices { made[i].id = UUID() }
+        placeTitleClips(made, t0: max(0, time ?? playhead), track: track)
+    }
+
+    /// Сохраняет выделенную подложку (и связанные с ней тексты) в «Мои титры»
+    func saveUserPlate(_ id: UUID, name: String) {
+        guard let c = clip(id), c.plate != nil else { return }
+        let texts = group(of: id).filter { $0.kind == .title && $0.plate == nil }.sorted { $0.track < $1.track }
+        MyPlateStore.shared.add(name: name, clips: texts + [c])
+        message = T("Титр сохранён в «Мои титры»")
+    }
+
+    /// Ставит готовые слои титра столбиком дорожек (подложка, если есть, — последним слоем)
+    func placeTitleClips(_ made: [MClip], t0: Double, track: Int?) {
         guard !made.isEmpty else { return }
         let link: UUID? = made.count > 1 ? UUID() : nil
-        var used = Set<Int>()
-        var placed: [MClip] = []
-        // титр встаёт только на свободное место: если хоть для одного слоя нет свободной дорожки, добавление отменяется целиком
-        for (i, var c) in made.enumerated() {
-            c.start = t0 + c.start
-            c.linkID = link
-            let cs = c.start, ce = c.start + c.duration
-            func free(_ tr: Int) -> Bool {
-                !used.contains(tr) && !project.clips.contains(where: { $0.track == tr && $0.start < ce - 0.01 && $0.end > cs + 0.01 })
+        // титр встаёт только на свободное место; если свободных дорожек не хватает, видео-дорожки добавляются сами (до предела)
+        // Слои встают плотным столбиком дорожек: на брошенную дорожку — подложка (если есть), выше — текстовые слои, так что подложка
+        // всегда под текстом и всё рядом с местом, куда бросили. Проверяется только время самого титра на этих дорожках.
+        let hasPlate = made.last?.plate != nil
+        let bottomUp: [Int] = hasPlate ? [made.count - 1] + Array(0..<(made.count - 1)) : Array(0..<made.count)
+        func fits(_ s0: Int) -> Bool {
+            for (k, i) in bottomUp.enumerated() {
+                let c = made[i]
+                let cs = t0 + c.start, ce = cs + c.duration
+                if project.clips.contains(where: { $0.track == s0 + k && $0.start < ce - 0.01 && $0.end > cs + 0.01 }) { return false }
             }
-            if i == 0, let tr = track, MTracks.isVideo(tr) {
-                guard free(tr) else { message = T("Дорожка занята — титр не добавлен"); return }
-                c.track = tr
-            } else {
-                guard let tr = MTracks.videoTracks.reversed().first(where: { free($0) }) else {
-                    message = T("Дорожка занята — титр не добавлен"); return
-                }
-                c.track = tr
-            }
-            used.insert(c.track)
-            placed.append(c)
+            return true
         }
-        checkpoint()
+        func place() -> [MClip]? {
+            let top = MTracks.video, n = made.count
+            guard top >= n else { return nil }
+            var starts: [Int] = []
+            if let tr = track, MTracks.isVideo(tr) {
+                // бросили на дорожку: столбик растёт от неё вверх; не хватило места — сначала добавляются дорожки сверху
+                if tr <= top - n { starts = Array(tr...(top - n)) }
+                if !starts.contains(where: { fits($0) }), MTracks.video < MTracks.maxEach { return nil }
+            }
+            if starts.isEmpty || !starts.contains(where: { fits($0) }) { starts += Array((0...(top - n)).reversed()).filter { !starts.contains($0) } }
+            guard let s0 = starts.first(where: { fits($0) }) else { return nil }
+            var out = made
+            for i in out.indices {
+                out[i].start = t0 + out[i].start
+                out[i].linkID = link
+                out[i].track = s0 + (bottomUp.firstIndex(of: i) ?? 0)
+            }
+            return out
+        }
+        var result = place()
+        var cp = false
+        while result == nil, MTracks.video < MTracks.maxEach {
+            if !cp { checkpoint(); cp = true }
+            insertVideoTrack()
+            result = place()
+        }
+        guard let placed = result else { message = T("Дорожка занята — титр не добавлен"); return }
+        if !cp { checkpoint() }
         project.clips.append(contentsOf: placed)
         selection = placed[0].id
     }
@@ -3265,14 +3369,22 @@ final class MontageModel: ObservableObject {
             return
         }
         checkpoint()
-        var p = project
-        if video {
-            let v = MTracks.video
-            for i in p.clips.indices where p.clips[i].track >= v { p.clips[i].track += 1 }   // звук съезжает вниз
-            p.vTracks = v + 1
-        } else {
+        if video { insertVideoTrack() } else {
+            var p = project
             p.aTracks = MTracks.audio + 1
+            clipboard = []
+            activeTrack = nil
+            project = p
         }
+    }
+
+    /// Ещё одна дорожка видео сверху (без точки отмены: её ставит вызывающий)
+    func insertVideoTrack() {
+        guard MTracks.video < MTracks.maxEach else { return }
+        var p = project
+        let v = MTracks.video
+        for i in p.clips.indices where p.clips[i].track >= v { p.clips[i].track += 1 }   // звук съезжает вниз
+        p.vTracks = v + 1
         clipboard = []
         activeTrack = nil
         project = p
@@ -3437,7 +3549,7 @@ final class MontageModel: ObservableObject {
         if s.kind == .title, t.kind == .title {
             t.textSize = s.textSize; t.textColor = s.textColor; t.textPos = s.textPos; t.tx = s.tx; t.ty = s.ty; t.fontName = s.fontName
             t.bold = s.bold; t.italic = s.italic; t.shadow = s.shadow; t.textAlign = s.textAlign; t.angle = s.angle
-            t.outline = s.outline; t.outlineColor = s.outlineColor; t.boxColor = s.boxColor
+            t.outline = s.outline; t.outlineColor = s.outlineColor; t.boxColor = s.boxColor; t.crawl = s.crawl
             t.fadeIn = s.fadeIn; t.fadeOut = s.fadeOut
         }
     }
