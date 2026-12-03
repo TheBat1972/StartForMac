@@ -967,19 +967,18 @@ final class MontageIconLibraryController: NSObject, NSWindowDelegate {
             w.hidesOnDeactivate = false
             w.contentView = NSHostingView(rootView: LangRefresh { MontageIconLibraryView(m: MontageModel.shared) })
             w.delegate = self
-            if !w.setFrameUsingName("MontageIconLibrary2") {
+            if !MWindowPlace.apply(w, "MontageIconLibrary2") {
                 w.setFrameTopLeftPoint(NSPoint(x: vf.maxX - w.frame.width - 12, y: vf.maxY - 12))
+                // окно не должно выходить за видимую часть экрана (раньше оно подгонялось под высоту всех значков)
+                var f = w.frame
+                f.size.height = min(f.height, vf.height - 20)
+                f.size.width = min(f.width, vf.width - 20)
+                if f.maxY > vf.maxY { f.origin.y = vf.maxY - f.height }
+                if f.minY < vf.minY { f.origin.y = vf.minY }
+                if f.maxX > vf.maxX { f.origin.x = vf.maxX - f.width }
+                if f.minX < vf.minX { f.origin.x = vf.minX }
+                w.setFrame(f, display: false)
             }
-            // окно не должно выходить за видимую часть экрана (раньше оно подгонялось под высоту всех значков)
-            var f = w.frame
-            f.size.height = min(f.height, vf.height - 20)
-            f.size.width = min(f.width, vf.width - 20)
-            if f.maxY > vf.maxY { f.origin.y = vf.maxY - f.height }
-            if f.minY < vf.minY { f.origin.y = vf.minY }
-            if f.maxX > vf.maxX { f.origin.x = vf.maxX - f.width }
-            if f.minX < vf.minX { f.origin.x = vf.minX }
-            w.setFrame(f, display: false)
-            w.setFrameAutosaveName("MontageIconLibrary2")
             window = w
             NotificationCenter.default.addObserver(self, selector: #selector(languageChanged), name: .languageChanged, object: nil)
         }

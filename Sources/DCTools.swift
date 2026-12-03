@@ -199,7 +199,17 @@ enum FFmpegRunner {
         out.fileHandleForReading.readabilityHandler = nil
         err.fileHandleForReading.readabilityHandler = nil
         errors.append(err.fileHandleForReading.readDataToEndOfFile())
+        // для разбора плавающих ошибок: команда и вывод ffmpeg последней неудачи — в ~/Library/Logs/StartForMac/ffmpeg-last-error.txt
+        // (остановку пользователем — сигналом — не пишем)
+        if p.terminationStatus != 0, p.terminationReason == .exit { logFailure(args: args, status: p.terminationStatus, tail: errors.lastLines(40)) }
         return (p.terminationStatus, p.terminationStatus == 0 ? errors.lastLines(4) : errors.diagnosis(tail: 3))
+    }
+
+    private static func logFailure(args: [String], status: Int32, tail: String?) {
+        let dir = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Logs/StartForMac", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let text = "\(Date())\nstatus: \(status)\n\n--- stderr ---\n\(tail ?? "")\n\n--- args ---\n" + args.joined(separator: "\n") + "\n"
+        try? text.write(to: dir.appendingPathComponent("ffmpeg-last-error.txt"), atomically: true, encoding: .utf8)
     }
 }
 

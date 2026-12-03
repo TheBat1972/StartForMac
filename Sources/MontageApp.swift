@@ -154,7 +154,7 @@ final class MontageSettingsWindow: NSObject {
             w.level = .floating          // настройки всегда выше окон монтажа, даже когда те перестраиваются
             w.hidesOnDeactivate = false
             w.contentView = NSHostingView(rootView: LangRefresh { MontageSettingsView() })
-            w.center()
+            if !MWindowPlace.apply(w, "MontageSettingsWindow") { w.center() }     // открывается там, где его оставили (и на том же мониторе)
             window = w
             NotificationCenter.default.addObserver(forName: .languageChanged, object: nil, queue: .main) { [weak self] _ in
                 self?.window?.title = T("Настройки")
@@ -172,6 +172,7 @@ struct MontageSettingsView: View {
     @State private var layout = MontageWindowController.layout
     @State private var proxyOn = MProxy.enabled
     @State private var proxyInfo = ""
+    @State private var sizeFirst = MontageModel.sizeFromFirst
 
     private func languageTitle(_ l: AppLanguage) -> String {
         switch l {
@@ -228,6 +229,12 @@ struct MontageSettingsView: View {
             }
             .pickerStyle(.segmented).labelsHidden()
             Text(T("Одно окно — всё вместе. Два окна — вверху библиотека, просмотр и свойства, отдельно монтажный стол. Четыре окна — библиотека, просмотр, свойства и монтажный стол каждый в своём окне. Окна можно разнести по мониторам."))
+                .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            Spacer().frame(height: 8)
+            Text(T("Кадр проекта")).font(.headline)
+            Toggle(T("Размер по первому клипу"), isOn: Binding(get: { sizeFirst }, set: { v in sizeFirst = v; UserDefaults.standard.set(v, forKey: MontageModel.sizeFromFirstKey) }))
+                .toggleStyle(.checkbox)
+            Text(T("Первое видео или картинка, положенные на пустой монтажный стол, задают размер и пропорции кадра проекта (например, вертикальное видео с телефона — вертикальный проект). Поменять кадр можно и потом: «Проект» → «Размер кадра»."))
                 .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             Spacer().frame(height: 8)
             Text(T("Прокси-файлы")).font(.headline)

@@ -41,6 +41,13 @@ final class MontageThumbs: ObservableObject {
         for j in a...b { m = max(m, arr[j]) }
         return m
     }
+    /// Поправка нормализации, дБ: пик звука файла на отрезке [t0, t1] — до −1 дБ (от −20 до +30); nil — волна ещё не посчитана
+    func normGainDB(_ path: String, _ t0: Double, _ t1: Double) -> Double? {
+        guard let w = waves[path], !w.isEmpty, t1 > t0 else { return nil }
+        let pk = Double(wavePeak(path, t0, t1))
+        let amp = max(pk * pk, 1e-5)          // в волне хранится корень размаха
+        return min(30, max(-20, -1 - 20 * log10(amp)))
+    }
     static let waveRate = 1000.0      // полосок формы звука в секунду (по 1 мс): при самом крупном масштабе волна читается до отсчётов
 
     private var askedVideo: [String: Double] = [:]
@@ -340,6 +347,63 @@ final class MontageThumbs: ObservableObject {
 
     // MARK: форма звука
 
+    /// Волна звука после обработки клипа (шумоподавление, эквалайзер, компрессор…): считается в фоне по тому же файлу с теми же фильтрами;
+    /// ключ — путь и фильтры, пока не готова — рисуется исходная
+    private var startedProc = Set<String>()
+    func processedKey(_ path: String, _ filters: String) -> String {
+        let k = path + "|" + filters
+        if waves[k] == nil, !startedProc.contains(k), let tools = ToolsManager.shared.tools { startProcessed(k, path, filters, tools.ffmpeg) }
+        return waves[k] == nil ? path : k
+    }
+
+    private func startProcessed(_ k: String, _ path: String, _ filters: String, _ ffmpeg: URL) {
+        startedProc.insert(k)
+        waveOps.addOperation {
+            var h: UInt64 = 14695981039346656037
+            for b in filters.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+            let file = Self.stableKey(path).map { Self.cacheDir.appendingPathComponent("\($0)-\(String(h, radix: 16))-w\(Int(MontageThumbs.waveRate)).wave") }
+            var peaks: [Float] = []
+            if let f = file, let data = try? Data(contentsOf: f), data.count >= 4 {
+                peaks = data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+            } else {
+                peaks = Self.readPeaks(ffmpeg, path, filters: filters)
+                if let f = file, !peaks.isEmpty { try? peaks.withUnsafeBytes { Data($0) }.write(to: f) }
+            }
+            guard !peaks.isEmpty else { return }
+            let mp = Self.mips(peaks)
+            DispatchQueue.main.async { self.waves[k] = peaks; self.waveMips[k] = mp; self.bump() }
+        }
+    }
+
+    /// Размах звука файла по 1 мс (корень — чтобы тихое было видно); filters — обработка перед замером
+    private static func readPeaks(_ ffmpeg: URL, _ path: String, filters: String?) -> [Float] {
+        let p = Process()
+        p.executableURL = ffmpeg
+        let af = "aresample=async=1:first_pts=0" + (filters.map { "," + $0 } ?? "")
+        p.arguments = ["-v", "error", "-i", path, "-vn", "-af", af, "-ac", "1", "-ar", "8000", "-f", "s16le", "-"]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        var peaks: [Float] = []
+        guard (try? p.run()) != nil else { return [] }
+        setpriority(PRIO_PROCESS, id_t(p.processIdentifier), 15)
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        let per = Int(8000 / MontageThumbs.waveRate)
+        data.withUnsafeBytes { raw in
+            let s = raw.bindMemory(to: Int16.self)
+            var i = 0
+            while i < s.count {
+                var m: Int32 = 0
+                let e = min(s.count, i + per)
+                for j in i..<e { m = max(m, abs(Int32(s[j]))) }
+                peaks.append(Float(Double(m) / 32768).squareRoot())
+                i = e
+            }
+        }
+        return peaks
+    }
+
     private func startAudio(_ path: String) {
         guard let tools = ToolsManager.shared.tools else { return }
         startedAudio.insert(path)
@@ -509,6 +573,11 @@ struct MClipFaceSeg: View {
 
     private func drawWave(_ ctx: GraphicsContext, _ size: CGSize) {
         guard th.waves[clip.path] != nil, clip.outPoint > clip.inPoint else { return }
+        // обработка звука клипа (шумоподавление, эквалайзер…) — волна после неё, когда посчитается
+        let wkey = clip.waveFilters.map { th.processedKey(clip.path, $0) } ?? clip.path
+        let dur = clip.duration
+        let normDB = clip.normalize == true ? (th.normGainDB(clip.path, clip.inPoint, clip.outPoint) ?? 0) : 0
+        var over = Path()
         let mid = size.height / 2
         let range = clip.outPoint - clip.inPoint
         let xs = max(0, floor(visLo - x0)), xe = min(size.width, ceil(visHi - x0))
@@ -524,11 +593,15 @@ struct MClipFaceSeg: View {
                 t1 = clip.outPoint - Double(min(totalW, gx + 1) / max(1, totalW)) * range
                 swap(&t0, &t1)
             }
-            let mx = th.wavePeak(clip.path, t0, t1)
-            let hh = max(0.8, CGFloat(mx) * (size.height - 4) / 2)
-            path.addRect(CGRect(x: x, y: mid - hh, width: 1, height: hh * 2))
+            // громкость клипа, её ключи и появление/затухание: волна выше или ниже (размах — корень амплитуды, поэтому и усиление под корнем)
+            let u = Double(gx / max(1, totalW)) * dur
+            let mx = th.wavePeak(wkey, t0, t1) * Float(clip.waveGain(at: u, extraDB: normDB).squareRoot())
+            let hh = max(0.8, CGFloat(min(mx, 1)) * (size.height - 4) / 2)
+            if mx > 1.0 { over.addRect(CGRect(x: x, y: mid - hh, width: 1, height: hh * 2)) }     // перегруз — красным
+            else { path.addRect(CGRect(x: x, y: mid - hh, width: 1, height: hh * 2)) }
             x += 1
         }
         ctx.fill(path, with: .color(Color.white.opacity(0.85)))
+        ctx.fill(over, with: .color(Color.red.opacity(0.9)))
     }
 }

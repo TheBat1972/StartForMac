@@ -2,6 +2,7 @@
 import Foundation
 import AppKit
 import AVFoundation
+import SwiftUI
 
 final class MontageRecorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDelegate {
     static let shared = MontageRecorder()
@@ -18,6 +19,10 @@ final class MontageRecorder: NSObject, ObservableObject, AVCaptureFileOutputReco
         didSet { UserDefaults.standard.set(trackOrdinal, forKey: "montageRecTrack") }
     }
     @Published var state: State = .idle
+    /// Пока идёт запись: уровни звука (0…1, по шагу таймера) и дорожка, куда ляжет запись — монтажный стол рисует растущую волну
+    @Published var liveLevels: [Float] = []
+    var liveStart = 0.0
+    var liveTrack: Int?
     @Published var elapsed: Double = 0
     @Published var message: String?
 
@@ -114,11 +119,18 @@ final class MontageRecorder: NSObject, ObservableObject, AVCaptureFileOutputReco
                 let url = dir.appendingPathComponent(T("Запись голоса") + " " + f.string(from: Date()) + ".wav")
                 try? FileManager.default.removeItem(at: url)
                 fileURL = url
+                liveLevels = []
+                liveStart = m.playhead
+                let left = max(1, m.contentEnd - m.playhead)
+                liveTrack = trackOrdinal >= 0 && trackOrdinal < MTracks.audio ? MTracks.video + trackOrdinal : m.freeTrack(false, at: m.playhead, length: left)
                 state = .recording
                 o.startRecording(to: url, outputFileType: .wav, recordingDelegate: self)
             }
         case .recording:
             elapsed = Date().timeIntervalSince(started)
+            // уровень с микрофона: средняя мощность в дБ → 0…1 (корень — чтобы тихий голос был виден)
+            let db = output?.connections.first?.audioChannels.first?.averagePowerLevel ?? -120
+            liveLevels.append(Float(sqrt(pow(10, Double(max(-80, db)) / 20))))
             let atEnd = m.playhead >= m.contentEnd - 0.08
             if !m.isPlaying && !m.restarting { idleTicks += 1 } else { idleTicks = 0 }
             if stopRequested || atEnd || idleTicks > 20 { stop() }
@@ -146,6 +158,7 @@ final class MontageRecorder: NSObject, ObservableObject, AVCaptureFileOutputReco
         m.recordingMode = false
         m.isPlaying = false
         state = .idle
+        liveLevels = []; liveTrack = nil
         message = err
     }
 
@@ -164,6 +177,7 @@ final class MontageRecorder: NSObject, ObservableObject, AVCaptureFileOutputReco
             self.session?.stopRunning(); self.session = nil; self.output = nil
             self.m.recordingMode = false
             self.state = .idle
+            self.liveLevels = []; self.liveTrack = nil
             guard ok, FileManager.default.fileExists(atPath: outputFileURL.path) else { self.message = error?.localizedDescription ?? T("Запись не получилась"); return }
             let dur = CMTimeGetSeconds(AVURLAsset(url: outputFileURL).duration)
             guard dur.isFinite, dur > 0.1 else { try? FileManager.default.removeItem(at: outputFileURL); self.message = T("Запись получилась пустой"); return }
@@ -181,5 +195,39 @@ final class MontageRecorder: NSObject, ObservableObject, AVCaptureFileOutputReco
         if let i = m.project.clips.firstIndex(where: { !before.contains($0.id) && $0.path == url.path }) { m.project.clips[i].rec = true }
         m.playhead = t0
         m.closePreview()
+    }
+}
+
+
+/// Растущий клип записи на монтажном столе: от места начала до маркера, с волной уровня в реальном времени
+struct MRecLiveView: View {
+    @ObservedObject var m: MontageModel
+    @ObservedObject var rec = MontageRecorder.shared
+    let rowH: CGFloat
+
+    var body: some View {
+        if rec.state == .recording, let t = rec.liveTrack, let row = MTracks.order.firstIndex(of: t) {
+            let x0 = CGFloat(rec.liveStart * m.pps)
+            let w = max(4, CGFloat((m.estimatedPlayhead(Date()) - rec.liveStart) * m.pps))     // перерисовка — с каждым новым уровнем (≈30 раз в секунду)
+            let h = rowH - 6
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 5).fill(Color.red.opacity(0.55))
+                Canvas { ctx, size in
+                    let lv = rec.liveLevels
+                    guard lv.count > 1 else { return }
+                    let step = size.width / CGFloat(lv.count)
+                    var p = Path()
+                    for (i, v) in lv.enumerated() {
+                        let bh = max(1, CGFloat(v) * size.height * 0.9)
+                        p.addRect(CGRect(x: CGFloat(i) * step, y: (size.height - bh) / 2, width: max(1, step), height: bh))
+                    }
+                    ctx.fill(p, with: .color(.white.opacity(0.85)))
+                }
+                Text("● " + T("Запись")).font(.system(size: 10, weight: .bold)).foregroundColor(.white).padding(.leading, 6)
+            }
+            .frame(width: w, height: h)
+            .offset(x: x0, y: CGFloat(row) * rowH + 3)
+            .allowsHitTesting(false)
+        }
     }
 }

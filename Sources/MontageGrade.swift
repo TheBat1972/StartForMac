@@ -310,8 +310,7 @@ final class MGradeWindow: NSObject, NSWindowDelegate {
         w.level = .floating
         w.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
         w.delegate = self
-        w.setFrameAutosaveName("MontageGradeWindow")
-        if !w.setFrameUsingName("MontageGradeWindow") { w.center() }
+        if !MWindowPlace.apply(w, "MontageGradeWindow") { w.center() }
         window = w
         w.makeKeyAndOrderFront(nil)
     }

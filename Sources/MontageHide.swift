@@ -46,7 +46,7 @@ extension MontageRender {
             let b = max(4, Int(((8 + k1 * 56) * Double(W) / 1920).rounded()))
             proc = "scale=\(max(2, W / b)):\(max(2, H / b)):flags=bilinear,scale=\(W):\(H):flags=neighbor"
         } else {
-            proc = "gblur=sigma=\(n((4 + k1 * 40) * Double(W) / 1920))"
+            proc = "gblur=sigma=\(n((8 + k1 * 80) * Double(W) / 1920))"
         }
         return [
             "[\(cur)]split[ha\(k)][hb\(k)]",
@@ -75,14 +75,32 @@ extension MontageModel {
                 mkInterp(ks, local, ease: true) { $0.w }, mkInterp(ks, local, ease: true) { $0.h })
     }
 
-    /// Ставит ключ рамки на указателе (ключ рядом заменяется)
+    /// Перемещение рамки: пока ключ один — рамка просто стоит на новом месте всё время слоя; если ключей несколько (движение),
+    /// ставится ключ на указателе (ключ рядом заменяется)
     func setHideKey(_ id: UUID, x: Double, y: Double, w: Double, h: Double) {
         edit(id) { c in
             let t = keyLocal(c)
             var ks = c.keys ?? []
+            let nk = MKey(t: t, x: min(1, max(0, x)), y: min(1, max(0, y)), w: min(1, max(0.02, w)), h: min(1, max(0.02, h)))
+            if ks.count <= 1 { var k = nk; k.t = ks.first?.t ?? 0; c.keys = [k]; return }
             ks.removeAll { abs($0.t - t) < 0.05 }
-            ks.append(MKey(t: t, x: min(1, max(0, x)), y: min(1, max(0, y)), w: min(1, max(0.02, w)), h: min(1, max(0.02, h))))
+            ks.append(nk)
             c.keys = ks.sorted { $0.t < $1.t }
+        }
+    }
+
+    /// Размер рамки: меняется у всех ключей сразу (на сколько изменили на указателе), путь движения остаётся
+    func setHideSize(_ id: UUID, w: Double, h: Double) {
+        guard let c0 = clip(id) else { return }
+        let cur = hideRect(c0, local: keyLocal(c0))
+        let fw = w / max(0.02, cur.w), fh = h / max(0.02, cur.h)
+        edit(id) { c in
+            var ks = (c.keys ?? []).isEmpty ? [MKey(t: 0, x: 0.5, y: 0.5, w: 0.25, h: 0.25)] : (c.keys ?? [])
+            for i in ks.indices {
+                ks[i].w = min(1, max(0.02, ks[i].w * fw))
+                ks[i].h = min(1, max(0.02, ks[i].h * fh))
+            }
+            c.keys = ks
         }
     }
 
@@ -102,6 +120,21 @@ extension MontageModel {
         let under = project.clips.filter { $0.kind == .video && $0.track < c.track && $0.start <= t0 && $0.end > t0 + 0.2 }.max { $0.track < $1.track }
         guard let v = under else { message = T("Под слоем в этом месте нет видео"); return }
         let r0 = hideRect(c, local: t0 - c.start)
+        // рамка задана в долях кадра монтажа, а следит Vision по кадрам самого ролика: ролик может стоять в кадре не целиком
+        // (вертикальное видео с полями, уменьшенное, обрезанное) — переводим через место ролика в кадре и обрезку
+        let PW = Double(project.width), PH = Double(project.height)
+        let fr = frameRect(v) ?? CGRect(x: 0, y: 0, width: PW, height: PH)
+        let fx0 = Double(fr.minX) / PW, fy0 = Double(fr.minY) / PH, fw = max(0.001, Double(fr.width) / PW), fh = max(0.001, Double(fr.height) / PH)
+        let cr = (v.crop?.isActive == true) ? v.crop! : MCrop()
+        let cw = max(0.01, 1 - cr.l - cr.r), ch = max(0.01, 1 - cr.t - cr.b)
+        /// доли кадра монтажа → доли кадра ролика (сверху вниз)
+        let toSrc: ((x: Double, y: Double, w: Double, h: Double)) -> (x: Double, y: Double, w: Double, h: Double) = { r in
+            (cr.l + (r.x - fx0) / fw * cw, cr.t + (r.y - fy0) / fh * ch, r.w / fw * cw, r.h / fh * ch)
+        }
+        /// доли кадра ролика → доли кадра монтажа
+        let toProj: ((x: Double, y: Double, w: Double, h: Double)) -> (x: Double, y: Double, w: Double, h: Double) = { r in
+            (fx0 + (r.x - cr.l) / cw * fw, fy0 + (r.y - cr.t) / ch * fh, r.w / cw * fw, r.h / ch * fh)
+        }
         let span = min(c.end, v.end) - t0
         let srcStart = v.inPoint + (t0 - v.start) * v.speed
         let path = v.path, speed = v.speed, ffmpeg = tools.ffmpeg
@@ -125,7 +158,8 @@ extension MontageModel {
             if files.count >= 2 {
                 let handler = VNSequenceRequestHandler()
                 // рамка Vision: начало снизу слева
-                var obs = VNDetectedObjectObservation(boundingBox: CGRect(x: r0.x - r0.w / 2, y: 1 - r0.y - r0.h / 2, width: r0.w, height: r0.h))
+                let s0 = toSrc(r0)
+                var obs = VNDetectedObjectObservation(boundingBox: CGRect(x: s0.x - s0.w / 2, y: 1 - s0.y - s0.h / 2, width: s0.w, height: s0.h))
                 keys.append(MKey(t: t0 - layerStart, x: r0.x, y: r0.y, w: r0.w, h: r0.h))
                 for (i, f) in files.enumerated() where i > 0 {
                     guard let src = CGImageSourceCreateWithURL(dir.appendingPathComponent(f) as CFURL, nil),
@@ -136,7 +170,8 @@ extension MontageModel {
                     guard let res = req.results?.first as? VNDetectedObjectObservation, res.confidence > 0.25 else { break }
                     obs = res
                     let b = res.boundingBox
-                    keys.append(MKey(t: t0 - layerStart + Double(i) * step, x: Double(b.midX), y: Double(1 - b.midY), w: Double(b.width), h: Double(b.height)))
+                    let q = toProj((Double(b.midX), Double(1 - b.midY), Double(b.width), Double(b.height)))
+                    keys.append(MKey(t: t0 - layerStart + Double(i) * step, x: q.x, y: q.y, w: q.w, h: q.h))
                     if i % 5 == 0 { let pr = Double(i) / Double(files.count); await MainActor.run { model.busyProgress = pr } }
                 }
             }
@@ -207,11 +242,11 @@ struct MHideEditor: View {
                         .offset(x: rx + rw - 5.5, y: ry + rh - 5.5)
                         .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named(space))
                             .onChanged { v in live = (base.x, base.y, max(0.03, base.w + 2 * Double(v.translation.width / fw)), max(0.03, base.h + 2 * Double(v.translation.height / fh))) }
-                            .onEnded { _ in if let l = live { m.setHideKey(id, x: l.x, y: l.y, w: l.w, h: l.h) }; live = nil })
+                            .onEnded { _ in if let l = live { m.setHideSize(id, w: l.w, h: l.h) }; live = nil })
                 }
                 .coordinateSpace(name: space)
             }
         }
-        .help(T("Тяните рамку на то, что надо скрыть; квадратик в углу меняет размер. На каждом новом месте указателя ставится ключ, и рамка плавно идёт между ними."))
+        .help(T("Тяните рамку на то, что надо скрыть; квадратик в углу меняет размер (сразу на всё время слоя). Если рамка уже движется (несколько ключей), перенос на новом месте указателя ставит ключ, и рамка плавно идёт между ними."))
     }
 }

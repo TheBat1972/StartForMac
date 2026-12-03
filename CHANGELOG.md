@@ -1,5 +1,65 @@
 # Что нового / What's new
 
+### Версия 19.0
+
+**Добавлено**
+
+- «Монтаж»: высоту дорожек можно менять ползунком на панели стола: в одном окне — в небольших пределах (38–70 точек), в режимах двух и четырёх окон — от 30 до 120; у каждого режима своя, запоминается.
+- «Монтаж», одно окно: ручкой над монтажным столом его можно не только уменьшить, но и увеличить — верхняя часть (библиотека, просмотр, свойства) становится меньше до 40 %.
+- «Монтаж», окно просмотра: если выбрано несколько клипов или частей художественного титра, рамки всех выбранных (в том числе тех, что сейчас не под указателем) показаны сразу и перетаскиваются вместе (связанные, но не выбранные части не затрагиваются). Квадратики размера — у самой большой рамки: растягивание меняет размер и место всех выбранных пропорционально; у клипов с ключами движения сдвигается и масштабируется весь путь (каждый ключ). Так же и у одиночного клипа: рамка в кадре сдвигает и растягивает весь путь, а отдельные точки правятся на самом пути. Если среди выбранных есть клип, который в кадре не двигается и не растягивается (например, звук), совместной правки нет — как при одном выбранном клипе.
+- «Монтаж»: все окна (основное, окна режимов двух и четырёх окон, цветокоррекция, титры, значки, анимация, настройки) открываются там, где их оставили, и на том же мониторе; если этого монитора нет — на основном.
+- «Монтаж», запись голоса: во время записи на дорожке сразу видно растущий клип с волной звука.
+- «Монтаж», свойства звука любого клипа: «Нормализация» (пик поднимается или опускается до −1 дБ; по умолчанию выключена) и «Усиление» от −12 до +24 дБ.
+- «Монтаж»: волна звукового клипа на дорожке показывает итоговый звук — с громкостью клипа и её ключами, появлением и затуханием, а после шумоподавления, эквалайзера, компрессора и других эффектов пересчитывается в фоне; перегруз выше 100 % — красным.
+- «Монтаж», скорость клипа: кроме готовых значений можно задать свою — от ×0,1 до ×10 (пункт «Своя скорость…»).
+- «Монтаж», кадр проекта по клипу: настройка «Размер по первому клипу» (включена по умолчанию; первое видео или картинка на пустом столе задают размер и пропорции проекта) и пункт «Проект» → «Размер кадра» → «По выбранному клипу».
+- «Монтаж»: «Выкл.» у клипа (справа под названием в свойствах) — картинка исчезает, звук не играет, на столе клип темнеет; у дорожек видео рядом со звуком синяя камера выключает картинку на всей дорожке (камера становится серой зачёркнутой, звук не отключается).
+- «Монтаж»: «Разрезать» → «По сменам плана…» — программа находит места, где кадр резко меняется, и режет выбранные видеоклипы там вместе со связанным звуком (чувствительность и самый короткий план задаются).
+- «Монтаж»: подбор цвета по образцу — выбираете клипы, нажимаете «Подобрать по образцу…» в разделе «Цвет и изображение» и щёлкаете по клипу-образцу на столе; выбранные клипы подгоняются под его цвет по яркости, контрасту, цветности и теплоте.
+- «Монтаж»: маска по человеку и предмету (раздел в свойствах клипа, клипы до 3 минут) — программа находит их в кадрах; можно щёлкнуть по нужному человеку или предмету и тогда маска следит только за ним, протянуть рамку области, искать только людей. Фон убирается (прозрачный), размывается, делается чёрно-белым или затемняется; сила, край (сжать или расширить), мягкость края и инверсия (эффект на самом объекте, например размыть лицо) меняются сразу, без пересчёта. Кеинг и «Скрыть область» остались как были.
+- «Монтаж», свойства звука: «Изоляция голоса» — оставляет речь и убирает фон (срез вне полосы голоса, шумоподавление, «ворота» между словами); есть и среди готовых настроек.
+- «Монтаж»: умное вписывание — «Проект» → «Размер кадра» → «Умное вписывание по объекту»: кадр проекта становится вертикальным, квадратным или другим, а клипы на весь кадр заполняют его целиком, и «камера» ведёт за человеком или главным предметом.
+
+**Изменено**
+
+- «Скрыть область»: диапазон силы размытия увеличен вдвое.
+- «Монтаж», раздел «Цвет и изображение»: диапазон размытия увеличен вдвое (до 20); появился ползунок «Мозаика».
+
+**Исправлено**
+
+- «Скрыть область»: изменённый размер и место рамки больше не «съезжают» к стандартным при проигрывании — пока рамка не движется, правка действует на всё время слоя; размер, если рамка движется, меняется у всего пути.
+- «Скрыть область», «Следить»: на вертикальном видео (с полями по бокам), уменьшенном или обрезанном рамка больше не превращается в горизонтальную другого размера — слежение учитывает, где ролик стоит в кадре.
+- «Монтаж»: просмотр и вывод HDR-видео (например, с iPhone) больше не падают с ошибкой ffmpeg, если клип перевёрнут, обрезан или уменьшен до кадра с нечётной стороной.
+### Version 19.0
+
+**Added**
+
+- Video editor: the track height can be changed with a slider on the timeline bar: within narrow limits in one window (38–70 points), 30 to 120 in the two- and four-window modes; each mode keeps its own value.
+- Video editor, one window: the handle above the timeline can now also make it larger — the upper part (library, preview, properties) gets up to 40 % smaller.
+- Video editor, preview: when several clips or parts of an art title are selected, the frames of all selected ones (including those not under the playhead) are shown at once and are dragged together (linked but unselected parts are not affected). The size handles are on the largest frame: resizing it scales the size and position of all selected items proportionally; for clips with motion keys the whole path (every key) is moved and scaled. The same for a single clip: the frame moves and resizes the whole path, while individual points are edited on the path itself. If any selected clip cannot be moved or resized in the frame (for example, sound), there is no joint editing — it works as with a single selected clip.
+- Video editor: all windows (main, the two- and four-window panels, colour grading, titles, icons, animation, settings) open where they were left and on the same monitor; if that monitor is missing, on the main one.
+- Video editor, voice recording: while recording, a growing clip with the sound wave is shown on the track right away.
+- Video editor, sound properties of any clip: “Normalize” (the peak is raised or lowered to −1 dB; off by default) and “Gain” from −12 to +24 dB.
+- Video editor: the wave of an audio clip on the track shows the resulting sound — with the clip volume and its keys, fade-in and fade-out, and after noise reduction, equaliser, compressor and other effects it is recalculated in the background; overload above 100 % is red.
+- Video editor, clip speed: besides the presets you can set your own — from ×0.1 to ×10 (the “Custom speed…” item).
+- Video editor, project frame from a clip: the “Size from the first clip” setting (on by default; the first video or picture on an empty timeline sets the project size and proportions) and “Project” → “Frame size” → “From the selected clip”.
+- Video editor: an “Off” checkbox on a clip (right under the name in the properties) — the picture disappears, the sound stops, and the clip darkens on the timeline; on video tracks a blue camera next to the sound button switches the picture off for the whole track (the camera turns grey and crossed out, the sound stays on).
+- Video editor: “Split” → “By shot changes…” finds where the picture changes sharply and cuts the selected video clips there, together with linked sound (sensitivity and the shortest shot are adjustable).
+- Video editor: colour matching to a reference — select clips, press “Match to a reference…” in “Colour and image” and click the reference clip on the timeline; the selected clips are matched to its colour in brightness, contrast, saturation and warmth.
+- Video editor: person and object mask (a section in the clip properties, clips up to 3 minutes) — the app finds them in the frames; you can click the person or object you need so the mask follows only it, drag an area frame, or look for people only. The background is removed (transparent), blurred, made black-and-white or darkened; amount, edge (shrink or grow), edge softness and invert (the effect on the subject itself, e.g. blur a face) change instantly without recalculating. Keying and “Hide area” stay as they were.
+- Video editor, sound properties: “Voice isolation” keeps the speech and removes the background (cut outside the voice band, noise reduction, a gate between words); also among the presets.
+- Video editor: smart fit — “Project” → “Frame size” → “Smart fit by subject”: the project frame becomes vertical, square or another shape, full-frame clips fill it, and the “camera” follows the person or the main subject.
+
+**Changed**
+
+- “Hide area”: the blur strength range is doubled.
+- Video editor, “Colour and image”: the blur range is doubled (up to 20); a “Mosaic” slider is added.
+
+**Fixed**
+
+- “Hide an area”: a changed frame size and position no longer drift back to the defaults during playback — while the frame does not move, the edit applies to the whole layer; if the frame moves, the size changes along the whole path.
+- “Hide an area”, “Track”: on vertical video (with side bars), scaled or cropped video the frame no longer turns into a horizontal one of a different size — tracking takes into account where the clip sits in the frame.
+- Video editor: previewing and exporting HDR video (for example, from an iPhone) no longer fails with an ffmpeg error when the clip is reversed, cropped or scaled to a frame with an odd side.
 ### Версия 18.0
 
 **Добавлено**

@@ -132,8 +132,7 @@ final class MAnimWindow: NSObject, NSWindowDelegate {
         w.level = .floating
         w.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
         w.delegate = self
-        w.setFrameAutosaveName("MontageAnimWindow")
-        if !w.setFrameUsingName("MontageAnimWindow") { w.center() }
+        if !MWindowPlace.apply(w, "MontageAnimWindow") { w.center() }
         window = w
         w.makeKeyAndOrderFront(nil)
     }

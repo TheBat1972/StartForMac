@@ -862,10 +862,9 @@ final class MontageTitleLibraryController: NSObject, NSWindowDelegate {
             w.hidesOnDeactivate = false
             w.contentView = NSHostingView(rootView: LangRefresh { MontageTitleLibraryView(m: MontageModel.shared) })
             w.delegate = self
-            if !w.setFrameUsingName("MontageTitleLibrary") {
+            if !MWindowPlace.apply(w, "MontageTitleLibrary") {
                 w.setFrameTopLeftPoint(NSPoint(x: vf.maxX - w.frame.width - 12, y: vf.maxY - 12))
             }
-            w.setFrameAutosaveName("MontageTitleLibrary")
             window = w
             NotificationCenter.default.addObserver(self, selector: #selector(languageChanged), name: .languageChanged, object: nil)
             DispatchQueue.global(qos: .utility).async { _ = MTitleFonts.available }     // список шрифтов собирается заранее
