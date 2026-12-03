@@ -161,7 +161,7 @@ struct MScopesView: View {
 
     private static let cols = 128, levels = 96, grid = 96
 
-    private var token: MColorAdj? { m.selected?.color }
+    private var token: MColorAdj? { m.gradeTarget?.color }
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -326,7 +326,8 @@ struct MGradeView: View {
     @State private var tab = 0
 
     private func editColor(_ f: @escaping (inout MColorAdj) -> Void) {
-        m.editSelected { var k = $0.color ?? MColorAdj(); f(&k); $0.color = k.isActive ? k : nil }
+        guard let id = m.gradeTarget?.id else { return }
+        m.editClip(id) { var k = $0.color ?? MColorAdj(); f(&k); $0.color = k.isActive ? k : nil }
     }
 
     private func wheelBinding(_ id: UUID, _ kp: WritableKeyPath<MColorAdj, MWheel?>) -> Binding<MWheel> {
@@ -374,14 +375,14 @@ struct MGradeView: View {
     }
 
     var body: some View {
-        if let c = m.selected, c.kind == .video || c.kind == .image {
+        if let c = m.gradeTarget {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         Text(c.name).font(.callout).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
                         Spacer()
                         if c.color?.isActive == true {
-                            Button(T("Сбросить цвет")) { m.editSelected { $0.color = nil } }.controlSize(.small)
+                            Button(T("Сбросить цвет")) { m.editClip(c.id) { $0.color = nil } }.controlSize(.small)
                         }
                     }
                     Picker("", selection: $tab) {
@@ -454,7 +455,7 @@ struct MGradeView: View {
                 .padding(16)
             }
         } else {
-            VStack { Spacer(); Text(T("Выберите на дорожке видео или картинку, чтобы править их цвет.")).foregroundColor(.secondary).multilineTextAlignment(.center).padding(); Spacer() }
+            VStack { Spacer(); Text(T("Поставьте указатель на видео или картинку: цвет правится у клипа под указателем.")).foregroundColor(.secondary).multilineTextAlignment(.center).padding(); Spacer() }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
@@ -578,6 +579,67 @@ struct MHueBar: View {
     }
 }
 
+/// Схема области поправки: кадр под маркером и выбранная часть (жёлтым). Показывает, где примерно действует градиент или овал
+struct MAreaPreview: View {
+    let sec: MSecondary
+    let aspect: CGFloat
+    let image: NSImage?
+
+    var body: some View {
+        GeometryReader { g in
+            let w = g.size.width, h = g.size.height
+            ZStack {
+                Color.black
+                if let img = image { Image(nsImage: img).resizable().aspectRatio(contentMode: .fill).frame(width: w, height: h).clipped() }
+                area(w, h)
+                    .fill(Color.yellow.opacity(0.35), style: FillStyle(eoFill: true))
+                outline(w, h).stroke(Color.yellow, lineWidth: 1.5)
+            }
+            .frame(width: w, height: h)
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+        }
+        .aspectRatio(aspect, contentMode: .fit)
+        .frame(maxWidth: 260)
+        .help(T("Схема: жёлтым выделена часть кадра, которую затронет поправка (для овала с галочкой «снаружи» — всё, кроме овала). Мягкость края на схеме не показана."))
+    }
+
+    private func oval(_ w: CGFloat, _ h: CGFloat) -> CGRect {
+        let rw = CGFloat(sec.oW) * w, rh = CGFloat(sec.oH) * h
+        return CGRect(x: CGFloat(sec.oX) * w - rw / 2, y: CGFloat(sec.oY) * h - rh / 2, width: rw, height: rh)
+    }
+
+    /// Граница градиента: линия, перпендикулярная (sin a, cos a), на расстоянии gPos от центра; выбрана сторона «меньше»
+    private func grad(_ w: CGFloat, _ h: CGFloat) -> (line: Path, area: Path) {
+        let a = sec.gAngle * Double.pi / 180
+        let n = CGPoint(x: sin(a), y: cos(a)), t = CGPoint(x: -cos(a), y: sin(a))
+        let p0 = CGPoint(x: 0.5 + CGFloat(sec.gPos) * n.x, y: 0.5 + CGFloat(sec.gPos) * n.y)
+        func pt(_ k: CGFloat, _ d: CGFloat) -> CGPoint { CGPoint(x: (p0.x + t.x * k - n.x * d) * w, y: (p0.y + t.y * k - n.y * d) * h) }
+        var line = Path(); line.move(to: pt(-3, 0)); line.addLine(to: pt(3, 0))
+        var area = Path(); area.move(to: pt(-3, 0)); area.addLine(to: pt(3, 0)); area.addLine(to: pt(3, 3)); area.addLine(to: pt(-3, 3)); area.closeSubpath()
+        return (line, area)
+    }
+
+    private func area(_ w: CGFloat, _ h: CGFloat) -> Path {
+        switch sec.shape {
+        case 1: return grad(w, h).area
+        case 2:
+            var p = Path()
+            if sec.oOut { p.addRect(CGRect(x: 0, y: 0, width: w, height: h)) }
+            p.addEllipse(in: oval(w, h))
+            return p
+        default: return Path(CGRect(x: 0, y: 0, width: w, height: h))
+        }
+    }
+
+    private func outline(_ w: CGFloat, _ h: CGFloat) -> Path {
+        switch sec.shape {
+        case 1: return grad(w, h).line
+        case 2: return Path(ellipseIn: oval(w, h))
+        default: return Path()
+        }
+    }
+}
+
 struct MSecondaryTab: View {
     @ObservedObject var m: MontageModel
     let id: UUID
@@ -587,7 +649,7 @@ struct MSecondaryTab: View {
     private var cur: MSecondary? { list.first(where: { $0.id == sel }) ?? list.first }
 
     private func edit(_ f: @escaping (inout [MSecondary]) -> Void) {
-        m.editSelected { var k = $0.color ?? MColorAdj(); var a = k.secondary ?? []; f(&a); k.secondary = a.isEmpty ? nil : a; $0.color = k.isActive ? k : nil }
+        m.editClip(id) { var k = $0.color ?? MColorAdj(); var a = k.secondary ?? []; f(&a); k.secondary = a.isEmpty ? nil : a; $0.color = k.isActive ? k : nil }
     }
 
     private func bind<V>(_ kp: WritableKeyPath<MSecondary, V>, _ def: V) -> Binding<V> {
@@ -677,6 +739,10 @@ struct MSecondaryTab: View {
                         Text(T("Градиент")).tag(1)
                         Text(T("Овал")).tag(2)
                     }.pickerStyle(.segmented).labelsHidden()
+                }
+                if let c0 = cur, c0.shape != 0 {
+                    MAreaPreview(sec: c0, aspect: CGFloat(max(1, m.project.width)) / CGFloat(max(1, m.project.height)), image: m.previewImage)
+                        .frame(maxWidth: .infinity)
                 }
                 if cur?.shape == 1 {
                     srow(T("Угол"), \.gAngle, -180...180, 0, deg)

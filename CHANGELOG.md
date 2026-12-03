@@ -1,5 +1,57 @@
 # Что нового / What's new
 
+### Версия 18.0
+
+**Добавлено**
+
+- «Убрать паузы…» (меню «Звук»): программа находит тишину в звуке выбранного клипа и вырезает её, оставшееся сдвигается вплотную; картинка и звук связанных клипов режутся одинаково. Настраиваются порог тишины в дБ, самая короткая пауза и запас с каждой стороны, чтобы речь не обрезалась. Одно действие отмены возвращает всё назад.
+- Точная подгонка кусков прямо на столе: «сдвиг содержимого» (⌥ + перетаскивание клипа) — клип стоит на месте и не меняет длину, меняется только виденный в нём отрезок файла; «сдвиг между соседями» (⌘ + перетаскивание клипа, у которого есть соседи с обеих сторон) — клип движется, а соседи подстраиваются, общая длина не меняется; «перенос стыка» (⌥ + перетаскивание края клипа) — стык с соседним клипом сдвигается, один короче, другой длиннее. Всё работает вместе со связанным звуком, пределы по длине файлов учитываются.
+- «Корректирующий слой» (меню «Титры»): особый клип на верхней дорожке, который накладывает яркость, контраст, цветность, оттенок, теплоту, резкость, размытие и виньетку на всё, что лежит под ним, пока слой стоит на столе. Один слой — одна правка на весь кусок ролика вместо правки каждого клипа. Двигается и растягивается, как титр; цветокоррекция (колёса, кривые, таблица цвета) открывается тем же окном.
+- «Субтитры» (меню «Титры»): «Загрузить субтитры (SRT)…» раскладывает реплики из файла SRT титрами по времени от указателя, «Сохранить субтитры (SRT)…» записывает их обратно. Каждая реплика — обычный титр: текст правится, положение, шрифт и цвет меняются, реплики двигаются и режутся. При выводе в файл флажок «Вшить в картинку» решает, будут ли субтитры в самом видео; если выключен, рядом с роликом сохраняется файл .srt.
+- «Скрыть область» (меню «Титры»): размытие или мозаика на куске кадра, чтобы спрятать лицо, номер машины или экран. Рамка (прямоугольник или овал) тянется мышкой прямо в окне просмотра; на каждом новом месте указателя ставится ключ, и рамка плавно едет между ключами. Кнопка «Следить» отдаёт слежение системе: рамка сама идёт за предметом от указателя до конца слоя (нужно, чтобы ролик под слоем занимал весь кадр). Настраиваются способ, форма, сила и мягкость края.
+- Обрезка правого края клипа тянется дальше соседа: если в файле есть материал, клип толкает то, во что упирается; потянули обратно — возвращается на место.
+- Библиотека: несколько файлов можно выбрать щелчками с ⇧ или ⌘ и убрать разом клавишей Delete или правой кнопкой («Убрать выбранные из библиотеки»). Файлы, которые лежат на дорожках, остаются, об этом сообщается.
+- Цветокоррекция, вторичная поправка: под выбором области (градиент, овал) показывается схема кадра с выделенной жёлтым частью, которую затронет поправка; она сразу меняется при движении ползунков.
+- «Копировать дорожку правее» (⇧⌘C) и «Копировать весь монтаж правее» (⌥⇧⌘C) в меню «Копирование»: копируют клипы целиком с указателя и правее — на выбранной дорожке или на всех дорожках, включая те, через которые проходит указатель. Связанные клипы берутся вместе, даже если лежат левее указателя. Скопированное выделяется; вставка — на указатель.
+- «Выделить дорожку правее» (⇧⌘A) и «Выделить весь монтаж правее» (⌥⇧⌘A): только выделяют клипы с указателя и правее, со связанными. Пункты меню «Копирование» собраны в два блока: дорожка и весь монтаж (выделить, копировать, вырезать).
+- «Выделить всё» (⌘A) в меню «Копирование»: выделяет все клипы монтажа на всех дорожках, кроме закрытых замком.
+- Цветокоррекция правит клип под указателем, а если их несколько — верхний, видимый на экране (выбранный корректирующий слой правится сам). Название клипа показано вверху окна.
+- «Вырезать дорожку правее» (⇧⌘X) и «Вырезать весь монтаж правее» (⌥⇧⌘X): то же, что копирование с указателя и правее, но скопированное сразу убирается со стола (остальное не сдвигается); вставка обычная. Закрытые дорожки не участвуют.
+- Закладку на линии времени можно перенести: зажмите её и тяните (с прилипанием к краям клипов).
+- Перетаскивание клипа с зажатой ⌃ — только по вертикали, на другую дорожку: время клипа не меняется, синхронизация не сбивается.
+
+**Исправлено**
+
+- Составной клип разворачивается на своём месте: видео — с его дорожки и выше (если занято — на ближайшие свободные), звук — на свои или следующие свободные дорожки; недостающие дорожки добавляются. Раньше клипы возвращались на дорожки, где лежали при сборке, и при занятом месте разворачивание не выполнялось. Копии одного составного клипа разворачиваются в независимые клипы; клип, заезжавший переходом на клип снаружи, при сворачивании теряет переход; если внутри пропал файл вложенного составного клипа, пересборка не запускается и выводится пояснение.
+- Оптимизирована логика вырезания, вставки, копирования и перемещения клипов.
+- Масштаб стола меняется только вручную.
+
+### Version 18.0
+
+**Added**
+
+- “Remove silences…” (the “Sound” menu): finds silence in the sound of the selected clip and cuts it out, the rest closes up; picture and sound of linked clips are cut the same way. The silence threshold in dB, the shortest pause and the margin on each side (so speech is not clipped) are adjustable. One undo brings everything back.
+- Precise trimming right on the timeline: “slip” (⌥ + drag a clip) — the clip stays in place and keeps its length, only the part of the file it shows changes; “slide” (⌘ + drag a clip that has neighbours on both sides) — the clip moves and the neighbours adjust, the total length stays the same; “rolling edit” (⌥ + drag a clip edge) — the joint with the neighbouring clip moves, one gets shorter and the other longer. All of it works together with linked sound and respects file length limits.
+- “Adjustment layer” (the “Titles” menu): a special clip on the top track that applies brightness, contrast, saturation, hue, warmth, sharpness, blur and vignette to everything below it for as long as the layer is on the timeline. One layer instead of correcting every clip. It moves and stretches like a title; colour grading (wheels, curves, colour table) opens in the same window.
+- “Subtitles” (the “Titles” menu): “Load subtitles (SRT)…” lays out the lines of an SRT file as titles in time from the marker, “Save subtitles (SRT)…” writes them back. Each line is an ordinary title: the text is editable, position, font and colour can be changed, lines can be moved and cut. On export the “Burn into the picture” checkbox decides whether subtitles go into the video itself; when off, an .srt file is saved next to the video.
+- “Hide an area” (the “Titles” menu): blur or mosaic on a part of the frame to hide a face, a number plate or a screen. The frame (rectangle or oval) is dragged with the mouse right in the preview; a key is set at each new marker position and the frame moves smoothly between keys. The “Track” button hands tracking to the system: the frame follows the object by itself from the marker to the end of the layer (the clip under the layer must fill the whole frame). Method, shape, strength and edge softness are adjustable.
+- Trimming the right edge of a clip can go past its neighbour: if the file has more material, the clip pushes whatever it runs into; drag back and it returns.
+- Library: several files can be selected with ⇧- or ⌘-clicks and removed at once with the Delete key or the right-click menu (“Remove the selected from the library”). Files that are on the tracks stay, and you are told so.
+- Colour grading, secondary correction: under the area choice (gradient, oval) a diagram of the frame shows the affected part in yellow; it updates as the sliders move.
+- “Copy the track to the right” (⇧⌘C) and “Copy the whole montage to the right” (⌥⇧⌘C) in the “Copy” menu: copy whole clips from the marker onwards — on the selected track or on all tracks, including those the marker passes through. Linked clips are taken together, even if they lie to the left of the marker. What is copied gets selected; pasting goes to the marker.
+- “Cut the track to the right” (⇧⌘X) and “Cut the whole montage to the right” (⌥⇧⌘X): the same as copying from the marker onwards, but what is copied is removed from the timeline at once (nothing else moves); pasting is as usual. Locked tracks do not take part.
+- “Select the track to the right” (⇧⌘A) and “Select the whole montage to the right” (⌥⇧⌘A): only select the clips from the playhead to the right, with their linked clips. The “Copy” menu items are grouped in two blocks: track and whole montage (select, copy, cut).
+- “Select all” (⌘A) in the “Copy” menu: selects all clips of the montage on all tracks, except those on locked tracks.
+- Colour grading edits the clip under the playhead, or the topmost one visible on screen if there are several (a selected adjustment layer is edited itself). The clip name is shown at the top of the window.
+- A bookmark on the timeline can be moved: press and hold it, then drag (snaps to clip edges).
+- Dragging a clip with ⌃ held moves it only vertically, to another track: its time does not change, so sync is kept.
+
+**Fixed**
+
+- A compound clip expands in place: video from its own track upward (or the nearest free tracks above), sound onto its own or the next free tracks; missing tracks are added. Previously the clips went back to the tracks they had when the compound was made, and expanding failed if those were busy. Copies of one compound clip expand into independent clips; a clip that overlapped an outside clip with a transition loses that transition when collapsed; if the file of a nested compound clip is missing, rebuilding does not start and an explanation is shown.
+- Optimised logic of cutting, pasting, copying and moving clips.
+- The timeline zoom changes only by hand.
+
 ### Версия 17.1
 
 **Добавлено**

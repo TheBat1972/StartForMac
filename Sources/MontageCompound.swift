@@ -7,6 +7,14 @@ struct MCompound: Codable, Equatable {
     var media: [MMedia]
     var length: Double
     var alpha: Bool           // есть прозрачные места: файл с альфа-каналом (ProRes 4444)
+    var vTracks: Int? = nil   // сколько было видеодорожек при сборке (номера звуковых дорожек внутри считаются от него)
+    /// Число видеодорожек, от которого считаются звуковые внутри; у старых составных (без vTracks) — догадка по самим клипам
+    var videoCount: Int {
+        if let v = vTracks { return v }
+        let maxV = clips.filter { $0.isVisual }.map { $0.track }.max() ?? 0
+        let minA = clips.filter { !$0.isVisual }.map { $0.track }.min()
+        return min(minA ?? Int.max, max(maxV + 1, 3))
+    }
 }
 
 extension MontageModel {
@@ -100,7 +108,11 @@ extension MontageModel {
         sub.muteTracks = project.muteTracks; sub.soloTracks = project.soloTracks
         sub.duckOn = project.duckOn; sub.duckTracks = project.duckTracks
         sub.duckDepth = project.duckDepth; sub.duckAttack = project.duckAttack; sub.duckRelease = project.duckRelease
-        sub.clips = members.map { var c = $0; c.start -= t0; return c }
+        // клип, заезжающий переходом на клип снаружи, теряет переход (переход потом ставится на сам составной клип)
+        let memberIDs = Set(members.map { $0.id })
+        let edge = Set(members.filter { m in m.isVisual && m.transition != .none && project.clips.contains { o in
+            !memberIDs.contains(o.id) && o.track == m.track && o.start < m.start - 0.001 && o.end > m.start + 0.001 } }.map { $0.id })
+        sub.clips = members.map { var c = $0; c.start -= t0; if edge.contains(c.id) { c.transition = .none; c.transitionDur = nil }; return c }
         sub.media = project.media.filter { m in members.contains { $0.path == m.path } }
         let alpha = !coversFrame(sub.clips, length: length)
         let newID = UUID()
@@ -129,8 +141,15 @@ extension MontageModel {
             c.inPoint = 0
             c.outPoint = length
             c.hasAudio = hasAudio
-            c.compound = MCompound(clips: sub.clips, media: sub.media, length: length, alpha: alpha)
+            c.compound = MCompound(clips: sub.clips, media: sub.media, length: length, alpha: alpha, vTracks: MTracks.video)
             self.project.clips.append(c)
+            // составной клип без перехода не наезжает на соседа слева: он и всё правее на его дорожке выталкиваются вправо
+            if let l = self.project.clips.filter({ $0.id != c.id && $0.track == c.track && $0.start < c.start - 0.001 && $0.end > c.start + 0.001 }).max(by: { $0.end < $1.end }) {
+                let d = l.end - c.start
+                for i in self.project.clips.indices where self.project.clips[i].track == c.track && self.project.clips[i].start >= c.start - 0.001 {
+                    self.project.clips[i].start += d
+                }
+            }
             self.selection = c.id
             self.extra = []
         }
@@ -144,18 +163,64 @@ extension MontageModel {
             message = T("Составной клип обрезан или ускорен: верните длину и скорость, чтобы развернуть")
             return
         }
-        let inner = comp.clips.map { x -> MClip in var y = x; y.start += c.start; return y }
+        // раскрывается на своём месте: нижний видеоклип — на дорожку составного, остальные выше в том же порядке (если занято — на ближайшие
+        // свободные выше); звук — на свои дорожки A1, A2 … или следующие свободные. Недостающие дорожки добавляются, остальной монтаж не двигается
+        let cv = comp.videoCount
+        // клипы изнутри получают новые номера и новые связки: копии одного составного клипа разворачиваются в независимые клипы
+        var newLinks: [UUID: UUID] = [:]
+        let inner = comp.clips.map { x -> MClip in
+            var y = x
+            y.id = UUID()
+            if let l = x.linkID { if newLinks[l] == nil { newLinks[l] = UUID() }; y.linkID = newLinks[l] }
+            y.start += c.start
+            return y
+        }
         let others = project.clips.filter { $0.id != c.id }
-        for x in inner where others.contains(where: { $0.track == x.track && $0.start < x.end - 0.01 && $0.end > x.start + 0.01 }) {
+        func vOrd(_ x: MClip) -> Int? { x.isVisual ? min(x.track, MTracks.maxEach - 1) : nil }
+        func aOrd(_ x: MClip) -> Int? { x.isVisual ? nil : max(0, x.track - cv) }
+        func busy(video: Bool, ord: Int, _ x: MClip) -> Bool {
+            let count = video ? MTracks.video : MTracks.audio
+            guard ord < count else { return false }                     // такой дорожки ещё нет — будет добавлена пустой
+            let t = video ? ord : MTracks.video + ord
+            if trackLocked(t) { return true }
+            return others.contains { $0.track == t && $0.start < x.end - 0.01 && $0.end > x.start + 0.01 }
+        }
+        func place(video: Bool, from: Int) -> Int? {
+            let mine = inner.filter { (video ? vOrd($0) : aOrd($0)) != nil }
+            guard !mine.isEmpty else { return 0 }
+            let lo = mine.compactMap { video ? vOrd($0) : aOrd($0) }.min() ?? 0
+            let hi = mine.compactMap { video ? vOrd($0) : aOrd($0) }.max() ?? 0
+            var b = from
+            while b + (hi - lo) < MTracks.maxEach {
+                if !mine.contains(where: { busy(video: video, ord: b + ((video ? vOrd($0) : aOrd($0)) ?? 0) - lo, $0) }) { return b - lo }
+                b += 1
+            }
+            return nil
+        }
+        guard let dv = place(video: true, from: MTracks.isVideo(c.track) ? c.track : 0),
+              let da = place(video: false, from: inner.compactMap(aOrd).min() ?? 0) else {
             message = T("На дорожках не хватает места, чтобы развернуть составной клип")
             return
         }
+        let needV = max(MTracks.video, (inner.compactMap(vOrd).map { $0 + dv }.max() ?? -1) + 1)
+        let needA = max(MTracks.audio, (inner.compactMap(aOrd).map { $0 + da }.max() ?? -1) + 1)
         checkpoint()
-        project.clips.removeAll { $0.id == c.id }
-        project.clips.append(contentsOf: inner)
+        var p = project
+        let addV = needV - MTracks.video
+        if addV > 0 { for i in p.clips.indices where p.clips[i].track >= MTracks.video { p.clips[i].track += addV } }
+        p.vTracks = needV; p.aTracks = needA
+        p.clips.removeAll { $0.id == c.id }
+        let placed = inner.map { x -> MClip in
+            var y = x
+            if let o = vOrd(x) { y.track = o + dv } else if let o = aOrd(x) { y.track = needV + o + da }
+            return y
+        }
+        p.clips.append(contentsOf: placed)
+        if addV > 0, let t = activeTrack, t >= MTracks.video { activeTrack = t + addV }
+        project = p
+        selection = placed.first?.id
+        extra = Set(placed.dropFirst().map { $0.id })
         for m in comp.media where !project.media.contains(where: { $0.path == m.path }) { project.media.append(m) }
-        selection = inner.first?.id
-        extra = Set(inner.dropFirst().map { $0.id })
     }
 
     /// Файл составного клипа пропал (проект открыт на другом Маке или папку очистили): собирает его заново из того, что внутри
@@ -163,9 +228,14 @@ extension MontageModel {
         guard !compoundBusy else { return }
         guard let c = project.clips.first(where: { $0.compound != nil && !FileManager.default.fileExists(atPath: $0.path) }),
               let comp = c.compound else { return }
+        // внутри лежит составной клип, чей файл тоже пропал: собирать нечем
+        if comp.clips.contains(where: { $0.compound != nil && !FileManager.default.fileExists(atPath: $0.path) }) {
+            message = T("Не собрать составной клип: внутри него есть другой составной клип, чей файл тоже пропал. Разверните внешний составной клип, затем разверните вложенный и при необходимости сверните заново.")
+            return
+        }
         var sub = MProject()
         sub.width = project.width; sub.height = project.height; sub.fps = project.fps
-        sub.vTracks = project.vTracks; sub.aTracks = project.aTracks
+        sub.vTracks = comp.videoCount; sub.aTracks = max(project.aTracks ?? 3, MTracks.audio)
         sub.clips = comp.clips; sub.media = comp.media
         let out = Self.compoundDir.appendingPathComponent(URL(fileURLWithPath: c.path).lastPathComponent)
         let id = c.id

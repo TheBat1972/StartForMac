@@ -553,6 +553,10 @@ struct MClip: Identifiable, Codable, Equatable {
     var rot: Int? = nil           // поворот по часовой стрелке в четвертях оборота: 1 — 90°, 2 — 180°, 3 — 270° (nil — без поворота)
     var flipH: Bool? = nil        // зеркально слева направо
     var flipV: Bool? = nil        // зеркально сверху вниз
+    var adj: Bool? = nil          // корректирующий слой (титр без текста): цвет, размытие и виньетка действуют на всё, что лежит под ним
+    var hide: MHide? = nil        // скрытие области (размытие или мозаика в движущейся рамке); рамка — в keys
+    var sub: Bool? = nil          // титр — реплика субтитров (для SRT и для переключателя «вшить в картинку»)
+    var vignette: Double? = nil   // виньетка корректирующего слоя: затемнение по краям, 0…1
     var reversed: Bool? = nil     // клип играется задом наперёд в своих границах (обрезка и место на столе те же)
     var keying: MKeying? = nil    // настройки вырезания фона по цвету; действуют, только если keying.on
     var outline: Double? = nil    // контур букв титра: толщина в долях размера текста (nil — без контура)
@@ -689,6 +693,10 @@ final class MontageExportSettings: ObservableObject, VideoSettingsHolder {
     @Published var loudTarget: Double = UserDefaults.standard.object(forKey: "montageExportLUFS") as? Double ?? -16 {
         didSet { UserDefaults.standard.set(loudTarget, forKey: "montageExportLUFS") }
     }
+    /// Вшить субтитры в картинку; если выключено — рядом с роликом кладётся файл .srt, а в картинке субтитров нет
+    @Published var burnSubs: Bool = UserDefaults.standard.object(forKey: "montageExportBurnSubs") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(burnSubs, forKey: "montageExportBurnSubs") }
+    }
     /// Выводить только отрезок между отметками «вход» и «выход» (если они стоят)
     @Published var useRange = true
     /// Сборка составного клипа: 1 — обычный файл, 2 — файл с прозрачностью (ProRes 4444); размер, формат и громкость — как у проекта
@@ -783,7 +791,7 @@ enum MontageRender {
     private static func n(_ v: Double) -> String { String(format: "%.3f", v) }
 
     /// Выражение ffmpeg для значения между ключевыми кадрами; local — выражение «секунд от начала клипа»
-    private static func keyExpr(_ keys: [MKey], local: String, ease: Bool, spline: Bool = false, _ val: (MKey) -> Double) -> String {
+    static func keyExpr(_ keys: [MKey], local: String, ease: Bool, spline: Bool = false, _ val: (MKey) -> Double) -> String {
         let ks = keys.sorted { $0.t < $1.t }
         guard let last = ks.last else { return "0" }
         var e = "(\(n(val(last))))"
@@ -832,7 +840,7 @@ enum MontageRender {
         intervals.append("\(n(start)) \(fin)")
         return intervals.joined(separator: ";")
     }
-    private static func even(_ v: Int) -> Int { max(2, v - v % 2) }
+    static func even(_ v: Int) -> Int { max(2, v - v % 2) }
 
     static func fontPath() -> String? {
         ["/System/Library/Fonts/Supplemental/Arial.ttf", "/System/Library/Fonts/Helvetica.ttc", "/Library/Fonts/Arial.ttf"]
@@ -892,6 +900,50 @@ enum MontageRender {
         return (h.0, h.1.type, h.1.d)
     }
 
+    /// Цепочка фильтров корректирующего слоя (пусто, если слой ничего не меняет)
+    static func adjustmentFilters(_ c: MClip, n: (Double) -> String) -> [String] {
+        var f: [String] = []
+        if let lp = c.color?.lut, let safe = safeLUT(lp) { f.append("lut3d=file='\(safe)':interp=tetrahedral") }
+        if let k = c.color {
+            if abs(k.exposure) > 0.01 {
+                let e = n(pow(2, k.exposure))
+                f.append("lutrgb=r='clip(val*\(e),minval,maxval)':g='clip(val*\(e),minval,maxval)':b='clip(val*\(e),minval,maxval)'")
+            }
+            if k.blackPoint > 0.003 || k.whitePoint < 0.997 {
+                let b = n(min(0.5, max(0, k.blackPoint))), w = n(max(k.blackPoint + 0.05, min(1, k.whitePoint)))
+                f.append("colorlevels=rimin=\(b):gimin=\(b):bimin=\(b):rimax=\(w):gimax=\(w):bimax=\(w)")
+            }
+            if abs(k.brightness) > 0.001 || abs(k.contrast - 1) > 0.001 || abs(k.saturation - 1) > 0.001 || abs(k.gamma - 1) > 0.001 {
+                f.append("eq=brightness=\(n(k.brightness)):contrast=\(n(k.contrast)):saturation=\(n(k.saturation)):gamma=\(n(k.gamma))")
+            }
+            if abs(k.hue) > 0.5 { f.append("hue=h=\(n(k.hue))") }
+            if abs(k.warmth) > 0.001 {
+                let w = n(k.warmth * 0.3), cw = n(-k.warmth * 0.3)
+                f.append("colorbalance=rs=\(w):bs=\(cw):rm=\(w):bm=\(cw):rh=\(w):bh=\(cw)")
+            }
+            if abs(k.tint) > 0.003 {
+                let g = n(-k.tint * 0.3), rb = n(k.tint * 0.15)
+                f.append("colorbalance=rs=\(rb):gs=\(g):bs=\(rb):rm=\(rb):gm=\(g):bm=\(rb):rh=\(rb):gh=\(g):bh=\(rb)")
+            }
+            if k.lift?.isActive == true || k.mid?.isActive == true || k.gain?.isActive == true {
+                let a = (k.lift ?? MWheel()).rgb, b = (k.mid ?? MWheel()).rgb, g = (k.gain ?? MWheel()).rgb
+                f.append("colorbalance=rs=\(n(a.r)):gs=\(n(a.g)):bs=\(n(a.b)):rm=\(n(b.r)):gm=\(n(b.g)):bm=\(n(b.b)):rh=\(n(g.r)):gh=\(n(g.g)):bh=\(n(g.b))")
+            }
+            if let cv = k.curves, cv.isActive {
+                func pts(_ p: [MPt]) -> String { p.sorted { $0.x < $1.x }.map { "\(n($0.x))/\(n($0.y))" }.joined(separator: " ") }
+                var parts: [String] = []
+                for (name, arr) in [("master", cv.master), ("red", cv.red), ("green", cv.green), ("blue", cv.blue)] where !MCurves.isFlat(arr) {
+                    parts.append("\(name)='\(pts(arr))'")
+                }
+                f.append("curves=" + parts.joined(separator: ":"))
+            }
+            if k.sharpness > 0.001 { f.append("unsharp=5:5:\(n(k.sharpness * 1.5))") }
+            if k.blur > 0.01 { f.append("gblur=sigma=\(n(k.blur))") }
+        }
+        if let v = c.vignette, v > 0.01 { f.append("vignette=angle=\(n(0.2 + v * 0.9)):mode=forward:eval=init") }
+        return f
+    }
+
     static func plan(_ project: MProject, tools t: FFTools, from t0: Double, to t1: Double, mode: Mode, tempDir: URL) throws -> Plan {
         let planTag = String(UUID().uuidString.prefix(8))
         let ctx = 3.5                                   // запас, чтобы перед нужным местом попали переходы и затухания
@@ -945,6 +997,7 @@ enum MontageRender {
             if c.freeze == true { v.srcIn = c.freezeAt ?? c.inPoint; v.srcSpan = 0.5 }
             switch c.kind {
             case .title:
+                if c.sub == true, exportSettings?.burnSubs == false { continue }
                 if let ps = c.plate, let st = MPlateStyle(rawValue: ps) {
                     if soundOnly { continue }
                     let pw = max(32, Int((Double(W) * (c.plateW ?? 0.8)).rounded())), ph = max(32, Int((Double(H) * (c.plateH ?? 0.2)).rounded()))
@@ -1011,6 +1064,21 @@ enum MontageRender {
                 let c = v.c
                 step += 1
                 let next = "o\(step)"
+                if c.kind == .title, c.adj == true, let hd = c.hide {
+                    parts += MontageRender.hideGraph(c, hd, step: step, cur: cur, next: next, a: a, W: W, H: H, fps: fps, D: D, s: v.s, e: v.e, n: n)
+                    cur = next
+                    continue
+                }
+                if c.kind == .title, c.adj == true {
+                    // корректирующий слой: копия всего, что собрано под ним, проходит через цвет, размытие и виньетку и ложится обратно на время слоя
+                    let fl = MontageRender.adjustmentFilters(c, n: n)
+                    if fl.isEmpty { continue }
+                    parts.append("[\(cur)]split[ja\(step)][jb\(step)]")
+                    parts.append("[jb\(step)]\(fl.joined(separator: ","))[jc\(step)]")
+                    parts.append("[ja\(step)][jc\(step)]overlay=eof_action=pass:enable='between(t,\(n(v.s)),\(n(v.e)))'[\(next)]")
+                    cur = next
+                    continue
+                }
                 if c.kind == .title, let ps = c.plate, let st = MPlateStyle(rawValue: ps) {
                     // графическая подложка: готовая картинка, положение — центр (tx, ty) в долях кадра
                     guard v.index >= 0 else { continue }
@@ -1859,7 +1927,7 @@ final class MontageModel: ObservableObject {
         didSet {
             UserDefaults.standard.set(selection?.uuidString, forKey: "mt.sel")
             if selection != nil { activeTrack = nil }
-            if let s = selection { sourcePath = nil; mediaSel = nil; extra.remove(s) } else { extra.removeAll() }
+            if let s = selection { sourcePath = nil; mediaSel = nil; mediaMulti.removeAll(); extra.remove(s) } else { extra.removeAll() }
             if soloMode { refreshView() }
         }
     }
@@ -1867,6 +1935,7 @@ final class MontageModel: ObservableObject {
     @Published var sourcePath: String?
     @Published var sourceIsImage = false
     @Published var mediaSel: UUID?
+    @Published var mediaMulti: Set<UUID> = []   // несколько файлов библиотеки, выбранных с ⇧ или ⌘ (для удаления разом)
     @Published var libraryQuery = ""   // строка поиска по библиотеке
     @Published var scrollTick = 0      // каждый раз, когда библиотеку надо прокрутить к выбранному файлу
     /// Режим рамки в окне просмотра: false — размер и место, true — обрезка
@@ -2865,6 +2934,28 @@ final class MontageModel: ObservableObject {
 
     func clip(_ id: UUID) -> MClip? { project.clips.first(where: { $0.id == id }) }
 
+    /// Кому достаётся цветокоррекция: выбранный корректирующий слой, иначе клип под указателем — из нескольких верхний, тот, что виден на экране;
+    /// если под указателем пусто — выбранный видео/фото клип
+    var gradeTarget: MClip? {
+        if let s = selected, s.kind == .title, s.adj == true, s.hide == nil { return s }
+        let t = playhead
+        let under = project.clips.filter { ($0.kind == .video || $0.kind == .image) && $0.start <= t + 0.001 && $0.end > t + 0.001 }
+        if let top = under.max(by: { $0.track < $1.track }) { return top }
+        if let s = selected, s.kind == .video || s.kind == .image { return s }
+        return nil
+    }
+
+    /// Правка одного клипа (с учётом замка дорожки)
+    func editClip(_ id: UUID, _ f: (inout MClip) -> Void) {
+        guard let c = clip(id) else { return }
+        if isLocked(c) { warnLocked(); return }
+        if Date().timeIntervalSince(lastCheckpoint) > 1.0 { checkpoint() }
+        lastCheckpoint = Date()
+        var cl = project.clips
+        if let i = cl.firstIndex(where: { $0.id == id }) { f(&cl[i]) }
+        project.clips = cl
+    }
+
     /// Клип вместе со всеми, с кем он связан
     func group(of id: UUID) -> [MClip] {
         guard let c = clip(id) else { return [] }
@@ -3259,6 +3350,30 @@ final class MontageModel: ObservableObject {
         if let f = folder { openFolders.insert(f) }
     }
 
+    /// Щелчок по файлу в библиотеке: с ⇧ или ⌘ файл добавляется в выбор или убирается из него, без них — выбран только он
+    func mediaClick(_ x: MMedia, additive: Bool) {
+        guard additive else { mediaMulti.removeAll(); showSource(x); return }
+        if mediaMulti.isEmpty, let cur = mediaSel { mediaMulti.insert(cur) }
+        if mediaMulti.contains(x.id) { mediaMulti.remove(x.id) } else { mediaMulti.insert(x.id) }
+        if let any = mediaMulti.first, mediaMulti.count == 1 { mediaMulti.removeAll(); if let y = project.media.first(where: { $0.id == any }) { showSource(y) } }
+    }
+
+    /// Убрать из библиотеки сразу несколько файлов; те, что лежат на дорожках, остаются
+    func removeMedia(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        let used = Set(project.clips.map { $0.path })
+        let doomed = project.media.filter { ids.contains($0.id) && !used.contains($0.path) }
+        let kept = ids.count - doomed.count
+        if !doomed.isEmpty {
+            checkpoint()
+            let gone = Set(doomed.map { $0.id })
+            project.media.removeAll { gone.contains($0.id) }
+            if let s = mediaSel, gone.contains(s) { closeSource() }
+        }
+        mediaMulti.removeAll()
+        if kept > 0 { message = String(format: T("Файлов оставлено, потому что они на дорожках: %d"), kept) }
+    }
+
     func removeMedia(_ id: UUID) {
         guard let m = project.media.first(where: { $0.id == id }) else { return }
         if project.clips.contains(where: { $0.path == m.path }) {
@@ -3329,14 +3444,14 @@ final class MontageModel: ObservableObject {
         selection = c.id
     }
 
-    func addTitle(at time: Double? = nil) {
+    func addTitle(at time: Double? = nil, adjustment: Bool = false) {
         let t0 = max(0, time ?? playhead)
         var c = MClip(kind: .title, track: MTracks.video - 1)
-        c.name = T("Титр")
-        c.text = T("Текст титра")
+        c.name = adjustment ? T("Корректирующий слой") : T("Титр")
+        c.text = adjustment ? T("Корректирующий слой") : T("Текст титра")
         c.start = t0
-        c.outPoint = 4
-        c.fadeIn = 0.4; c.fadeOut = 0.4
+        c.outPoint = adjustment ? 5 : 4
+        if adjustment { c.adj = true } else { c.fadeIn = 0.4; c.fadeOut = 0.4 }
         // титры — на самую верхнюю свободную дорожку видео; места нет — дорожка добавляется сама
         func topFree() -> Int? {
             MTracks.videoTracks.reversed().first(where: { tr in
@@ -3730,18 +3845,26 @@ final class MontageModel: ObservableObject {
 
     /// Удалить клип и сдвинуть то, что правее него на той же дорожке, влево
     func deleteAndClose() {
-        guard let s = selection, let c = project.clips.first(where: { $0.id == s }) else { return }
+        guard selection != nil else { return }
         if selLocked() { return }
         checkpoint()
         let gone = expandedSelection()
-        let ids = gone.map { $0.id }
+        let ids = Set(gone.map { $0.id })
         project.clips.removeAll { ids.contains($0.id) }
+        // справа от удалённого всё на его дорожке едет влево; клип, заезжавший на удалённый переходом, встаёт встык к левому соседу,
+        // если удалённый сам заезжал на левого — тоже встык (без наезда); промежуток после удалённого сохраняется
         for g in gone.sorted(by: { $0.end > $1.end }) {
-            for i in project.clips.indices where project.clips[i].track == g.track && project.clips[i].start >= g.end - 0.001 {
-                project.clips[i].start = max(0, project.clips[i].start - g.duration)
+            let right = project.clips.filter { $0.track == g.track && $0.start > g.start + 0.001 }
+            guard let first = right.min(by: { $0.start < $1.start }) else { continue }
+            let leftEnd = project.clips.filter { $0.track == g.track && $0.start <= g.start + 0.001 }.map { $0.end }.max() ?? 0
+            let to = max(g.start, min(leftEnd, g.end))
+            let shift = min(first.start, g.end) - to
+            guard shift > 0.0005 else { continue }
+            let rids = Set(right.map { $0.id })
+            for i in project.clips.indices where rids.contains(project.clips[i].id) {
+                project.clips[i].start = max(0, project.clips[i].start - shift)
             }
         }
-        _ = c
         selection = nil
     }
 
@@ -3749,30 +3872,18 @@ final class MontageModel: ObservableObject {
         guard let sel = selection, clip(sel) != nil else { return }
         let members = expandedSelection()
         if anyLocked(members) { warnLocked(); return }
-        checkpoint()
         // копия всего выбранного (со связками) идёт сразу за ним; связи копируются как отдельные новые связки
         let shift = (members.map { $0.end }.max() ?? 0) - (members.map { $0.start }.min() ?? 0)
-        var newLinks: [UUID: UUID] = [:]
-        var newSel: UUID?
-        for c in members {
-            var d = c
-            d.id = UUID()
-            d.transition = .none
-            if let l = c.linkID {
-                if newLinks[l] == nil { newLinks[l] = UUID() }
-                d.linkID = newLinks[l]
-            }
-            d.start = c.start + shift
-            if let s0 = settle(d.start, dur: d.duration, track: d.track, id: d.id) { d.start = s0 }
-            else {
-                let tr = freeTrack(c.isVisual, at: d.start, length: d.duration)
-                d.track = tr
-                d.start = settle(d.start, dur: d.duration, track: tr, id: d.id) ?? d.start
-            }
-            project.clips.append(d)
-            if c.id == sel { newSel = d.id }
-        }
-        selection = newSel
+        let lo = members.map { $0.start }.min() ?? 0
+        let own = Set(members.map { $0.track })
+        let tracks = own.count > 1 ? Set((0..<MTracks.count).filter { !trackLocked($0) }) : own     // несколько дорожек — раздвигается весь монтаж
+        let spot = pasteSpot(near: lo + shift, tracks: tracks)
+        if roomTouchesLocked(tracks: tracks, at: spot.at) { warnPasteLocked(); return }
+        checkpoint()
+        makeRoom(tracks: tracks, at: spot.at, len: shift + (spot.place - spot.at), excluding: spot.hosts)
+        let pairs = placeCopies(members, at: spot.place, base: lo)
+        if snap { pullIntoLeft(made: Set(pairs.map { $0.1 }), tracks: tracks, followers: pasteFollowers(made: Set(pairs.map { $0.1 })), rigid: tracks.count > 1) }
+        selection = pairs.first(where: { $0.0 == sel })?.1
     }
 
     // MARK: число дорожек
@@ -4038,13 +4149,81 @@ final class MontageModel: ObservableObject {
     // MARK: копировать / вырезать / вставить
 
     /// Буфер монтажа: клипы вместе со связками, положение — как было
-    @Published private(set) var clipboard: [MClip] = []
+    @Published private(set) var clipboard: [MClip] = [] { didSet { clipboardVideoCount = MTracks.video } }
+    /// Сколько было видеодорожек, когда клипы попали в буфер (номера звуковых дорожек считаются от этого)
+    private var clipboardVideoCount = 3
+    /// Выделение, сделанное «Выделить всё», «… правее» или копированием правее: вставка после него идёт на указатель
+    var bulkSel: Set<UUID> = []
+    func dropCheckpoint() { if let p = undoStack.popLast() { project = p } }
     var canPaste: Bool { !clipboard.isEmpty }
     var canCopy: Bool { selection != nil }
 
     func copySelection() {
         guard selection != nil else { return }
+        clipboardWhole = false
         clipboard = expandedSelection()
+    }
+
+    /// Всё с указателя и правее: клипы целиком — и те, что начинаются правее указателя, и те, через которые он проходит. Всё это выделяется
+    /// (видно, что скопировано) и кладётся в буфер; вставка как у обычной копии. allTracks — весь монтаж на всех дорожках, иначе одна дорожка:
+    /// выбранного клипа или выбранная щелчком по названию
+    /// Клипы с указателя и правее: целиком, и те, что правее, и те, через которые указатель проходит (nil — нечего брать, сообщение уже показано)
+    private func rightClips(allTracks: Bool) -> [MClip]? {
+        let t = playhead
+        var right = project.clips.filter { $0.end > t + 0.001 && !trackLocked($0.track) }      // закрытые дорожки не участвуют
+        if !allTracks {
+            // дорожка: выбранного клипа, выбранная щелчком по названию, а если ничего не выбрано — дорожка клипа на указателе
+            // (или ближайшего правее); из нескольких — нижняя
+            let tr = selected?.track ?? activeTrack
+                ?? right.min(by: { ($0.start > t ? $0.start : t, $0.track) < ($1.start > t ? $1.start : t, $1.track) })?.track
+            right = right.filter { $0.track == tr }
+        }
+        if right.isEmpty { message = T("Правее указателя ничего нет"); return nil }
+        return right
+    }
+
+    /// Клипы с указателя и правее вместе со всеми, с кем они связаны (связанные берутся, даже если лежат левее указателя); закрытые дорожки не участвуют
+    private func rightWithLinked(allTracks: Bool) -> [MClip]? {
+        guard let right = rightClips(allTracks: allTracks) else { return nil }
+        var seen = Set<UUID>()
+        return right.flatMap { group(of: $0.id) }.filter { !trackLocked($0.track) && seen.insert($0.id).inserted }
+    }
+
+    /// Выделить весь монтаж целиком, все дорожки (закрытые замком не участвуют)
+    func selectAllClips() {
+        let all = project.clips.filter { !trackLocked($0.track) }
+        guard let first = all.first else { return }
+        selection = first.id
+        extra = Set(all.dropFirst().map { $0.id })
+        bulkSel = Set(all.map { $0.id })
+    }
+
+    /// Только выделить клипы с указателя и правее (вместе со связанными)
+    func selectRight(allTracks: Bool) {
+        guard let all = rightWithLinked(allTracks: allTracks), let first = all.first else { return }
+        selection = first.id
+        extra = Set(all.dropFirst().map { $0.id })
+        bulkSel = Set(all.map { $0.id })
+    }
+
+    func copyRight(allTracks: Bool) {
+        guard let all = rightWithLinked(allTracks: allTracks), let first = all.first else { return }
+        selection = first.id
+        extra = Set(all.dropFirst().map { $0.id })
+        clipboardWhole = allTracks
+        clipboard = all
+        bulkSel = Set(all.map { $0.id })
+    }
+
+    /// То же, но скопированное сразу убирается со стола (без сдвига остального)
+    func cutRight(allTracks: Bool) {
+        guard let doomed = rightWithLinked(allTracks: allTracks) else { return }
+        clipboardWhole = allTracks
+        clipboard = doomed
+        checkpoint()
+        let ids = Set(doomed.map { $0.id })
+        project.clips.removeAll { ids.contains($0.id) }
+        selection = nil
     }
 
     func cutSelection() {
@@ -4059,20 +4238,31 @@ final class MontageModel: ObservableObject {
     @Published var activeTrack: Int?
 
     /// Скопированное с дорожками, перенесёнными на выбранную дорожку (если она того же вида — видео/звук)
-    private func clipboardForPaste() -> [MClip] {
-        // куда: выбранная дорожка, а если её нет — дорожка выбранного клипа
-        guard let at = activeTrack ?? selected?.track, at >= 0, at < MTracks.count else { return clipboard }
-        let video = MTracks.isVideo(at)
-        let same = clipboard.filter { MTracks.isVideo($0.track) == video }
-        guard let lo = same.map({ $0.track }).min() else { return clipboard }
-        let range = video ? MTracks.videoTracks : MTracks.audioTracks
-        return clipboard.map { c in
-            guard MTracks.isVideo(c.track) == video else { return c }
+    /// Раскладка буфера по дорожкам: видео — от выбранной видеодорожки вверх, звук — от выбранной звуковой дальше (A1 → A2 …);
+    /// если выбрана дорожка только одного вида, другая часть встаёт на свои дорожки; ничего не выбрано — всё на свои.
+    /// Возвращает клипы с номерами дорожек для числа дорожек (v, a) после добавления недостающих; nil — больше восьми не добавить
+    private func pastePlan(selTrack: Int?) -> (items: [MClip], v: Int, a: Int)? {
+        let cv = clipboardVideoCount
+        func vOrd(_ c: MClip) -> Int? { c.track < cv ? c.track : nil }
+        func aOrd(_ c: MClip) -> Int? { c.track >= cv ? c.track - cv : nil }
+        let selV = selTrack.flatMap { MTracks.isVideo($0) ? $0 : nil }
+        let selA = selTrack.flatMap { MTracks.isVideo($0) ? nil : $0 - MTracks.video }
+        let vs = clipboard.compactMap(vOrd), aus = clipboard.compactMap(aOrd)
+        let vLo = vs.min() ?? 0, aLo = aus.min() ?? 0
+        func newV(_ o: Int) -> Int { selV.map { $0 + (o - vLo) } ?? o }
+        func newA(_ o: Int) -> Int { selA.map { $0 + (o - aLo) } ?? o }
+        let needV = max(MTracks.video, (vs.map(newV).max() ?? -1) + 1)
+        let needA = max(MTracks.audio, (aus.map(newA).max() ?? -1) + 1)
+        if needV > MTracks.maxEach || needA > MTracks.maxEach {
+            message = T("Вставка не выполнена: не хватает дорожек, а больше восьми не добавить.")
+            return nil
+        }
+        let items = clipboard.map { c -> MClip in
             var d = c
-            let t = at + (c.track - lo)
-            if range.contains(t) { d.track = t } else { d.track = at }
+            if let o = vOrd(c) { d.track = newV(o) } else if let o = aOrd(c) { d.track = needV + newA(o) }
             return d
         }
+        return (items, needV, needA)
     }
 
     /// Освобождает место длиной len с момента at на дорожках tracks: клип под указателем разрезается,
@@ -4112,37 +4302,161 @@ final class MontageModel: ObservableObject {
 
     func paste() {
         guard !clipboard.isEmpty else { return }
-        let items = clipboardForPaste()
-        if items.contains(where: { trackLocked($0.track) }) { warnLocked(); return }
+        // после «Выделить всё», «… правее» и копирования правее вставка идёт на указатель, а не за выделенным клипом
+        let atPlayhead = !bulkSel.isEmpty && Set(selectedIDs) == bulkSel
+        let selTrack = activeTrack ?? (atPlayhead ? nil : selected?.track)
+        guard let plan = pastePlan(selTrack: selTrack) else { return }
+        func lockedName(_ t: Int) -> Bool {
+            (project.lockTracks ?? []).contains(t < plan.v ? "V\(t + 1)" : "A\(t - plan.v + 1)")
+        }
+        if plan.items.contains(where: { lockedName($0.track) }) { warnPasteLocked(); return }
         checkpoint()
+        // недостающие дорожки добавляются пустыми (видео — сверху, звук — снизу)
+        if plan.v > MTracks.video || plan.a > MTracks.audio {
+            var p = project
+            let addV = plan.v - MTracks.video
+            if addV > 0 { for i in p.clips.indices where p.clips[i].track >= MTracks.video { p.clips[i].track += addV } }
+            if let t = activeTrack, addV > 0, t >= MTracks.video { activeTrack = t + addV }
+            p.vTracks = plan.v; p.aTracks = plan.a
+            project = p
+        }
+        let items = plan.items
         let base = items.map { $0.start }.min() ?? 0
-        let tracks = Set(items.map { $0.track })
+        // группа раздвигает свою дорожку (или дорожки) на свою ширину, а скопированный «весь монтаж» — все дорожки
+        // вставка на несколько дорожек раздвигает весь монтаж (все дорожки без замка), на одну — только эту дорожку
+        let own = Set(items.map { $0.track })
+        let tracks = (clipboardWhole || own.count > 1) ? Set((0..<MTracks.count).filter { !trackLocked($0) }) : own
         let len = items.map { $0.end - base }.max() ?? 0
         // выбран клип — вставляем сразу за ним; выбрана дорожка или ничего — на место указателя
-        let at: Double = (activeTrack == nil ? selected?.end : nil) ?? max(0, playhead)
-        makeRoom(tracks: tracks, at: at, len: len)
+        // вставка только между клипами: если место внутри клипа, берётся ближайший стык (клипы не режутся)
+        let spot = pasteSpot(near: (activeTrack == nil && !atPlayhead ? selected?.end : nil) ?? max(0, playhead), tracks: tracks)
+        if roomTouchesLocked(tracks: tracks, at: spot.at) { dropCheckpoint(); warnPasteLocked(); return }
+        makeRoom(tracks: tracks, at: spot.at, len: len + (spot.place - spot.at), excluding: spot.hosts)
+        let made = placeCopies(items, at: spot.place, base: base).map { $0.1 }
+        let followers = snap ? pasteFollowers(made: Set(made)) : []
+        if snap { pullIntoLeft(made: Set(made), tracks: tracks, followers: followers, rigid: clipboardWhole || tracks.count > 1) }
+        selection = made.first
+        extra = Set(made.dropFirst())
+        bulkSel = []
+    }
+
+    /// Прилипание: вставленный клип с переходом, оказавшийся в стыке вплотную к левому клипу, втягивается в него на длину перехода;
+    /// вместе с ним на столько же влево едет всё, что от него правее (вставка целиком и сдвинутое за ней), на тех же дорожках и у связанных
+    /// Клипы с переходом, которые вставка отодвинула и которые стоят ровно в конце вставленного на своей дорожке (в том же времени):
+    /// пары «клип — вставленный клип слева от него»
+    private func pasteFollowers(made: Set<UUID>) -> [(UUID, UUID)] {
+        var out: [(UUID, UUID)] = []
+        for t in Set(project.clips.filter { made.contains($0.id) }.map { $0.track }) {
+            guard let last = project.clips.filter({ made.contains($0.id) && $0.track == t && $0.isVisual }).max(by: { $0.end < $1.end }) else { continue }
+            for c in project.clips where !made.contains(c.id) && c.track == t && c.isVisual && c.kind != .title && c.transition != .none && abs(c.start - last.end) < 0.001 {
+                out.append((c.id, last.id))
+            }
+        }
+        return out
+    }
+
+    private func pullIntoLeft(made: Set<UUID>, tracks: Set<Int>, followers: [(UUID, UUID)] = [], rigid: Bool = false) {
+        defer { pullFollowers(followers, tracks: tracks, rigid: rigid) }
+        guard let c = project.clips.filter({ made.contains($0.id) && $0.isVisual && $0.kind != .title && $0.transition != .none }).min(by: { $0.start < $1.start }),
+              !project.clips.contains(where: { made.contains($0.id) && $0.track == c.track && $0.start < c.start - 0.001 }),
+              let a = project.clips.filter({ !made.contains($0.id) && $0.track == c.track && $0.isVisual && $0.start < c.start - 0.001 && abs($0.end - c.start) < 0.05 })
+                .max(by: { $0.start < $1.start }) else { return }
+        var d = min(3.0, c.transitionDur ?? 0.6, a.duration - 0.1, c.duration / 2)
+        guard d >= 0.1 else { return }
+        var move = Set(project.clips.filter { tracks.contains($0.track) && $0.start >= c.start - 0.001 }.map { $0.id })
+        let links = Set(project.clips.filter { move.contains($0.id) }.compactMap { $0.linkID })
+        for x in project.clips where x.linkID != nil && links.contains(x.linkID!) && x.start >= c.start - 0.001 { move.insert(x.id) }
+        // на других дорожках клипы не заезжают левее конца того, что остаётся слева от них
+        for t in Set(project.clips.filter { move.contains($0.id) }.map { $0.track }) where t != c.track {
+            guard let lo = project.clips.filter({ move.contains($0.id) && $0.track == t }).map({ $0.start }).min() else { continue }
+            let leftEnd = project.clips.filter { !move.contains($0.id) && $0.track == t && $0.end <= lo + 0.001 }.map { $0.end }.max() ?? 0
+            d = min(d, max(0, lo - leftEnd))
+        }
+        guard d >= 0.1 else { return }
+        for i in project.clips.indices where move.contains(project.clips[i].id) { project.clips[i].start = max(0, project.clips[i].start - d) }
+    }
+
+    /// Отъехавшие вставкой клипы с переходом втягиваются в левый (вставленный) клип. При вставке нескольких дорожек (в том числе всего монтажа) он остаётся жёстким: всё правее стыка на всех затронутых
+    /// дорожках (и связанное) едет на одно и то же расстояние — наименьшее из переходов втягиваемых клипов, не глубже места на других дорожках
+    private func pullFollowers(_ pairs: [(UUID, UUID)], tracks: Set<Int>, rigid: Bool) {
+        if !rigid {
+            // вставка одной дорожки: каждый втягивается на свою длину перехода и тянет за собой правое на своей дорожке (и у связанных)
+            for (id, lid) in pairs {
+                guard let c = clip(id), let l = clip(lid), abs(c.start - l.end) < 0.05 else { continue }
+                let d = min(3.0, c.transitionDur ?? 0.6, l.duration - 0.1, c.duration / 2)
+                if d >= 0.1 { shiftTail(c, by: -d) }
+            }
+            return
+        }
+        let cs: [(MClip, MClip)] = pairs.compactMap { id, lid in
+            guard let c = clip(id), let l = clip(lid), abs(c.start - l.end) < 0.05 else { return nil }
+            return (c, l)
+        }
+        guard !cs.isEmpty else { return }
+        var d = cs.map { min(3.0, $0.0.transitionDur ?? 0.6, $0.1.duration - 0.1, $0.0.duration / 2) }.min() ?? 0
+        let from = (cs.map { $0.0.start }.min() ?? 0) - 0.001
+        var move = Set(project.clips.filter { tracks.contains($0.track) && $0.start >= from }.map { $0.id })
+        let links = Set(project.clips.filter { move.contains($0.id) }.compactMap { $0.linkID })
+        for x in project.clips where x.linkID != nil && links.contains(x.linkID!) && x.start >= from { move.insert(x.id) }
+        let own = Set(cs.map { $0.0.track })
+        // на других дорожках клипы не заезжают левее конца того, что остаётся слева от них
+        for t in Set(project.clips.filter { move.contains($0.id) }.map { $0.track }) where !own.contains(t) {
+            guard let lo = project.clips.filter({ move.contains($0.id) && $0.track == t }).map({ $0.start }).min() else { continue }
+            let leftEnd = project.clips.filter { !move.contains($0.id) && $0.track == t && $0.end <= lo + 0.001 }.map { $0.end }.max() ?? 0
+            d = min(d, max(0, lo - leftEnd))
+        }
+        guard d >= 0.1 else { return }
+        for i in project.clips.indices where move.contains(project.clips[i].id) { project.clips[i].start = max(0, project.clips[i].start - d) }
+    }
+
+    /// Раздвижка заденет закрытую дорожку: клип, который поедет вправо, связан с клипом на дорожке с замком
+    private func roomTouchesLocked(tracks: Set<Int>, at: Double) -> Bool {
+        let links = Set(project.clips.filter { tracks.contains($0.track) && $0.start >= at - 0.001 }.compactMap { $0.linkID })
+        return project.clips.contains { $0.linkID != nil && links.contains($0.linkID!) && trackLocked($0.track) }
+    }
+
+    func warnPasteLocked() { message = T("Вставка не выполнена: часть клипов попадает на дорожку, закрытую замком. Снимите замок (значок у названия дорожки).") }
+
+    /// Куда вставлять: ближайший к t обычный стык между клипами на этих дорожках (клипы не режутся). at — стык; place — где встанет начало вставки:
+    /// если стык — это начало клипа с переходом, заезжающего на левый, вставка идёт после левого (place — его конец), а hosts — левые клипы,
+    /// которые при раздвижке остаются на месте
+    func pasteSpot(near t: Double, tracks: Set<Int>) -> (at: Double, place: Double, hosts: Set<UUID>) {
+        let cl = project.clips.filter { tracks.contains($0.track) }
+        func containing(_ x: Double) -> [MClip] { cl.filter { $0.start < x - 0.001 && $0.end > x + 0.001 } }
+        // клип, внутри которого точка лишь потому, что следующий клип этой дорожки начинается ровно в ней (переход)
+        func hosted(_ x: Double) -> [MClip]? {
+            let inn = containing(x)
+            return inn.allSatisfy({ h in cl.contains { $0.id != h.id && $0.track == h.track && abs($0.start - x) < 0.001 } }) ? inn : nil
+        }
+        var x = t
+        if hosted(t) == nil {
+            let cands = ([0.0] + cl.flatMap { [$0.start, $0.end] }).filter { hosted($0) != nil }
+            x = cands.min(by: { abs($0 - t) < abs($1 - t) }) ?? t
+        }
+        let hosts = hosted(x) ?? []
+        let place = max(x, hosts.map { $0.end }.max() ?? x)
+        return (x, place, Set(hosts.map { $0.id }))
+    }
+
+    /// Кладёт копии клипов (новые id, связки — новые) в то же взаимное положение, в том числе с нахлёстами переходов; все свойства, включая
+    /// переходы, сохраняются — меняется только место. Место под группу вызывающий освобождает заранее (makeRoom).
+    /// Возвращает пары «старый id — новый id» в порядке по началу
+    @discardableResult
+    private func placeCopies(_ items: [MClip], at: Double, base: Double) -> [(UUID, UUID)] {
         var newLinks: [UUID: UUID] = [:]
-        var made: [UUID] = []
+        var out: [(UUID, UUID)] = []
         for c in items.sorted(by: { $0.start < $1.start }) {
             var d = c
             d.id = UUID()
-            d.transition = .none
             if let l = c.linkID {
                 if newLinks[l] == nil { newLinks[l] = UUID() }
                 d.linkID = newLinks[l]
             }
-            d.start = at + (c.start - base)
-            if let s0 = settle(d.start, dur: d.duration, track: d.track, id: d.id) { d.start = s0 }
-            else {
-                let tr = freeTrack(c.isVisual, at: d.start, length: d.duration)
-                d.track = tr
-                d.start = settle(d.start, dur: d.duration, track: tr, id: d.id) ?? d.start
-            }
+            d.start = max(0, at + (c.start - base))
             project.clips.append(d)
-            made.append(d.id)
+            out.append((c.id, d.id))
         }
-        selection = made.first
-        extra = Set(made.dropFirst())
+        return out
     }
 
     func clearAll() {
@@ -4158,7 +4472,11 @@ final class MontageModel: ObservableObject {
         var best = t
         var bestD = 9.0 / max(pps, 1)
         var cands: [Double] = [0, playhead]
-        for c in project.clips where c.id != excluding { cands += [c.start, c.end] }
+        // не прилипаем к тому, что едет вместе с клипом (связанные и выделенные)
+        var ex = Set<UUID>()
+        if let e = excluding { ex.insert(e); for c in companions(of: e) { ex.insert(c.id) } }
+        // во время перетаскивания — по положению клипов до его начала: сдвинутые вслед клипы не должны цепляться сами за себя
+        for c in (dragBase?.clips ?? project.clips) where !ex.contains(c.id) { cands += [c.start, c.end] }
         for x in cands where abs(x - t) < bestD { best = x; bestD = abs(x - t) }
         return best
     }
@@ -4183,14 +4501,24 @@ final class MontageModel: ObservableObject {
 
     /// Перенос клипа; дорожка меняется только на подходящую по типу. Клипы на одной дорожке не наезжают друг на друга
     /// Состояние проекта в начале перетаскивания: каждый шаг считается от него, поэтому раздвижку можно «отмотать» назад
-    private var dragBase: MProject?
+    var dragBase: MProject?
     func beginDrag() { dragBase = project }
-    func endDrag() { dragBase = nil }
+    func endDrag() { dragBase = nil; dragLast = nil; dragRefresh = nil }
+
+    // Перетаскивание у края стола: стол сам прокручивается, а клип продолжает ехать, даже когда мышь стоит на месте
+    var dragLast: (w: CGFloat, h: CGFloat, scroll: CGFloat)?      // последний сдвиг мыши с начала перетаскивания и положение прокрутки в тот момент
+    var dragRefresh: ((CGFloat, CGFloat) -> Void)?                // пересчёт шага перетаскивания по новому сдвигу
+    var scrollXNow: (() -> CGFloat)?
+    func noteDrag(_ w: CGFloat, _ h: CGFloat, _ step: @escaping (CGFloat, CGFloat) -> Void) {
+        dragLast = (w, h, scrollXNow?() ?? 0)
+        dragRefresh = step
+    }
 
     /// Двигает клип (со связанными и со всеми выбранными вместе с ним). Клипы, которым он мешает, едут вперёд
     /// вместе со всем, что дальше на дорожке; начало клипа в левой половине другого клипа ставит его перед ним, в правой — после
     func move(_ id: UUID, start: Double, track: Int) {
         var p = dragBase ?? project
+        let base = p       // состояние в начале перетаскивания: каждый шаг считается от него, нахлёсты переходов «помнятся» по нему
         guard let c = p.clips.first(where: { $0.id == id }) else { return }
         let okTrack = c.isVisual ? MTracks.isVideo(track) : !MTracks.isVideo(track)
         let others = companions(of: id).map { $0.id }
@@ -4200,131 +4528,138 @@ final class MontageModel: ObservableObject {
         let sameKind = p.clips.filter { moving.contains($0.id) && $0.isVisual == c.isVisual }
         let kindRange = c.isVisual ? MTracks.videoTracks : MTracks.audioTracks
         while dT != 0 && !sameKind.allSatisfy({ kindRange.contains($0.track + dT) }) { dT += dT > 0 ? -1 : 1 }
-        let tr = c.track + dT
         if isLocked(c) || companions(of: id).contains(where: { isLocked($0) }) || (dT != 0 && sameKind.contains { trackLocked($0.track + dT) }) { return }
         var want = max(0, start)
         if !others.isEmpty {
             let lowest = p.clips.filter { moving.contains($0.id) }.map { $0.start }.min() ?? 0
             want = max(start, c.start - lowest)
         }
-        // клип с переходом можно задвинуть на предыдущий клип этой дорожки, но не глубже длины перехода: нахлёст и есть переход;
-        // дальше он просто упирается и не отскакивает
-        var allowPrev: UUID?
-        let want0 = want
-        // Нахлёст на левый клип (переход) возможен, только если он помещается у всех двигаемых клипов: если связанный звук
-        // наехал бы на соседний звук, нахлёст отключается и клип ведёт себя как без перехода — просто упирается в соседа
-        func place(useTr: Bool) {
-            want = want0
-            allowPrev = nil
-            if useTr, dT == 0, c.transition != .none, c.isVisual {
-                let dMax = min(3.0, c.transitionDur ?? 0.6, c.duration / 2)
-                if let a = p.clips.first(where: { !moving.contains($0.id) && $0.track == tr && $0.isVisual && $0.start < c.start - 0.001
-                    && $0.start < want - 0.001 && $0.end > want + 0.001 && $0.duration - dMax >= 0.1 }) {
-                    want = max(want, a.end - dMax)
-                    allowPrev = a.id
-                }
-            }
-            if dT == 0, allowPrev == nil, let x = p.clips.first(where: { !moving.contains($0.id) && $0.track == tr && $0.start < want - 0.001 && $0.end > want + 0.001 }) {
-                want = want < x.start + (x.end - x.start) / 2 ? x.start : x.end
-            }
-            // Клип с переходом, поставленный у конца левого соседа (в пределах привязки), сам заезжает на него на длину перехода.
-            // На титры это не действует
-            if useTr, snap, c.kind != .title, c.isVisual, c.transition != .none {
-                let thr = 9.0 / max(pps, 1)
-                if let l = p.clips.filter({ !moving.contains($0.id) && $0.track == tr && $0.isVisual && $0.start < want - 0.001 }).max(by: { $0.start < $1.start }) {
-                    let d = min(3.0, c.transitionDur ?? 0.6, l.duration - 0.1, c.duration / 2)
-                    if d >= 0.1, want >= l.end - d - thr, want <= l.end + thr { want = max(0, l.end - d) }
-                }
-            }
-        }
-        place(useTr: true)
-        if want < want0 - 0.0005 || allowPrev != nil {
-            let shift = max(0, want) - c.start
-            let clash = p.clips.contains { m in
-                guard moving.contains(m.id), !m.isVisual else { return false }
-                let s = max(0, m.start + shift), e = s + m.duration
-                return p.clips.contains { q in !moving.contains(q.id) && q.track == m.track && !q.isVisual && q.start < e - 0.001 && q.end > s + 0.001 }
-            }
-            if clash { place(useTr: false) }
-        }
-        // при включённом прилипании клипы, что идут следом, едут за двигаемым влево, пока впереди есть место.
-        // Следом едут только клипы дорожки двигаемого клипа, все на одно расстояние; связанные с ними обрабатываются ниже, как раньше
         var delta = want - c.start
-        var linkShift: [UUID: Double] = [:]
-        var pushed = Set<UUID>()
-        if snap && c.kind != .title && delta < -0.0005 && dT == 0 {
-            var follow = Set<UUID>()
-            // едут следом только клипы той дорожки, на которой лежит двигаемый клип (все, что правее него)
-            if let hi = p.clips.filter({ moving.contains($0.id) && $0.track == c.track }).map({ $0.end }).max() {
-                for q in p.clips where !moving.contains(q.id) && q.track == c.track && q.start >= hi - 0.001 { follow.insert(q.id) }
-            }
-            if !follow.isEmpty {
-                var shift = delta
-                // двигаемые клипы не заезжают левее конца того, что остаётся слева от них на дорожке
-                if let lo = p.clips.filter({ moving.contains($0.id) && $0.track == c.track }).map({ $0.start }).min() {
-                    let prevEnd = p.clips.filter { !moving.contains($0.id) && !follow.contains($0.id) && $0.track == c.track && $0.end <= lo + 0.001 }.map { $0.end }.max() ?? 0
-                    shift = max(shift, -(lo - prevEnd))
-                }
-                if shift < -0.0005 {
-                    for k in p.clips.indices where follow.contains(p.clips[k].id) {
-                        p.clips[k].start += shift
-                        pushed.insert(p.clips[k].id)
-                        if let l = p.clips[k].linkID, abs(shift) > abs(linkShift[l] ?? 0) { linkShift[l] = shift }     // связанные едут по прежней логике
-                    }
-                    delta = shift          // двигаемые клипы остаются вплотную к тем, что едут за ними
-                }
-            }
-        }
-        for k in p.clips.indices where moving.contains(p.clips[k].id) {
-            p.clips[k].start = max(0, p.clips[k].start + delta)
-            if p.clips[k].isVisual == c.isVisual { p.clips[k].track += dT }
-        }
-        // перенос на другую дорожку, где что-то лежит: те клипы меняются с двигаемым местами (уходят на его прежнюю дорожку)
+
+        // Перенос на другую дорожку — только на свободное место: если там что-то лежит, клип остаётся на своей дорожке (двигается только по времени)
         if dT != 0 {
-            var swapped = Set<UUID>()
-            for m in p.clips where moving.contains(m.id) && m.isVisual == c.isVisual {
-                for k in p.clips.indices where !moving.contains(p.clips[k].id) && !swapped.contains(p.clips[k].id)
-                    && p.clips[k].track == m.track && p.clips[k].start < m.end - 0.001 && p.clips[k].end > m.start + 0.001 {
-                    p.clips[k].track = m.track - dT
-                    swapped.insert(p.clips[k].id)
+            let busy = sameKind.contains { m in
+                let s = m.start + delta, e = s + m.duration
+                return p.clips.contains { q in !moving.contains(q.id) && q.track == m.track + dT && q.start < e - 0.001 && q.end > s + 0.001 }
+            }
+            if busy { dT = 0 }
+        }
+
+        /// На сколько клип с переходом может заехать на левого соседа: нахлёст, который уже был, — всегда; новый — на длину перехода
+        func allowedOverlap(_ m: MClip, _ l: MClip) -> Double {
+            guard m.isVisual, m.transition != .none, m.kind != .title else { return 0 }
+            let ov0 = max(0, l.end - m.start)
+            let d = min(3.0, m.transitionDur ?? 0.6, l.duration - 0.1, m.duration / 2)
+            return max(d >= 0.1 ? d : 0, ov0)
+        }
+        func leftNeighbor(_ m: MClip, _ ex: Set<UUID>) -> MClip? {
+            p.clips.filter { !ex.contains($0.id) && $0.track == m.track && $0.start < m.start - 0.001 }.max(by: { $0.start < $1.start })
+        }
+
+        // прилипание: клип с переходом, поставленный у конца левого соседа, сам заезжает на него на длину перехода (уже бывший нахлёст — тот же)
+        if snap, dT == 0, c.kind != .title, c.isVisual, c.transition != .none, let l = leftNeighbor(c, moving) {
+            let ov0 = max(0, l.end - c.start)
+            let d = ov0 > 0.001 ? ov0 : allowedOverlap(c, l)
+            let thr = 9.0 / max(pps, 1)
+            let s = c.start + delta
+            if d > 0.001, s >= l.end - d - thr, s <= l.end + thr { delta = l.end - d - c.start }
+        }
+
+        // при прилипании влево за блоком едет цепочка клипов, стоящих встык (или с нахлёстом перехода), и связанные с ними
+        var block = moving
+        if snap && c.kind != .title && delta < -0.0005 && dT == 0 {
+            var chain = Set<UUID>()
+            for t in Set(sameKind.map { $0.track } + p.clips.filter { moving.contains($0.id) }.map { $0.track }) {
+                let mem = p.clips.filter { moving.contains($0.id) && $0.track == t }
+                guard let lo = mem.map({ $0.start }).min(), var tail = mem.map({ $0.end }).max() else { continue }
+                for q in p.clips.filter({ !moving.contains($0.id) && $0.track == t && $0.start > lo + 0.001 }).sorted(by: { $0.start < $1.start }) {
+                    guard q.start <= tail + 0.05 else { break }
+                    if isLocked(q) { break }
+                    chain.insert(q.id); tail = max(tail, q.end)
                 }
             }
+            for q in p.clips where chain.contains(q.id) { for g in group(of: q.id) where !isLocked(g) { block.insert(g.id) } }
+            block.formUnion(chain)
         }
-        // раздвижка: на каждой дорожке, куда попали двигаемые клипы
-        for t in Set(p.clips.filter { moving.contains($0.id) }.map { $0.track }) {
-            let mem = p.clips.filter { moving.contains($0.id) && $0.track == t }
-            guard let lo = mem.map({ $0.start }).min(), let hi = mem.map({ $0.end }).max() else { continue }
-            let rest = p.clips.filter { !moving.contains($0.id) && $0.track == t && $0.id != allowPrev }.sorted { $0.start < $1.start }
-            guard let first = rest.first(where: { $0.start < hi - 0.001 && $0.end > lo + 0.001 }) else { continue }
-            let shift = hi - first.start
-            for k in p.clips.indices where !moving.contains(p.clips[k].id) && p.clips[k].track == t && p.clips[k].start >= first.start - 0.001 {
-                p.clips[k].start += shift
-                pushed.insert(p.clips[k].id)
-                if let l = p.clips[k].linkID, abs(shift) > abs(linkShift[l] ?? 0) { linkShift[l] = shift }
+
+        // влево блок упирается: каждый клип — в своего левого соседа (клип с переходом — на длину перехода); группа — по самому раннему упору
+        if delta < 0 {
+            let ex = block
+            for m in p.clips where block.contains(m.id) {
+                if dT != 0 && moving.contains(m.id) && m.isVisual == c.isVisual { continue }
+                let lim = leftNeighbor(m, ex).map { $0.end - allowedOverlap(m, $0) } ?? 0
+                delta = max(delta, min(0, lim - m.start))
             }
         }
-        // связанные со сдвинутыми клипами на других дорожках едут так же
-        for k in p.clips.indices where !moving.contains(p.clips[k].id) && !pushed.contains(p.clips[k].id) {
-            if let l = p.clips[k].linkID, let sh = linkShift[l] { p.clips[k].start += sh }
-        }
-        // после сдвигов нигде не должно быть наезда: свободные клипы уходят вправо, двигаемые остаются
-        for t in 0..<MTracks.count {
-            let idx = p.clips.indices.filter { p.clips[$0].track == t }.sorted {
-                if p.clips[$0].start != p.clips[$1].start { return p.clips[$0].start < p.clips[$1].start }
-                return moving.contains(p.clips[$0].id) && !moving.contains(p.clips[$1].id)
-            }
-            var cursor = -Double.infinity
-            for k in idx {
-                if !moving.contains(p.clips[k].id) && p.clips[k].start < cursor - 0.001 {
-                    // нахлёст, который держит переход клипа (не глубже его длины), остаётся: его не выталкивает ни перенос соседей, ни раздвижка
-                    let q = p.clips[k]
-                    let keep = q.isVisual && q.transition != .none && cursor - q.start <= min(3.0, q.transitionDur ?? 0.6, q.duration / 2) + 0.001
-                    if !keep { p.clips[k].start = cursor }
-                }
-                cursor = max(cursor, p.clips[k].end)
+        if let lo = p.clips.filter({ block.contains($0.id) }).map({ $0.start }).min() { delta = max(delta, -lo) }
+
+        for k in p.clips.indices {
+            let cid = p.clips[k].id
+            if block.contains(cid) {
+                p.clips[k].start = max(0, p.clips[k].start + delta)
+                if moving.contains(cid) && p.clips[k].isVisual == c.isVisual { p.clips[k].track += dT }
             }
         }
+        // вправо блок толкает то, во что упёрся, каскадом до конца цепочки (и связанные с толкаемыми)
+        guard resolvePush(&p, anchors: block, base: base) else { return }
         project = p
+    }
+
+    /// Убирает наезды: на каждой дорожке слева направо клип, на который наехали, сдвигается вправо — каскадом до конца цепочки;
+    /// связанные с ним едут на столько же. anchors не двигаются. Нахлёст перехода остаётся: тот же, что был (base), а у нового соседа —
+    /// при прилипании на длину перехода. false — пришлось бы сдвинуть клип на закрытой дорожке
+    func resolvePush(_ p: inout MProject, anchors: Set<UUID>, base: MProject) -> Bool {
+        var baseByID: [UUID: MClip] = [:]
+        for b in base.clips { baseByID[b.id] = b }
+        for _ in 0..<60 {
+            var changed = false
+            var shifts: [UUID: Double] = [:]
+            for t in 0..<MTracks.count {
+                let idx = p.clips.indices.filter { p.clips[$0].track == t }.sorted {
+                    let a = p.clips[$0], b = p.clips[$1]
+                    if abs(a.start - b.start) > 0.0005 { return a.start < b.start }
+                    return anchors.contains(a.id) && !anchors.contains(b.id)
+                }
+                var cursor = -Double.infinity
+                var left: MClip?
+                for k in idx {
+                    let q = p.clips[k]
+                    if let l = left, !anchors.contains(q.id), q.start < cursor - 0.001 {
+                        var keep = 0.0
+                        if q.isVisual, q.transition != .none, q.kind != .title {
+                            if let bq = baseByID[q.id], let bl = baseByID[l.id], bl.track == bq.track, bl.start < bq.start - 0.001, bl.end > bq.start + 0.001 {
+                                keep = bl.end - bq.start
+                            } else if snap {
+                                let d = min(3.0, q.transitionDur ?? 0.6, l.duration - 0.1, q.duration / 2)
+                                if d >= 0.1 { keep = d }
+                            }
+                        }
+                        let ns = cursor - keep
+                        if ns > q.start + 0.0005 {
+                            if trackLocked(t) { return false }
+                            shifts[q.id] = (shifts[q.id] ?? 0) + (ns - q.start)
+                            p.clips[k].start = ns
+                            changed = true
+                        }
+                    }
+                    let qq = p.clips[k]
+                    if qq.end > cursor { cursor = qq.end; left = qq }
+                }
+            }
+            var linkShift: [UUID: Double] = [:]
+            for k in p.clips.indices { if let s = shifts[p.clips[k].id], let l = p.clips[k].linkID { linkShift[l] = max(linkShift[l] ?? 0, s) } }
+            for k in p.clips.indices where !anchors.contains(p.clips[k].id) {
+                guard let l = p.clips[k].linkID, let s = linkShift[l] else { continue }
+                let extra = s - (shifts[p.clips[k].id] ?? 0)
+                if extra > 0.0005 {
+                    if trackLocked(p.clips[k].track) { return false }
+                    p.clips[k].start += extra
+                    changed = true
+                }
+            }
+            if !changed { return true }
+        }
+        return true
     }
 
     /// Обрезка с левого края; у связанных клипов с тем же файлом (видео и его звук) обрезается так же
@@ -4356,10 +4691,62 @@ final class MontageModel: ObservableObject {
         for o in group(of: id) where o.id != id && o.path == c.path && o.kind != .title { trimRightOne(o.id, to: c.end) }
     }
 
+    private var ripplePush = false
+    /// Клипы, которые не считаются преградой при обрезке (стык с нахлёстом перехода двигают вместе)
+    var trimIgnore = Set<UUID>()
+    /// Скопировано «весь монтаж правее»: при вставке раздвигаются все дорожки
+    var clipboardWhole = false
+
+    /// Обрезка правого края. Удлинение толкает то, во что упирается, каскадом до конца цепочки (с прилипанием и без); выделенные вместе
+    /// клипы тянутся блоком на тот же сдвиг. Укорачивание при прилипании тянет за собой цепочку, стоявшую встык (или с нахлёстом перехода).
+    /// Работает от снимка на начало перетаскивания (beginDrag), поэтому при движении назад всё возвращается на место
+    func trimRightRipple(_ id: UUID, to newEnd: Double, mates: [MClip] = []) {
+        guard let baseP = dragBase, let c0 = baseP.clips.first(where: { $0.id == id }), !isLocked(c0), c0.kind != .title else { trimRight(id, to: newEnd); return }   // титры и слои лежат поверх: ничего за собой не двигают
+        let base = baseP.clips
+        project.clips = base
+        ripplePush = true
+        trimRight(id, to: newEnd)
+        let d = (clip(id)?.end ?? c0.end) - c0.end
+        var block = Set(group(of: id).filter { $0.id == id || $0.path == c0.path }.map { $0.id })
+        for o in mates where !block.contains(o.id) && !trackLocked(o.track) {
+            guard let bo = base.first(where: { $0.id == o.id }) else { continue }
+            trimRightOne(o.id, to: bo.end + d)
+            block.insert(o.id)
+        }
+        ripplePush = false
+        if d > 0.0005 {
+            var p = project
+            if resolvePush(&p, anchors: [], base: baseP) { project = p } else { project.clips = base; warnLocked() }
+            return
+        }
+        guard d < -0.0005, snap else { return }
+        // цепочка справа от укорачиваемых клипов (по снимку): встык или с нахлёстом, каскадом
+        var chain = Set<UUID>()
+        for t in Set(base.filter { block.contains($0.id) }.map { $0.track }) {
+            let mem = base.filter { block.contains($0.id) && $0.track == t }
+            guard let lo = mem.map({ $0.start }).min(), var tail = mem.map({ $0.end }).max() else { continue }
+            for q in base.filter({ !block.contains($0.id) && $0.track == t && $0.start > lo + 0.001 }).sorted(by: { $0.start < $1.start }) {
+                guard q.start <= tail + 0.05, !isLocked(q) else { break }
+                chain.insert(q.id); tail = max(tail, q.end)
+            }
+        }
+        for q in base where chain.contains(q.id) { for g in group(of: q.id) where !isLocked(g) && !block.contains(g.id) { chain.insert(g.id) } }
+        guard !chain.isEmpty else { return }
+        // связанные на других дорожках не заезжают на своих левых соседей
+        let blockTracks = Set(base.filter { block.contains($0.id) }.map { $0.track })
+        var s = d
+        for q in base where chain.contains(q.id) && !blockTracks.contains(q.track) {
+            if let l = base.filter({ !chain.contains($0.id) && !block.contains($0.id) && $0.track == q.track && $0.start < q.start - 0.001 }).max(by: { $0.start < $1.start }) {
+                s = max(s, min(0, l.end - max(0, l.end - q.start) - q.start))
+            }
+        }
+        if s < -0.0005 { for i in project.clips.indices where chain.contains(project.clips[i].id) { project.clips[i].start = max(0, project.clips[i].start + s) } }
+    }
+
     private func trimLeftOne(_ id: UUID, to newStart: Double) {
         guard let i = project.clips.firstIndex(where: { $0.id == id }), !trackLocked(project.clips[i].track) else { return }
         var c = project.clips[i]
-        let lb = project.clips.filter { $0.id != id && $0.track == c.track && $0.end <= c.start + 0.001 }.map { $0.end }.max() ?? 0
+        let lb = project.clips.filter { $0.id != id && !trimIgnore.contains($0.id) && $0.track == c.track && $0.end <= c.start + 0.001 }.map { $0.end }.max() ?? 0
         var ns = max(lb, min(newStart, c.end - 0.1))
         let delta = ns - c.start
         if c.kind == .image || c.kind == .title {
@@ -4383,7 +4770,7 @@ final class MontageModel: ObservableObject {
     private func trimRightOne(_ id: UUID, to newEnd: Double) {
         guard let i = project.clips.firstIndex(where: { $0.id == id }), !trackLocked(project.clips[i].track) else { return }
         var c = project.clips[i]
-        let ub = project.clips.filter { $0.id != id && $0.track == c.track && $0.start >= c.end - 0.001 }.map { $0.start }.min() ?? Double.greatestFiniteMagnitude
+        let ub = ripplePush ? Double.greatestFiniteMagnitude : (project.clips.filter { $0.id != id && !trimIgnore.contains($0.id) && $0.track == c.track && $0.start >= c.end - 0.001 }.map { $0.start }.min() ?? Double.greatestFiniteMagnitude)
         let e = min(max(newEnd, c.start + 0.1), ub)
         if c.isRev {
             // правый край на столе — начало отрезка в исходнике: тянем inPoint
@@ -4893,7 +5280,15 @@ final class MontageModel: ObservableObject {
                 plan.cleanup()
                 if r.status == 0 && !self.stopRequested {
                     try? FileManager.default.removeItem(at: url)
-                    do { try FileManager.default.moveItem(at: temp, to: url); ok = true }
+                    do {
+                        try FileManager.default.moveItem(at: temp, to: url); ok = true
+                        // субтитры не вшиты в картинку — кладём их рядом файлом .srt
+                        let subs = proj.clips.filter { $0.kind == .title && $0.sub == true }
+                        if !s.burnSubs, !subs.isEmpty {
+                            let srt = url.deletingPathExtension().appendingPathExtension("srt")
+                            try? MontageModel.srtText(subs, offset: range.0, to: range.1).write(to: srt, atomically: true, encoding: .utf8)
+                        }
+                    }
                     catch { failure = error.localizedDescription }
                 } else if !self.stopRequested {
                     failure = r.error ?? LF("vid.ffmpegError", String(r.status))

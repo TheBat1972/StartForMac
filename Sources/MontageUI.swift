@@ -197,8 +197,16 @@ final class MontageWindowController: NSObject, NSWindowDelegate {
             if e.keyCode == 1 { MontageIO.save(m, asNew: shift); return true }  // ⌘S, ⇧⌘S
             if e.keyCode == 31 { MontageIO.open(m); return true }                // ⌘O
             let alt = e.modifierFlags.contains(.option)
-            if e.keyCode == 8 { alt ? m.copyProps() : m.copySelection(); return true }   // ⌘C, ⌥⌘C — свойства
-            if e.keyCode == 7 { m.cutSelection(); return true }                  // ⌘X
+            if e.keyCode == 0 && !shift && !alt { m.selectAllClips(); return true }    // ⌘A — выделить весь монтаж
+            if e.keyCode == 0 && shift { m.selectRight(allTracks: alt); return true }  // ⇧⌘A — дорожка правее; ⌥⇧⌘A — весь монтаж правее
+            if e.keyCode == 8 {                                                  // ⌘C; ⇧⌘C — дорожка правее; ⌥⇧⌘C — весь монтаж правее; ⌥⌘C — свойства
+                if alt && shift { m.copyRight(allTracks: true) } else if shift { m.copyRight(allTracks: false) } else if alt { m.copyProps() } else { m.copySelection() }
+                return true
+            }   // ⌘C, ⌥⌘C — свойства
+            if e.keyCode == 7 {                                                   // ⌘X; ⇧⌘X — дорожка правее; ⌥⇧⌘X — весь монтаж правее
+                if shift { m.cutRight(allTracks: alt) } else { m.cutSelection() }
+                return true
+            }
             if e.keyCode == 9 { alt ? m.pasteProps() : m.paste(); return true }  // ⌘V, ⌥⌘V — свойства
             if e.keyCode == 2 { m.duplicate(); return true }                     // ⌘D
             if e.keyCode == 11 { m.split(); return true }                        // ⌘B
@@ -208,7 +216,9 @@ final class MontageWindowController: NSObject, NSWindowDelegate {
         }
         switch e.keyCode {
         case 53: if m.linkingFrom != nil { m.linkingFrom = nil; return true }; return false   // Esc отменяет «Связать»
-        case 51, 117: shift ? m.deleteAndClose() : m.deleteSelected(); return true   // ⌫, ⌦; с ⇧ — удалить и сдвинуть остальные
+        case 51, 117:
+            if m.mediaMulti.count > 1 { m.removeMedia(m.mediaMulti); return true }     // несколько файлов выбрано в библиотеке
+            shift ? m.deleteAndClose() : m.deleteSelected(); return true   // ⌫, ⌦; с ⇧ — удалить и сдвинуть остальные
         case 123: m.playhead = max(0, m.playhead - (shift ? 1 : 1.0 / Double(max(1, m.project.fps)))); return true     // ← на кадр
         case 124: m.playhead += (shift ? 1 : 1.0 / Double(max(1, m.project.fps))); return true
         case 43: m.playhead = max(0, m.playhead - 1.0 / Double(max(1, m.project.fps))); return true               // , — кадр назад
@@ -379,7 +389,24 @@ struct MontageTimelineZone: View {
                         .menuStyle(.borderlessButton).fixedSize().mMenuIcon("scissors", .orange)
                         .help(T("Разрезать клип на месте указателя (S или ⌘B); склеить два выбранных клипа, идущих друг за другом по одному файлу"))
                     Menu {
+                        Button(T("Выделить всё") + "\t⌘A") { m.selectAllClips() }
+                            .help(T("Выделить все клипы монтажа на всех дорожках, кроме закрытых замком."))
                         Button(T("Копировать")) { m.copySelection() }.disabled(m.selection == nil)
+                        Divider()
+                        Button(T("Выделить дорожку правее") + "\t⇧⌘A") { m.selectRight(allTracks: false) }
+                            .help(T("Выделить клипы одной дорожки с указателя и правее, целиком (и те, через которые проходит указатель). Дорожка — выбранного клипа или выбранная щелчком по названию; если ничего не выбрано, то дорожка клипа на указателе."))
+                        Button(T("Копировать дорожку правее") + "\t⇧⌘C") { m.copyRight(allTracks: false) }
+                            .help(T("Те же клипы выделяются и копируются; вставка — как обычно."))
+                        Button(T("Вырезать дорожку правее") + "\t⇧⌘X") { m.cutRight(allTracks: false) }
+                            .help(T("Клипы выбранной дорожки с указателя и правее, целиком, уходят в буфер и убираются со стола; остальное не сдвигается."))
+                        Divider()
+                        Button(T("Выделить весь монтаж правее") + "\t⌥⇧⌘A") { m.selectRight(allTracks: true) }
+                            .help(T("То же на всех дорожках сразу: весь монтаж с указателя и правее, целыми клипами."))
+                        Button(T("Копировать весь монтаж правее") + "\t⌥⇧⌘C") { m.copyRight(allTracks: true) }
+                            .help(T("Весь монтаж с указателя и правее выделяется и копируется; вставка — как обычно."))
+                        Button(T("Вырезать весь монтаж правее") + "\t⌥⇧⌘X") { m.cutRight(allTracks: true) }
+                            .help(T("Весь монтаж с указателя и правее уходит в буфер и убирается со стола; вставка — как обычно."))
+                        Divider()
                         Button(T("Вставить")) { m.paste() }.disabled(!m.canPaste)
                         Button(T("Дублировать")) { m.duplicate() }.disabled(m.selection == nil)
                         Divider()
@@ -398,8 +425,13 @@ struct MontageTimelineZone: View {
                     MToolGroup {
                     Menu {
                         Button(T("Обычный титр")) { m.addTitle() }
+                        Button(T("Корректирующий слой")) { m.addTitle(adjustment: true) }
+                        Button(T("Скрыть область (размытие, мозаика)")) { m.addHideLayer() }
                         Button(T("Художественные титры…")) { MontageTitleLibraryController.shared.show() }
                         Button(T("Значки…")) { MontageIconLibraryController.shared.show() }
+                        Divider()
+                        Button(T("Загрузить субтитры (SRT)…")) { m.importSRT() }
+                        Button(T("Сохранить субтитры (SRT)…")) { m.exportSRT() }.disabled(m.subtitleClips.isEmpty)
                     } label: { Text(T("Титры")) }
                         .menuStyle(.borderlessButton).fixedSize().mMenuIcon("textformat", .purple)
                         .help(T("Обычный титр — текст на месте указателя; «Художественные титры» открывают окно готовых шаблонов, которые можно перетащить на монтажный стол"))
@@ -408,6 +440,8 @@ struct MontageTimelineZone: View {
                     Menu {
                         Button(T("Оторвать звук")) { m.detachAudio() }.disabled(!m.canDetachAudio)
                         Button(T("Вернуть звук в видео")) { m.reattachAudio() }.disabled(!m.canReattachAudio)
+                        Button(T("Убрать паузы…")) { m.removeSilence() }.disabled(m.selection == nil)
+                            .help(T("Найти тишину в звуке выбранного клипа и вырезать её, остальное сдвинется вплотную"))
                         Divider()
                         Button(MontageRecorder.shared.busy ? T("Остановить запись") : T("Записать голос")) {
                             let r = MontageRecorder.shared
@@ -796,16 +830,22 @@ struct MediaBin: View {
                             }
                             .padding(.horizontal, 10).padding(.vertical, 5)
                             .background(RoundedRectangle(cornerRadius: 5)
-                                .fill(m.mediaSel == x.id ? Color.accentColor.opacity(0.28) : Color.clear))
+                                .fill((m.mediaSel == x.id || m.mediaMulti.contains(x.id)) ? Color.accentColor.opacity(0.28) : Color.clear))
                             .overlay(RoundedRectangle(cornerRadius: 5)
-                                .stroke(m.mediaSel == x.id ? Color.accentColor : Color.clear, lineWidth: 1.5))
+                                .stroke((m.mediaSel == x.id || m.mediaMulti.contains(x.id)) ? Color.accentColor : Color.clear, lineWidth: 1.5))
                             .padding(.horizontal, 4)
                             .id(x.id)
                             .contentShape(Rectangle())
                             .onTapGesture(count: 2) { m.add(x, track: nil, at: nil) }
-                            .onTapGesture { m.showSource(x) }
+                            .onTapGesture {
+                                let f = NSEvent.modifierFlags
+                                m.mediaClick(x, additive: f.contains(.shift) || f.contains(.command))
+                            }
                             .onDrag { NSItemProvider(object: x.id.uuidString as NSString) }
                             .contextMenu {
+                              if m.mediaMulti.count > 1 && m.mediaMulti.contains(x.id) {
+                                Button(String(format: T("Убрать выбранные из библиотеки (%d)"), m.mediaMulti.count)) { m.removeMedia(m.mediaMulti) }
+                              } else {
                                 Button(T("Добавить на дорожку по месту указателя")) { m.add(x, track: nil, at: nil) }
                                 Divider()
                                 ForEach(MTracks.order, id: \.self) { t in
@@ -827,6 +867,7 @@ struct MediaBin: View {
                                 Button(T("Заметки и закладки…")) { m.notesMedia = x.id }
                                 Button(T("Найти файл…")) { m.relinkAsk(x.path) }
                                 Button(T("Убрать из библиотеки")) { m.removeMedia(x.id) }
+                              }
                             }
     }
 
@@ -1453,7 +1494,7 @@ struct MontagePreview: View {
 
     /// Клип, рамку которого можно править мышкой в окне просмотра
     private var editorClip: MClip? {
-        guard m.sourcePath == nil, let c = m.selected, c.kind == .video || c.kind == .image || c.kind == .title else { return nil }   // правка зависит только от выбранного клипа
+        guard m.sourcePath == nil, let c = m.selected, c.kind == .video || c.kind == .image || (c.kind == .title && c.adj != true) else { return nil }   // правка зависит только от выбранного клипа
         return c
     }
 
@@ -1490,6 +1531,7 @@ struct MontagePreview: View {
                     .aspectRatio(CGFloat(m.project.width) / CGFloat(max(1, m.project.height)), contentMode: .fit)
                 }
                 if let c = editorClip, !(m.playerURL != nil && m.isPlaying) { MFrameEditor(m: m, id: c.id) }
+                if let c = m.selected, c.adj == true, c.hide != nil, m.sourcePath == nil, !(m.playerURL != nil && m.isPlaying) { MHideEditor(m: m, id: c.id) }
                 if let c = editorClip, (c.keys?.count ?? 0) >= 2, !(m.playerURL != nil && m.isPlaying) { MPathEditor(m: m, id: c.id) }   // пока видео идёт, рамка не нужна
                 if m.waitingNext && m.rendering == nil {
                     Text(T("Собираю следующий кусок…")).font(.caption).foregroundColor(.white)
@@ -2056,6 +2098,15 @@ struct MontageDrop: DropDelegate {
     }
 }
 
+/// Повторяющийся таймер для стола (автопрокрутка у края при перетаскивании)
+final class MTick: NSObject {
+    var fire: (() -> Void)?
+    private var timer: Timer?
+    func start(_ interval: Double) { timer?.invalidate(); timer = Timer.scheduledTimer(timeInterval: interval, target: self, selector: #selector(go), userInfo: nil, repeats: true) }
+    func stop() { timer?.invalidate(); timer = nil }
+    @objc private func go() { fire?() }
+}
+
 /// Связывает вертикальную прокрутку колонки названий дорожек и самих дорожек (линейка времени вне прокрутки)
 final class MScrollLink {
     weak var labels: NSScrollView?
@@ -2182,9 +2233,12 @@ struct MontageTimeline: View {
     @AppStorage("montageFollowMarker") private var followMarker = false
     @State private var pinchStart: Double? = nil
     @State private var wheelMonitor = MWheelMonitor()
+    @State private var reserve: Double = 0          // запас пустого места справа (с): растёт при перетаскивании к краю, потом плавно убирается
+    @State private var ticker = MTick()
     @State private var marquee: CGRect? = nil        // рамка выделения клипов мышкой
     @State private var marqueeBase: [UUID] = []
     @State private var openMark: UUID? = nil     // закладка, чья надпись показана щелчком при скрытых подписях
+    @State private var markDrag: (id: UUID, t0: Double)? = nil     // закладка, которую переносят (зажали и тянут)
     private let rowH: CGFloat = 46
     private var barLanes: (lanes: [UUID: Int], count: Int) { mBookmarkLanes(m.project.bookmarks ?? [], pps: m.pps, labels: m.timelineLabelsOn) }
     private var rulerH: CGFloat { 26 + CGFloat(barLanes.count - 1) * 14 }
@@ -2198,6 +2252,34 @@ struct MontageTimeline: View {
         let x = min(max(0, CGFloat(t * m.pps) - vis.width / 2), max(0, docW - vis.width))
         if abs(x - vis.minX) < 0.5 { return }
         link.animateH(to: x)
+    }
+
+    /// Каждые 0,03 с: при перетаскивании клипа у края стол сам прокручивается (запас места справа создаётся заранее),
+    /// а когда ничего не правится — лишний пустой запас справа плавно убирается, не из-под видимой части
+    private func edgeTick() {
+        guard let sv = link.horizontal else { return }
+        let vis = sv.contentView.bounds
+        let docW = sv.documentView?.frame.width ?? 0
+        let pps = max(m.pps, 0.01)
+        if m.dragBase != nil && NSEvent.pressedMouseButtons & 1 != 0 {
+            reserve = max(reserve, m.total)
+            guard let win = sv.window else { return }
+            let p = sv.convert(win.mouseLocationOutsideOfEventStream, from: nil)
+            let w = sv.bounds.width, zone: CGFloat = 60
+            var v: CGFloat = 0
+            if p.x > w - zone { v = min(2, (p.x - (w - zone)) / zone) } else if p.x < zone { v = -min(2, (zone - p.x) / zone) }
+            guard v != 0 else { return }
+            let want = vis.minX + v * 18
+            if v > 0 { reserve = max(reserve, Double((want + vis.width) / CGFloat(pps)) + 5) }
+            let nx = min(max(0, want), max(0, docW - vis.width))
+            if abs(nx - vis.minX) > 0.01 {
+                link.scrollH(to: nx)
+                if let l = m.dragLast, let r = m.dragRefresh { r(l.w + (nx - l.scroll), l.h) }
+            }
+            return
+        }
+        let floorR = max(m.total, Double(vis.maxX / CGFloat(pps)) - 40 + 1)
+        if reserve > floorR + 0.01 { reserve = max(floorR, reserve - 0.5) }
     }
 
     /// Слежение за маркером идёт сейчас (включено, видео играет)
@@ -2215,12 +2297,7 @@ struct MontageTimeline: View {
         }
     }
 
-    /// Масштаб не мельче, чем нужно, чтобы все клипы уместились на экране
-    private func fitMinZoom() {
-        if m.pps < m.minPps - 0.0001 { m.pps = m.minPps }
-    }
-
-    private var contentWidth: CGFloat { CGFloat(max(m.total + 40, 90) * m.pps) }
+    private var contentWidth: CGFloat { CGFloat(max(max(m.total, reserve) + 40, 90) * m.pps) }
     private var rowsH: CGFloat { rowH * CGFloat(MTracks.count) }
 
     private func rowColor(_ t: Int, _ i: Int) -> Color {
@@ -2309,8 +2386,8 @@ struct MontageTimeline: View {
             }.clipped())
             .background(GeometryReader { g in
                 Color.clear
-                    .onAppear { m.tlViewW = Double(g.size.width); fitMinZoom() }
-                    .onChange(of: g.size.width) { w in m.tlViewW = Double(w); fitMinZoom() }
+                    .onAppear { m.tlViewW = Double(g.size.width) }
+                    .onChange(of: g.size.width) { w in m.tlViewW = Double(w) }
             })
             .simultaneousGesture(MagnificationGesture()
                 .onChanged { v in
@@ -2319,7 +2396,6 @@ struct MontageTimeline: View {
                 }
                 .onEnded { _ in pinchStart = nil })
         }
-        .onChange(of: m.total) { _ in fitMinZoom() }
         .onAppear {
             // ⌃ + колесо мыши (или прокрутка двумя пальцами) над столом: масштаб от середины видимого, как щипок
             guard wheelMonitor.token == nil else { return }
@@ -2333,11 +2409,14 @@ struct MontageTimeline: View {
                 return nil
             }
         }
-        .onDisappear { if let t = wheelMonitor.token { NSEvent.removeMonitor(t); wheelMonitor.token = nil } }
+        .onDisappear { ticker.stop(); if let t = wheelMonitor.token { NSEvent.removeMonitor(t); wheelMonitor.token = nil } }
         .onChange(of: followMarker) { on in if on { centerOn(m.playhead) } }      // включили слежение: сразу ставим маркер на середину
         .onAppear {
             // перед каждой сменой масштаба запоминаем середину видимой шкалы: масштаб идёт от неё в стороны
             let lk = link, mm = m
+            mm.scrollXNow = { [weak lk] in lk?.horizontal?.contentView.bounds.minX ?? 0 }
+            ticker.fire = { edgeTick() }
+            ticker.start(0.03)
             // пользователь листает стол, пока слежение идёт: проигрывание перематывается как при движении ползунка
             lk.onUserScroll = { [weak mm] d in
                 guard let mm = mm, UserDefaults.standard.bool(forKey: "montageFollowMarker"), mm.playerURL != nil || mm.restarting, mm.isPlaying else { return }
@@ -2392,10 +2471,22 @@ struct MontageTimeline: View {
                     }
                 }
                 .fixedSize()
+                .scaleEffect(markDrag?.id == mk.id ? 1.25 : 1, anchor: .bottomLeading)
                 .contentShape(Rectangle())
                 .offset(x: CGFloat(mk.time * m.pps) - 5, y: 1 + CGFloat(lane) * 14)
-                .help(mtTime(mk.time) + (mk.text.isEmpty ? "" : " — " + mk.text))
-                .zIndex(openMark == mk.id ? 1 : 0)
+                .help(mtTime(mk.time) + (mk.text.isEmpty ? "" : " — " + mk.text) + "\n" + T("Зажмите и тяните, чтобы перенести"))
+                .zIndex(openMark == mk.id || markDrag?.id == mk.id ? 1 : 0)
+                // зажали и потянули — закладка переносится (с прилипанием к краям клипов); одна отмена возвращает её на место
+                .gesture(LongPressGesture(minimumDuration: 0.35)
+                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("mtlH")))
+                    .onChanged { v in
+                        guard case .second(true, let d) = v else { return }
+                        if markDrag?.id != mk.id { markDrag = (mk.id, mk.time); m.checkpoint() }
+                        guard let d = d, let md = markDrag else { return }
+                        let t = max(0, md.t0 + Double(d.translation.width) / m.pps)
+                        m.updateTimelineMark(mk.id, time: m.snapped(t, excluding: nil))
+                    }
+                    .onEnded { _ in markDrag = nil })
                 .onTapGesture {
                     m.playhead = mk.time
                     if !m.timelineLabelsOn {
@@ -2578,6 +2669,8 @@ struct MClipView: View {
     let rulerH: CGFloat
     @State private var orig: MClip?
     @State private var trimOrig: MClip?
+    @State private var fineMode = 0          // 1 — slip (⌥ на теле клипа), 2 — slide (⌘ на теле клипа)
+    @State private var rollEdge = false      // ⌥ на краю: тянется стык с соседом
     @State private var trimMates: [MClip] = []
 
     private static let compoundColor = Color(red: 0.58, green: 0.30, blue: 0.85)
@@ -2780,21 +2873,73 @@ struct MClipView: View {
         .gesture(
             DragGesture(minimumDistance: 3, coordinateSpace: .named("mtl"))
                 .onChanged { v in
-                    if orig == nil { orig = clip; m.checkpoint(); m.touch(clip.id); m.beginDrag() }
+                    if orig == nil {
+                        orig = clip; m.checkpoint(); m.touch(clip.id); m.beginDrag()
+                        let f = NSEvent.modifierFlags
+                        fineMode = 0
+                        if clip.kind == .video || clip.kind == .audio {
+                            if f.contains(.option) { fineMode = 1 }
+                            else if f.contains(.command), m.hasNeighbor(clip.id, left: true), m.hasNeighbor(clip.id, left: false) { fineMode = 2 }
+                        }
+                    }
+                    dragStep(v.translation.width, v.translation.height)
+                    m.noteDrag(v.translation.width, v.translation.height) { w, h in dragStep(w, h) }
+                }
+                .onEnded { _ in m.endDrag(); orig = nil; if fineMode != 0 { fineMode = 0; m.scrubTime = nil; m.requestFrame(delay: 0) } }
+        )
+    }
+
+    /// Один шаг перетаскивания клипа; tw/th — сдвиг мыши с начала перетаскивания (при автопрокрутке стола считается заново без движения мыши)
+    private func dragStep(_ tw: CGFloat, _ th: CGFloat) {
                     guard let o = orig else { return }
-                    var ns = max(0, o.start + Double(v.translation.width) / m.pps)
+                    if fineMode != 0 {
+                        let d = Double(tw) / m.pps
+                        if fineMode == 1 { m.slip(o.id, by: -d) } else { m.slide(o.id, by: d) }
+                        if let nc = m.clip(o.id) { m.scrubTime = fineMode == 1 ? nc.start + 0.02 : nc.start + 0.02; m.requestFrame(delay: 0.03) }
+                        return
+                    }
+                    var ns = max(0, o.start + Double(tw) / m.pps)
+                    if NSEvent.modifierFlags.contains(.control) {
+                        ns = o.start        // с ⌃ — только по вертикали: время клипа не меняется, синхронизация не сбивается
+                    } else {
                     // прилипание — только для видео, картинок и звука; титры встают точно куда их поставили
                     let a = o.kind == .title ? ns : m.snapped(ns, excluding: o.id)
                     let b = o.kind == .title ? ns : m.snapped(ns + o.duration, excluding: o.id) - o.duration
                     // сработавшая привязка (начала или конца клипа); если сработали обе — ближайшая
                     let da = abs(a - ns), db = abs(b - ns)
                     if da > 0.0001 && (db <= 0.0001 || da <= db) { ns = a } else if db > 0.0001 { ns = b }
+                    }
                     let row0 = MTracks.order.firstIndex(of: o.track) ?? 0
-                    let nr = min(max(row0 + Int((v.translation.height / rowH).rounded()), 0), MTracks.count - 1)
+                    let nr = min(max(row0 + Int((th / rowH).rounded()), 0), MTracks.count - 1)
                     m.move(o.id, start: max(0, ns), track: MTracks.order[nr])
-                }
-                .onEnded { _ in m.endDrag(); orig = nil }
-        )
+    }
+
+    /// Один шаг обрезки края клипа (см. dragStep)
+    private func trimStep(left: Bool, _ tw: CGFloat) {
+                        guard let o = trimOrig else { return }
+                        if rollEdge {
+                            let raw = (left ? o.start : o.end) + Double(tw) / m.pps
+                            m.roll(o.id, left: left, to: m.snapped(raw, excluding: o.id))
+                            if let nc = m.clip(o.id) {
+                                m.scrubTime = left ? nc.start + 0.02 : max(nc.start, nc.end - 0.04)
+                                m.requestFrame(delay: 0.03)
+                            }
+                            return
+                        }
+                        if left {
+                            let t = o.kind == .title ? max(0, o.start + Double(tw) / m.pps) : m.snapped(o.start + Double(tw) / m.pps, excluding: o.id)
+                            m.trimLeft(o.id, to: t)
+                            m.trimMates(o.id, left: true, delta: (m.clip(o.id)?.start ?? t) - o.start, origs: trimMates)
+                        } else {
+                            let t = o.kind == .title ? o.end + Double(tw) / m.pps : m.snapped(o.end + Double(tw) / m.pps, excluding: o.id)
+                            m.trimRightRipple(o.id, to: t, mates: trimMates)        // выделенные тянутся блоком и толкают
+                            if o.kind == .title { m.trimMates(o.id, left: false, delta: (m.clip(o.id)?.end ?? t) - o.end, origs: trimMates) }
+                        }
+                        // в окне просмотра — кадр на том крае, который тянут
+                        if let nc = m.project.clips.first(where: { $0.id == o.id }) {
+                            m.scrubTime = left ? nc.start + 0.02 : max(nc.start, nc.end - 0.04)
+                            m.requestFrame(delay: 0.03)
+                        }
     }
 
     private func handle(left: Bool) -> some View {
@@ -2809,7 +2954,7 @@ struct MClipView: View {
         }
         .help(clip.kind == .title || clip.kind == .image
               ? T("Потяните за край, чтобы изменить длительность")
-              : T("Потяните за край, чтобы обрезать клип с этой стороны"))
+              : T("Потяните за край, чтобы обрезать клип с этой стороны. С ⌥ двигается стык с соседним клипом (один короче, другой длиннее)"))
             .highPriorityGesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .named("mtl"))
                     .onChanged { v in
@@ -2817,24 +2962,14 @@ struct MClipView: View {
                             trimOrig = clip; m.checkpoint()
                             if !m.isSelected(clip.id) { m.extra.removeAll(); m.selection = clip.id }
                             trimMates = m.expandedSelection().filter { $0.id != clip.id }
+                            rollEdge = NSEvent.modifierFlags.contains(.option) && (clip.kind == .video || clip.kind == .audio) && m.hasNeighbor(clip.id, left: left)
+                            m.beginDrag()
                         }
-                        guard let o = trimOrig else { return }
-                        if left {
-                            let t = o.kind == .title ? max(0, o.start + Double(v.translation.width) / m.pps) : m.snapped(o.start + Double(v.translation.width) / m.pps, excluding: o.id)
-                            m.trimLeft(o.id, to: t)
-                            m.trimMates(o.id, left: true, delta: (m.clip(o.id)?.start ?? t) - o.start, origs: trimMates)
-                        } else {
-                            let t = o.kind == .title ? o.end + Double(v.translation.width) / m.pps : m.snapped(o.end + Double(v.translation.width) / m.pps, excluding: o.id)
-                            m.trimRight(o.id, to: t)
-                            m.trimMates(o.id, left: false, delta: (m.clip(o.id)?.end ?? t) - o.end, origs: trimMates)
-                        }
-                        // в окне просмотра — кадр на том крае, который тянут
-                        if let nc = m.project.clips.first(where: { $0.id == o.id }) {
-                            m.scrubTime = left ? nc.start + 0.02 : max(nc.start, nc.end - 0.04)
-                            m.requestFrame(delay: 0.03)
-                        }
+                        trimStep(left: left, v.translation.width)
+                        m.noteDrag(v.translation.width, 0) { w, _ in trimStep(left: left, w) }
                     }
                     .onEnded { _ in
+                        m.endDrag(); rollEdge = false
                         trimOrig = nil; trimMates = []
                         m.scrubTime = nil
                         m.requestFrame(delay: 0)   // снова кадр под красным маркером
@@ -3113,6 +3248,14 @@ struct MontageInspector: View {
     }
 
     /// Длительность, скорость, появление и затухание — над первым раскрывающимся разделом (у титров тоже)
+    /// У корректирующего слоя и скрытия области — только длительность (появление, затухание и заезд на них не действуют)
+    private func adjDuration(_ c: MClip) -> some View {
+        row(T("Длительность")) {
+            Stepper(value: Binding(get: { c.outPoint }, set: { v in m.editSelected { $0.outPoint = max(0.5, v) } }),
+                    in: 0.5...600, step: 0.5) { Text(String(format: "%.1f", c.outPoint) + " " + T("с")) }
+        }
+    }
+
     @ViewBuilder
     private func timingRows(_ c: MClip, _ sel: [MClip]) -> some View {
         if sel.allSatisfy({ $0.kind == .image || $0.kind == .title }) {
@@ -3660,7 +3803,7 @@ struct MontageInspector: View {
         let sel = m.selectedClips
         let single = sel.count <= 1
         if single {
-            Text(c.kind == .title ? T("Титр") : c.name).font(.headline).lineLimit(2)
+            Text(c.hide != nil ? T("Скрытие области") : c.adj == true ? T("Корректирующий слой") : c.kind == .title ? T("Титр") : c.name).font(.headline).lineLimit(2)
             Text(T("Начало") + " " + mtTime(c.start) + "  ·  " + T("длина") + " " + mtTime(c.duration))
                 .font(.caption).foregroundColor(.secondary)
         } else {
@@ -3680,9 +3823,18 @@ struct MontageInspector: View {
             }
         }
 
-        if single, c.plate != nil {
+        if single, c.adj == true, let hd = c.hide {
+            adjDuration(c)
+            hideSection(c, hd)
+        } else if single, c.adj == true {
+            adjDuration(c)
+            adjustmentSection(c)
+        } else if single, c.plate != nil {
             timingRows(c, sel)
             plateSection(c)
+        } else if sel.allSatisfy({ $0.kind == .title }) && !sel.allSatisfy({ $0.adj != true && $0.plate == nil && $0.hide == nil }) {
+            // смесь обычных титров, корректирующих слоёв, скрытия области и значков: общее у них только длительность
+            timingRows(c, sel)
         } else if sel.allSatisfy({ $0.kind == .title }) {
             if single {
                 TextEditor(text: bind(c, \.text)).frame(height: 62)
@@ -3944,6 +4096,71 @@ struct MontageInspector: View {
             }
     }
 
+    /// Свойства корректирующего слоя: цвет, размытие и виньетка для всего, что лежит под ним
+    private func hideSection(_ c: MClip, _ h: MHide) -> some View {
+        func set(_ f: @escaping (inout MHide) -> Void) { m.editSelected { var k = $0.hide ?? MHide(); f(&k); $0.hide = k } }
+        return VStack(alignment: .leading, spacing: 6) {
+            Divider()
+            Text(T("Рамка в окне просмотра закрывает то, что нужно скрыть: лицо, номер, экран. Двигайте указатель и рамку — между ключами она едет плавно, либо нажмите «Следить» — рамка пойдёт за предметом сама.")).font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            row(T("Способ")) {
+                Picker("", selection: Binding<Int>(get: { h.mode }, set: { v in set { $0.mode = v } })) {
+                    Text(T("Размытие")).tag(0)
+                    Text(T("Мозаика")).tag(1)
+                }.pickerStyle(.menu).labelsHidden().fixedSize()
+            }
+            row(T("Форма")) {
+                Picker("", selection: Binding<Bool>(get: { h.ellipse }, set: { v in set { $0.ellipse = v } })) {
+                    Text(T("Прямоугольник")).tag(false)
+                    Text(T("Овал")).tag(true)
+                }.pickerStyle(.menu).labelsHidden().fixedSize()
+            }
+            row(T("Сила")) {
+                Slider(value: Binding<Double>(get: { h.power }, set: { v in set { $0.power = v } }), in: 0...1)
+                Text("\(Int((h.power * 100).rounded()))%").monospacedDigit().font(.caption).frame(width: 50, alignment: .trailing)
+                Color.clear.frame(width: 16)
+            }
+            row(T("Мягкость")) {
+                Slider(value: Binding<Double>(get: { h.feather }, set: { v in set { $0.feather = v } }), in: 0...1)
+                Text("\(Int((h.feather * 100).rounded()))%").monospacedDigit().font(.caption).frame(width: 50, alignment: .trailing)
+                Color.clear.frame(width: 16)
+            }
+            HStack {
+                Button { m.trackHide(c.id) } label: { Label(T("Следить"), systemImage: "scope") }
+                    .help(T("Рамка пойдёт за предметом от указателя до конца слоя. Работает, если ролик под слоем занимает весь кадр."))
+                Button(T("Убрать ключи")) { m.clearHideKeys(c.id) }.disabled((c.keys?.count ?? 0) < 2)
+            }.fixedSize()
+        }
+    }
+
+    private func adjustmentSection(_ c: MClip) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Divider()
+            Text(T("Действует на всё, что лежит под слоем на нижних дорожках, пока слой стоит на столе."))
+                .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            colorRow(c, T("Яркость"), \.brightness, -1...1, 0, pct: true)
+            colorRow(c, T("Контраст"), \.contrast, 0.2...2, 1, pct: true)
+            colorRow(c, T("Цветность"), \.saturation, 0...3, 1, pct: true)
+            colorRow(c, T("Гамма"), \.gamma, 0.5...2, 1, pct: false)
+            colorRow(c, T("Оттенок"), \.hue, -180...180, 0, pct: false, unit: "°")
+            colorRow(c, T("Теплота"), \.warmth, -1...1, 0, pct: true)
+            colorRow(c, T("Резкость"), \.sharpness, 0...2, 0, pct: false)
+            colorRow(c, T("Размытие"), \.blur, 0...10, 0, pct: false)
+            row(T("Виньетка")) {
+                let b = Binding<Double>(get: { m.project.clips.first(where: { $0.id == c.id })?.vignette ?? 0 },
+                                        set: { v in m.editSelected { $0.vignette = v < 0.01 ? nil : v } })
+                Slider(value: b, in: 0...1)
+                Text("\(Int((b.wrappedValue * 100).rounded()))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                Button { b.wrappedValue = 0 } label: { Image(systemName: "arrow.counterclockwise") }
+                    .buttonStyle(.plain).frame(width: 16).foregroundColor(.secondary).help(T("Сбросить"))
+            }
+            Button { MGradeWindow.shared.show(m) } label: { Label(T("Цветокоррекция…"), systemImage: "circle.lefthalf.filled") }
+                .buttonStyle(.bordered)
+            if c.color?.isActive == true || c.vignette != nil {
+                Button(T("Сбросить цвет")) { m.editSelected { $0.color = nil; $0.vignette = nil } }
+            }
+        }
+    }
+
     @ViewBuilder
     private func colorSection(_ c: MClip, _ sel: [MClip]) -> some View {
             Divider()
@@ -4008,6 +4225,12 @@ struct MontageExportSheet: View {
                 OptionRow(T("Громкость")) {
                     Toggle(T("Выровнять до") + " " + String(format: "%.0f", s.loudTarget) + " LUFS", isOn: $s.loudness).toggleStyle(.checkbox)
                         .help(T("Стандарт громкости для видео и подкастов (−16 — ролики и подкасты, −14 — YouTube и музыка): звук не будет тише или громче других роликов"))
+                }
+                if !m.subtitleClips.isEmpty {
+                    OptionRow(T("Субтитры")) {
+                        Toggle(T("Вшить в картинку"), isOn: $s.burnSubs).toggleStyle(.checkbox)
+                            .help(T("Выключено: в картинке субтитров нет, а рядом с роликом сохраняется файл .srt"))
+                    }
                 }
                 OptionRow(L("vid.sound")) {
                     Picker("", selection: $s.sound) {
