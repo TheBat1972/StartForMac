@@ -3002,7 +3002,6 @@ final class MontageModel: ObservableObject {
     @Published var linkingFrom: UUID?
     @Published var matchPicking = false          // режим «Подобрать цвет»: ждём щелчка по клипу-образцу
     var matchTargets: [UUID] = []
-    var matchClickTime: Double?                    // время на столе, где щёлкнули по образцу
 
     // MARK: выбор нескольких клипов (⇧-щелчок)
 

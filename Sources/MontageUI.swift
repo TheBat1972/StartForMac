@@ -512,9 +512,6 @@ struct MontageTimelineZone: View {
                     } label: { Text(T("Связи")) }
                         .menuStyle(.borderlessButton).fixedSize().mMenuIcon("link", .teal)
                         .help(T("Связать клипы, чтобы они резались, двигались и удалялись вместе; свернуть несколько клипов в один составной"))
-                    if m.matchPicking {
-                        Text(T("Щёлкните по клипу-образцу (Esc — отмена)")).font(.caption).foregroundColor(.orange)
-                    }
                     if m.linkingFrom != nil {
                         Text(T("Щёлкните по клипу, с которым связать (Esc — отмена)")).font(.caption).foregroundColor(.orange)
                     }
@@ -1578,6 +1575,15 @@ struct MontagePreview: View {
                 if m.waitingNext && m.rendering == nil {
                     Text(T("Собираю следующий кусок…")).font(.caption).foregroundColor(.white)
                         .padding(.horizontal, 10).padding(.vertical, 5).background(Color.black.opacity(0.7)).cornerRadius(8)
+                }
+                if m.matchPicking {
+                    // подсказка внизу кадра: пока выбираем образец цвета; после щелчка пропадает
+                    VStack {
+                        Spacer()
+                        Text(T("Щёлкните по клипу-образцу (Esc — отмена)")).font(.callout.weight(.medium)).foregroundColor(.white)
+                            .padding(.horizontal, 12).padding(.vertical, 6).background(Capsule().fill(Color.black.opacity(0.75)))
+                            .padding(.bottom, 10)
+                    }.allowsHitTesting(false)
                 }
                 if let r = m.rendering {
                     VStack(spacing: 6) {
@@ -3045,12 +3051,13 @@ struct MClipView: View {
         .opacity(clip.kind == .title && (clip.off == true || m.trackHidden(clip.track)) ? 0.35 : 1)       // титры и слои и так тёмные: выключенные бледнеют
         .contentShape(Rectangle())
         .offset(x: CGFloat(clip.start * m.pps), y: rulerH + CGFloat(row) * rowH + 3)
-        .simultaneousGesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("mtl")).onChanged { v in
-            m.matchClickTime = Double(v.location.x) / max(1, m.pps)       // где щёлкнули: кадр образца берётся здесь
-        }, including: m.matchPicking ? .all : .none)                        // только пока выбираем образец: обычные щелчки и перетаскивание не трогаем
+        .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("mtl")).onEnded { v in
+            // выбор образца цвета: щелчок по клипу — кадр образца берётся там, где щёлкнули (жест работает только в этом режиме)
+            if clip.kind == .video || clip.kind == .image { m.finishMatchColor(reference: clip, at: Double(v.location.x) / max(1, m.pps)) } else { m.cancelMatchColorPick() }
+        }, including: m.matchPicking ? .all : .none)
         .onTapGesture {
-            if m.matchPicking {                                 // режим «Подобрать цвет»: этот клип — образец
-                if clip.kind == .video || clip.kind == .image { m.finishMatchColor(reference: clip) } else { m.cancelMatchColorPick() }
+            if m.matchPicking {
+                // клип-образец уже выбран жестом выше
             } else if let from = m.linkingFrom, from != clip.id {      // режим «Связать»: этот клип связывается с выбранным ранее
                 m.link(from, clip.id)
                 m.linkingFrom = nil

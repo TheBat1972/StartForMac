@@ -83,14 +83,13 @@ extension MontageModel {
     func cancelMatchColorPick() { matchPicking = false; matchTargets = [] }
 
     /// Щелчок по клипу-образцу: его кадр (на маркере, если маркер внутри клипа, иначе из середины) с его цветом — образец
-    func finishMatchColor(reference ref: MClip) {
+    func finishMatchColor(reference ref: MClip, at click: Double?) {
         guard busyText == nil, let tools = ToolsManager.shared.tools else { return }
         let targets = matchTargets.compactMap { clip($0) }.filter { $0.id != ref.id }
         matchPicking = false
         matchTargets = []
         guard !targets.isEmpty else { message = T("Образцом должен быть другой клип"); return }
-        let time = min(ref.end - 0.02, max(ref.start + 0.02, matchClickTime ?? (ref.start + ref.duration / 2)))     // кадр образца — там, куда щёлкнули
-        matchClickTime = nil
+        let time = min(ref.end - 0.02, max(ref.start + 0.02, click ?? (ref.start + ref.duration / 2)))     // кадр образца — там, куда щёлкнули
         var proj = viewProject
         proj.clips = proj.clips.filter { $0.id == ref.id }
         let dir = Self.projectDir
@@ -126,7 +125,6 @@ extension MontageModel {
                         c.color = n
                     }
                 }
-                self.message = String(format: T("Цвет подобран: клипов %d"), result.count)
             }
         }
     }

@@ -562,7 +562,6 @@ private let translations: [String: String] = [
     "Выберите клипы, которые нужно подогнать": "Select the clips to match",
     "Подбираю цвет…": "Matching colour…",
     "Не удалось подобрать цвет": "Could not match the colour",
-    "Цвет подобран: клипов %d": "Colour matched: %d clips",
     "Изоляция голоса": "Voice isolation",
     "Оставляет речь и убирает фон: срез всего, что вне полосы голоса, шумоподавление и «ворота», закрывающие шум между словами. Сильнее обычного шумоподавления; если обрезает тихие слова — выключите.": "Keeps the speech and removes the background: cuts everything outside the voice band, reduces noise and closes a gate on the noise between words. Stronger than ordinary noise reduction; turn it off if it clips quiet words.",
     "Изоляция голоса (только речь, без фона)": "Voice isolation (speech only, no background)",
