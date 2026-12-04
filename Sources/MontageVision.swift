@@ -158,7 +158,7 @@ extension MontageModel {
             editClip(id) { c in
                 if path.count <= 1 || c.kind == .image || c.freeze == true {
                     c.box = box(path.first ?? 0.5)
-                    c.keys = nil
+                    c.keys = nil; c.animKind = nil
                 } else {
                     let step = steps[id] ?? 0.5
                     var ks: [MKey] = []
@@ -178,6 +178,7 @@ extension MontageModel {
                     kept.append(ks[ks.count - 1])
                     c.box = nil
                     c.keys = kept
+                    c.animKind = 3
                 }
             }
             done += 1

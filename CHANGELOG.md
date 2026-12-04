@@ -1,5 +1,63 @@
 # Что нового / What's new
 
+### Версия 20.0
+
+**Добавлено**
+
+- «Монтаж», анимация: вокруг пути в окне просмотра своя пунктирная рамка — её квадратики растягивают и сжимают путь (⇧ — равномерно), размер картинки при этом не меняется; ползунок «Размах» на уже стоящем пути делает то же.
+- «Монтаж», окно просмотра: при включённых «Направляющих» (кнопка с сеткой под кадром, включена по умолчанию) перетаскиваемый клип прилипает к краям и центру кадра и других клипов, видны направляющие (⌘ — без прилипания); ⇧ или ⌃ — движение только по одной оси; кружок над рамкой поворачивает клип (с ⇧ — шагами по 15°). Esc во время перетаскивания в кадре и на столе отменяет его. На столе ⇧ при перетаскивании клипа, как и ⌃, оставляет время клипа на месте.
+- «Монтаж», управление: ⌘+ / ⌘− и ⇧+ / ⇧− — масштаб стола, ⇧Z — весь проект в окне; ↑/↓ — маркер к предыдущему или следующему стыку клипов; ⌥←/→ — сдвиг выбранного клипа на кадр (с ⇧ — на 10); просмотр наведением — в окне просмотра кадр под мышью, маркер стоит на месте (включён, выключается кнопкой у масштаба стола).
+- «Монтаж», «Наезд / отъезд»: четыре силы эффекта — у наезда и отъезда до 60 %, у панорамы до 50 %.
+- «Монтаж», окно просмотра: если выбранный клип больше кадра, вокруг кадра появляется поле, и рамка с квадратиками видна целиком; щипок на трекпаде или ⌥ + прокрутка над кадром меняют масштаб просмотра (кадр уходит за края, прокрутка двумя пальцами его двигает, двойное касание или кнопка с процентами возвращают как было).
+- «Монтаж», анимация: у клипа виден вид анимации — ручные ключи, путь по фигуре, наезд или панорама, камера, движение титра. В готовой анимации рамка в кадре сдвигает весь путь, в ручной — правит ключ на маркере; ⌥ меняет это местами, кнопка «Сделать ручной» переводит готовую анимацию в ручную. Если ключи только меняют громкость, яркость или прозрачность, рамка просто переставляет клип.
+- «Монтаж»: «Проект» → «Вывод выбранных дорожек в библиотеку…» — в файл выводится только выбранная дорожка (или дорожки выбранных клипов) в пределах отметок «вход» и «выход», и файл сразу кладётся в библиотеку; можно оставить прозрачный фон (ProRes 4444).
+- «Монтаж», «Вывод в файл»: галочка «Добавить готовый файл в библиотеку» (включена по умолчанию).
+- «Монтаж», «Цвет и изображение»: кнопки «Автоцвет» (по кадру подбираются яркость, контраст, цветность, теплота и тон) и «Баланс белого» (только теплота и тон — нейтральные места становятся серыми).
+- «Монтаж»: новый раздел свойств клипа «Шум, плёнка и объектив» — шум по кадру и по времени, мерцание (убрать скачки яркости), искажение и края объектива (исправление «бочки» широкоугольника и экшн-камер), зерно, свечение и гало (красно-оранжевое свечение вокруг светов, как на плёнке). Всё работает и при просмотре, и при выводе в файл.
+- «Монтаж», маска по человеку и предмету: кисть — зелёной закрасьте нужных людей и предметы (можно нескольких), красной — ненужных (кадр приближается щипком, кисть тогда тоньше; при повторном открытии окна на кадре под маркером можно дочистить маску: «Стереть» вырезает лишнее на всём клипе, например экран рядом с человеком, а «Ластик» убирает отдельные мазки; «Фигура» — вырез по овалу, звезде, сердцу и другим формам, который повторяет движение и размер маски, даже если поставлен в стороне); дальше за ними идёт слежение. Новый режим «Поправить цвет фона»: экспозиция, цветность и теплота действуют на фон или (с инверсией) на сам объект.
+- «Монтаж», библиотека: вид «значками» — плитки с превью-кадром, длительностью, закладками и названием; переключатель «списком / значками» над списком файлов. Выбор, ⇧/⌘, перетаскивание на стол и меню правой кнопки работают так же, как в списке.
+- «Монтаж»: у камеры дорожки видео появился режим solo, как у динамика: щелчки по кругу — видна, выключена, solo (красная камера: видна только эта дорожка).
+
+**Изменено**
+
+- «Монтаж», оформление: панели и кнопки стали объёмнее (тонкие контуры, лёгкий блик сверху, едва заметные градиенты, мягкая двойная тень, подсветка под указателем, «вдавливание» при нажатии, кольцо фокуса), поля ввода утоплены с мягкой внутренней тенью, клипы на столе с лёгким бликом и аккуратной рамкой выделения, значки одной толщины линии, значки разделов и файлов в одном стиле, раскрытие разделов правой панели плавное (линия цвета раздела слева), числа и время набраны цифрами одной ширины, маркер на столе — тонкая линия с изящной головкой. В светлой и тёмной теме.
+
+**Исправлено**
+
+- Исправлена анимация ключами: перетаскивание клипа в кадре снова правит ключ на маркере.
+- Исправлены наезд и отъезд: в начале эффекта клип больше не увеличивается скачком.
+- «Монтаж»: клавиша Delete (⌫) убирала файлы из библиотеки только при нескольких выбранных; теперь убирает и один выбранный файл (если он не на дорожках).
+- Исправлено мигание кнопки «Пуск» рядом с Dock.
+
+### Version 20.0
+
+**Added**
+
+- Montage, animation: the path in the preview has its own dashed frame — its handles stretch or shrink the path (⇧ for uniform) while the picture keeps its size; the “Range” slider does the same on an existing path.
+- Montage, preview: with “Guides” on (the grid button under the frame, on by default), a dragged clip snaps to the edges and centre of the frame and of other clips, with guide lines (⌘ disables snapping); ⇧ or ⌃ lock movement to one axis; the circle above the frame rotates the clip (⇧ for 15° steps). Esc cancels a drag in the preview and on the timeline. On the timeline ⇧, like ⌃, keeps the clip's time while dragging.
+- Montage, controls: ⌘+ / ⌘− and ⇧+ / ⇧− zoom the timeline, ⇧Z fits the whole project; ↑/↓ move the marker to the previous or next clip edit point; ⌥←/→ nudge the selected clip by a frame (by 10 with ⇧); skimming — the preview shows the frame under the mouse while the marker stays put (on by default, turned off with a button next to the timeline zoom).
+- Montage, “Zoom in / out”: four strengths — up to 60% for zoom in and out, up to 50% for pans.
+- Montage, preview: when the selected clip is larger than the frame, a margin appears around the frame so the whole frame with its handles is visible; a trackpad pinch or ⌥ + scroll over the frame zooms the preview (the frame can go past the edges, a two-finger scroll moves it, a double-tap or the percentage button restores it).
+- Montage, animation: the clip shows its animation kind — manual keys, path along a shape, zoom or pan, camera, title motion. With a ready-made animation the frame in the preview moves the whole path, with manual keys it edits the key at the marker; ⌥ swaps this, and “Make manual” turns a ready-made animation into a manual one. If the keys only change volume, brightness or opacity, the frame simply repositions the clip.
+- Montage: “Project” → “Export selected tracks to the library…” — only the selected track (or the tracks of the selected clips) is exported between the in and out marks, and the file is put into the library right away; the background can stay transparent (ProRes 4444).
+- Montage, “Export to file”: an “Add the finished file to the library” checkbox (on by default).
+- Montage, “Colour and image”: “Auto colour” (brightness, contrast, saturation, warmth and tint are chosen from the frame) and “White balance” (only warmth and tint, so that neutral areas become grey).
+- Montage: a new clip properties section “Noise, film and lens” — spatial and temporal noise reduction, flicker (removes brightness jumps), distortion and lens edges (corrects wide-angle and action-camera barrel distortion), grain, glow and halation (a red-orange glow around highlights, like on film). Works in the preview and in the exported file.
+- Montage, person and object mask: a brush — paint the people and objects you need in green (several are fine) and the ones you don’t need in red (pinch to zoom the frame, the brush gets finer; when the window is reopened on the frame under the marker the mask can be cleaned up: “Erase” cuts extras out for the whole clip, such as a screen next to a person, and “Eraser” removes single strokes; “Shape” — a cutout in an oval, star, heart or other form that repeats the movement and size of the mask even if placed off to the side); they are then tracked. A new “Adjust background colour” mode: exposure, saturation and warmth act on the background or, inverted, on the object itself.
+- Montage, library: a thumbnails view — tiles with a preview frame, duration, bookmarks and name; a list / thumbnails switch above the file list. Selection, ⇧/⌘, dragging onto the timeline and the right-click menu work as in the list.
+- Montage: a video track’s camera now has a solo mode, like the speaker: clicks go round visible, off, solo (a red camera: only that track is seen).
+
+**Changed**
+
+- Montage, look and feel: panels and buttons are more three-dimensional (thin outlines, a subtle highlight on top, barely visible gradients, a soft double shadow, hover highlight, pressed state, focus ring), input fields are inset with a soft inner shadow, timeline clips get a light sheen and a neater selection outline, icons share one line weight, section and file icons share one style, sections in the right panel expand smoothly (with a line in the section colour on the left), numbers and time use fixed-width digits, and the timeline marker is a thin line with a refined head. In light and dark themes.
+
+**Fixed**
+
+- Fixed keyframe animation: dragging a clip in the preview edits the key at the marker again.
+- Fixed zoom in and zoom out: the clip no longer jumps in size at the start of the effect.
+- Montage: Delete (⌫) removed files from the library only when several were selected; it now removes a single selected file too (unless it is on a track).
+- Fixed the Start button flickering next to the Dock.
+
 ### Версия 19.0
 
 **Добавлено**

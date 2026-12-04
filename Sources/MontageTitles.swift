@@ -115,7 +115,7 @@ struct MTitleTemplate: Identifiable {
             c.shadow = l.shadow ? nil : false
             if l.outline > 0 { c.outline = l.outline; c.outlineColor = l.oc }
             c.boxColor = l.box
-            if let k = keys, !k.isEmpty { c.keys = k; c.keyEase = true; c.linearKeys = linear ? true : nil }
+            if let k = keys, !k.isEmpty { c.keys = k; c.keyEase = true; c.linearKeys = linear ? true : nil; c.animKind = 4 }
             c.angle = l.angle == 0 ? nil : l.angle
             return c
         }
@@ -898,7 +898,7 @@ struct MontageTitleLibraryView: View {
                         Text(T("Набор") + ": " + (st.cat?.title ?? T("Все"))).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                         Text("\(list.count)").font(.system(size: 12)).foregroundColor(.secondary)
                         Spacer(minLength: 2)
-                        Image(systemName: showCats ? "chevron.up" : "chevron.down").font(.system(size: 10, weight: .bold)).foregroundColor(.secondary)
+                        Image(systemName: showCats ? "chevron.up" : "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundColor(.secondary)
                     }
                     .padding(.horizontal, 8).padding(.vertical, 6)
                     .frame(maxWidth: .infinity)
@@ -913,8 +913,8 @@ struct MontageTitleLibraryView: View {
                     }
                 }
                 VStack(spacing: 6) {
-                    TextField(T("Свой текст вместо образца (необязательно)"), text: $st.text).textFieldStyle(.roundedBorder)
-                    TextField(T("Свой подзаголовок (необязательно)"), text: $st.sub).textFieldStyle(.roundedBorder)
+                    TextField(T("Свой текст вместо образца (необязательно)"), text: $st.text).textFieldStyle(MFieldStyle())
+                    TextField(T("Свой подзаголовок (необязательно)"), text: $st.sub).textFieldStyle(MFieldStyle())
                 }
             }
             .padding(12)
@@ -974,7 +974,7 @@ struct MontageTitleLibraryView: View {
                 Spacer(minLength: 4)
                 Text(String(format: "%.0f ", it.dur) + T("с")).font(.caption).foregroundColor(.secondary)
                 Button { if mtConfirmDelete(it.name) { mine.remove(it.id) } } label: {
-                    Image(systemName: "trash").font(.system(size: 11)).foregroundColor(.secondary)
+                    Image(systemName: "trash").font(.system(size: 11, weight: .medium)).foregroundColor(.secondary)
                 }
                 .buttonStyle(.plain)
                 .help(T("Удалить из «Моих титров»"))

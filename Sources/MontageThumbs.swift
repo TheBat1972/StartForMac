@@ -100,6 +100,22 @@ final class MontageThumbs: ObservableObject {
         kick()
     }
 
+    /// Файл библиотеки: заказать кадры для превью-значка (видео — после того как известна длительность)
+    func ensureMedia(_ x: MMedia) {
+        guard !x.path.isEmpty else { return }
+        if x.isImage { askedImage.insert(x.path) }
+        else if x.hasVideo { guard x.probed, x.duration > 0 else { return }; if askedVideo[x.path] == nil { askedVideo[x.path] = max(0.1, x.duration) } }
+        else { return }                                                      // у звука превью — значок
+        kick()
+    }
+
+    /// Кадр для значка в библиотеке: из первой четверти ролика (первые кадры часто чёрные) или готовый, какой есть
+    func poster(_ path: String) -> NSImage? {
+        guard let a = frames[path], !a.isEmpty else { return nil }
+        let i = min(a.count - 1, a.count / 4)
+        return a[i] ?? a.compactMap { $0 }.first
+    }
+
     private func kick() {
         for (p, d) in askedVideo where !startedVideo.contains(p) { startVideo(p, d) }
         for p in askedImage where !startedImage.contains(p) { startImage(p) }

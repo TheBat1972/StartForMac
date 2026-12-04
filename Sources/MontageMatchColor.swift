@@ -122,6 +122,7 @@ extension MontageModel {
                         var n = k
                         n.sharpness = c.color?.sharpness ?? 0
                         n.blur = c.color?.blur ?? 0
+                        n.keepFx(from: c.color)
                         c.color = n
                     }
                 }

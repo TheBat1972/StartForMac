@@ -161,6 +161,8 @@ final class DockButton {
     private var generation = 0
     private var lastRect = NSRect.zero
     private var lastChange = Date.distantPast
+    private var lastGeoOK = Date.distantPast       // когда Dock в последний раз ответил
+    private var lastMouse = NSPoint.zero, lastMouseMove = Date.distantPast
 
     func setEnabled(_ on: Bool) { on ? start() : stop() }
 
@@ -198,6 +200,11 @@ final class DockButton {
             return
         }
         let geo = findDock()
+        if geo != nil { lastGeoOK = Date() }
+        else if Date().timeIntervalSince(lastGeoOK) < 1.5 {          // Dock на миг не ответил (подсказка, меню значка): кнопку не прячем, ждём
+            queue.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.tick(gen) }
+            return
+        }
         let rect = geo?.rect ?? .zero
         if rect != lastRect { lastRect = rect; lastChange = Date() }
         DispatchQueue.main.async { [weak self] in
@@ -205,8 +212,11 @@ final class DockButton {
             self.apply(geo)
         }
         // у края экрана или сразу после сдвига Dock — часто (анимация), иначе редко
+        // курсор стоит у края — Dock не опрашиваем на всю скорость: сотни запросов в секунду перегружают Dock, он отвечает с ошибками и кнопка мигает
+        let mouse = NSEvent.mouseLocation
+        if mouse != lastMouse { lastMouse = mouse; lastMouseMove = Date() }
         var interval = 0.25
-        if Date().timeIntervalSince(lastChange) < 2.5 || mouseNearEdge() || magK > 1.01 { interval = 1.0 / 144.0 }   // Dock едет (автоскрытие): опрашиваем как можно чаще, чтобы кнопка успевала
+        if Date().timeIntervalSince(lastChange) < 2.5 || magK > 1.01 || (mouseNearEdge() && Date().timeIntervalSince(lastMouseMove) < 1.0) { interval = 1.0 / 144.0 }   // Dock едет (автоскрытие): опрашиваем как можно чаще, чтобы кнопка успевала
         queue.asyncAfter(deadline: .now() + interval) { [weak self] in self?.tick(gen) }
     }
 

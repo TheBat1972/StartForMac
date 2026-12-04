@@ -1083,7 +1083,7 @@ struct MontageIconLibraryView: View {
                         Text(T("Раздел") + ": " + (st.cat?.title ?? T("Все"))).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                         Text("\(list.count)").font(.system(size: 12)).foregroundColor(.secondary)
                         Spacer(minLength: 2)
-                        Image(systemName: showCats ? "chevron.up" : "chevron.down").font(.system(size: 10, weight: .bold)).foregroundColor(.secondary)
+                        Image(systemName: showCats ? "chevron.up" : "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundColor(.secondary)
                     }
                     .padding(.horizontal, 8).padding(.vertical, 6)
                     .frame(maxWidth: .infinity)
@@ -1122,12 +1122,12 @@ struct MontageIconLibraryView: View {
                 HStack(spacing: 6) {
                     Text(T("Размер")).font(.caption).foregroundColor(.secondary).frame(width: 62, alignment: .trailing)
                     Slider(value: $st.size, in: 0.05...1)
-                    Text("\(Int((st.size * 100).rounded()))%").monospacedDigit().font(.caption).frame(width: 40, alignment: .trailing)
+                    Text("\(Int((st.size * 100).rounded()))%").mNum(10.5).frame(width: 40, alignment: .trailing)
                 }
                 HStack(spacing: 6) {
                     Text(T("Длительность")).font(.caption).foregroundColor(.secondary).frame(width: 62, alignment: .trailing).lineLimit(1).minimumScaleFactor(0.7)
                     Slider(value: $st.duration, in: 1...30, step: 1)
-                    Text(String(format: "%.0f ", st.duration) + T("с")).monospacedDigit().font(.caption).frame(width: 40, alignment: .trailing)
+                    Text(String(format: "%.0f ", st.duration) + T("с")).mNum(10.5).frame(width: 40, alignment: .trailing)
                 }
             }
             .padding(10)

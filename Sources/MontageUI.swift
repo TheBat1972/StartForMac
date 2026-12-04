@@ -87,7 +87,7 @@ final class MontageWindowController: NSObject, NSWindowDelegate {
                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
                          backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
-        w.contentMinSize = NSSize(width: 1340, height: 800)     // минимум для содержимого, без заголовка окна: иначе верх содержимого уходит под заголовок
+        w.contentMinSize = NSSize(width: 1400, height: 800)     // минимум для содержимого, без заголовка окна: иначе верх содержимого уходит под заголовок
         w.contentView = NSHostingView(rootView: LangRefresh { MontageRootView(m: MontageModel.shared) })
         w.delegate = self
         if !MWindowPlace.apply(w, "MontageWindow") { w.center() }      // место и монитор запоминаются
@@ -208,17 +208,29 @@ final class MontageWindowController: NSObject, NSWindowDelegate {
             if e.keyCode == 9 { alt ? m.pasteProps() : m.paste(); return true }  // ⌘V, ⌥⌘V — свойства
             if e.keyCode == 2 { m.duplicate(); return true }                     // ⌘D
             if e.keyCode == 11 { m.split(); return true }                        // ⌘B
+            if e.keyCode == 24 || e.keyCode == 69 { m.zoomTimeline(by: 1.4); return true }   // ⌘+ — стол крупнее
+            if e.keyCode == 27 || e.keyCode == 78 { m.zoomTimeline(by: 1 / 1.4); return true }   // ⌘− — мельче
             if e.keyCode == 123 { if shift { m.jumpToClip(forward: false) } else { m.playhead = 0 }; return true }       // ⇧⌘←: к предыдущему клипу, ⌘←: в начало
             if e.keyCode == 124 { if shift { m.jumpToClip(forward: true) } else { m.playhead = m.total }; return true }  // ⇧⌘→: к следующему клипу, ⌘→: в конец
             return false
         }
         switch e.keyCode {
-        case 53: if m.matchPicking { m.cancelMatchColorPick(); return true }; if m.linkingFrom != nil { m.linkingFrom = nil; return true }; return false   // Esc отменяет «Связать»
+        case 53: if m.cancelCurrentDrag() { return true }; if m.matchPicking { m.cancelMatchColorPick(); return true }; if m.linkingFrom != nil { m.linkingFrom = nil; return true }; return false   // Esc отменяет «Связать»
         case 51, 117:
             if m.mediaMulti.count > 1 { m.removeMedia(m.mediaMulti); return true }     // несколько файлов выбрано в библиотеке
+            if m.mediaMulti.isEmpty, m.selection == nil, m.extra.isEmpty, let one = m.mediaSel { m.removeMedia(one); return true }   // один файл выбран в библиотеке
             shift ? m.deleteAndClose() : m.deleteSelected(); return true   // ⌫, ⌦; с ⇧ — удалить и сдвинуть остальные
-        case 123: m.playhead = max(0, m.playhead - (shift ? 1 : 1.0 / Double(max(1, m.project.fps)))); return true     // ← на кадр
-        case 124: m.playhead += (shift ? 1 : 1.0 / Double(max(1, m.project.fps))); return true
+        case 123:
+            if e.modifierFlags.contains(.option) { m.nudgeSelected(frames: shift ? -10 : -1); return true }     // ⌥← — клип на кадр влево, ⇧⌥← — на 10
+            m.playhead = max(0, m.playhead - (shift ? 1 : 1.0 / Double(max(1, m.project.fps)))); return true     // ← на кадр
+        case 124:
+            if e.modifierFlags.contains(.option) { m.nudgeSelected(frames: shift ? 10 : 1); return true }       // ⌥→ — клип на кадр вправо
+            m.playhead += (shift ? 1 : 1.0 / Double(max(1, m.project.fps))); return true
+        case 126: m.jumpToEdit(forward: false); return true                                                     // ↑ — к предыдущему стыку
+        case 125: m.jumpToEdit(forward: true); return true                                                      // ↓ — к следующему стыку
+        case 6: if shift { m.pps = m.minPps; return true }; return false
+        case 24: if shift { m.zoomTimeline(by: 1.4); return true }; return false                               // ⇧+ — стол крупнее
+        case 27: if shift { m.zoomTimeline(by: 1 / 1.4); return true }; return false                           // ⇧− — мельче                                       // ⇧Z — весь проект в окне стола
         case 43: m.playhead = max(0, m.playhead - 1.0 / Double(max(1, m.project.fps))); return true               // , — кадр назад
         case 47: m.playhead += 1.0 / Double(max(1, m.project.fps)); return true                                   // . — кадр вперёд
         case 38: m.playhead = max(0, m.playhead - 5); return true                                                 // J — на 5 секунд назад
@@ -256,6 +268,19 @@ struct MontageRootView: View {
     /// Насколько можно увеличить стол (вверх): верхняя часть становится меньше не больше чем на 40 % от обычной высоты
     private var maxGrow: CGFloat { topH > 0 ? max(0, (topH + min(CGFloat(shrinkSaved), maxShrink)) * 0.4) : 300 }
     @State private var previewSize = CGSize(width: 680, height: 300)
+    // ширина библиотеки и свойств в режиме одного окна: тянется ручками, запоминается; окно просмотра не уже 680
+    @AppStorage("montageOneLibW") private var libOneSaved: Double = 268
+    @AppStorage("montageOneInspW") private var inspOneSaved: Double = 300
+    @State private var libStartOne: CGFloat? = nil
+    @State private var inspStartOne: CGFloat? = nil
+    @State private var topW: CGFloat = 0
+    private let previewMin: CGFloat = 680
+    private var libRange: ClosedRange<CGFloat> { 250...max(250, min(520, topW > 0 ? topW - inspShown - previewMin - 32 : 520)) }
+    private var inspRange: ClosedRange<CGFloat> { 260...max(260, min(520, topW > 0 ? topW - libShown - previewMin - 32 : 520)) }
+    private var libShown: CGFloat { min(max(CGFloat(libOneSaved), 250), libRange.upperBound) }
+    private var inspShown: CGFloat { min(max(CGFloat(inspOneSaved), 260), max(260, min(520, topW > 0 ? topW - CGFloat(max(250, min(libOneSaved, 520))) - previewMin - 32 : 520))) }
+    private var libBinding: Binding<CGFloat> { Binding(get: { libShown }, set: { libOneSaved = Double($0) }) }
+    private var inspBinding: Binding<CGFloat> { Binding(get: { inspShown }, set: { inspOneSaved = Double($0) }) }
     private let maxShrink: CGFloat = 80             // не меньше четырёх дорожек
 
     /// Ещё можно уменьшить стол, пока кадр просмотра не упрётся в бока своей области
@@ -268,19 +293,21 @@ struct MontageRootView: View {
     var body: some View {
         VStack(spacing: 0) {
             MontageBanners(m: m)
-            HStack(spacing: 6) {
-                MediaBin(m: m).frame(width: 240).mZone()
+            HStack(spacing: 0) {
+                MediaBin(m: m).frame(width: libShown).mZone()
+                MDivider(width: libBinding, range: libRange, grow: 1, store: $libStartOne)
                 MontagePreview(m: m).frame(minWidth: 680, maxWidth: .infinity, maxHeight: .infinity).mZone()
                     .onPreferenceChange(MPreviewSizeKey.self) { previewSize = $0 }
+                MDivider(width: inspBinding, range: inspRange, grow: -1, store: $inspStartOne)
                 VStack(spacing: 6) {
                     MontageProjectBar(m: m, showExport: $showExport, showComponents: $showComponents)
                     MontageInspector(m: m).mZone()
                 }
-                .frame(width: 270)
+                .frame(width: inspShown)
             }
             .padding(.horizontal, 6).padding(.top, 6)
             .frame(maxHeight: .infinity)
-            .background(GeometryReader { g in Color.clear.onAppear { topH = g.size.height }.onChange(of: g.size.height) { topH = $0 } })
+            .background(GeometryReader { g in Color.clear.onAppear { topH = g.size.height; topW = g.size.width }.onChange(of: g.size.height) { topH = $0 }.onChange(of: g.size.width) { topW = $0 } })
             // ручка: тянуть вниз — монтажный стол меньше, окно просмотра, библиотека и свойства выше
             ZStack {
                 Capsule().fill(Color.secondary.opacity(0.45)).frame(width: 44, height: 3)
@@ -300,7 +327,7 @@ struct MontageRootView: View {
             .padding(.horizontal, 6).padding(.bottom, 4)
             .frame(height: 352 + 4 - shrink)
         }
-        .frame(minWidth: 1340, minHeight: 800)
+        .frame(minWidth: 1400, minHeight: 800)
         .fileDrop(targeted: $targeted, ignoreText: true) { m.dropFiles($0) }
         .sheet(isPresented: $showComponents) { MontageComponentsSheet(close: { showComponents = false }) }
         .sheet(isPresented: $m.bookmarksOpen) { MontageBookmarksSheet(m: m, close: { m.bookmarksOpen = false }) }
@@ -325,7 +352,7 @@ struct MontageBusyOverlay: View {
                     Text(t).font(.headline)
                     if let p = m.busyProgress {
                         ProgressView(value: p).progressViewStyle(.linear).frame(width: 260)
-                        Text("\(Int((p * 100).rounded()))%").font(.caption).foregroundColor(.secondary).monospacedDigit()
+                        Text("\(Int((p * 100).rounded()))%").mNum(10.5).foregroundColor(.secondary)
                     } else {
                         ProgressView().progressViewStyle(.linear).frame(width: 260)
                     }
@@ -569,6 +596,13 @@ struct MontageTimelineZone: View {
                         .buttonStyle(.plain).foregroundColor(.secondary).help(T("Стандартная высота дорожек"))
                     }
                     MToolGroup {
+                    Button { m.skimOn.toggle() } label: {
+                        Image(systemName: "cursorarrow.motionlines").foregroundColor(m.skimOn ? .accentColor : .secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(m.skimOn ? T("Просмотр наведением включён: в окне просмотра кадр под мышью, маркер стоит на месте. Нажмите, чтобы выключить") : T("Просмотр наведением выключен. Нажмите, чтобы включить: в окне просмотра будет кадр под мышью"))
+                    }
+                    MToolGroup {
                     Image(systemName: "minus.magnifyingglass").foregroundColor(.secondary)
                     ZStack {
                         Slider(value: Binding(get: { m.zoomPos }, set: { m.zoomPos = $0 }), in: 0...1)
@@ -595,8 +629,8 @@ struct MontageDockView: View {
     @State private var showExport = false
     @State private var showComponents = false
     @State private var targeted = false
-    @AppStorage("montageTopLibW") private var libWSaved: Double = 240     // ширина библиотеки в верхнем окне (режим «Два окна»)
-    @AppStorage("montageTopPropW") private var propWSaved: Double = 270   // ширина свойств
+    @AppStorage("montageTopLibW") private var libWSaved: Double = 268     // ширина библиотеки в верхнем окне (режим «Два окна»)
+    @AppStorage("montageTopPropW") private var propWSaved: Double = 300   // ширина свойств
     @State private var libStart: CGFloat? = nil
     @State private var propStart: CGFloat? = nil
     private var libW: Binding<CGFloat> { Binding(get: { CGFloat(libWSaved) }, set: { libWSaved = Double($0) }) }
@@ -610,9 +644,9 @@ struct MontageDockView: View {
                     MontageBanners(m: m)
                     HStack(spacing: 0) {
                         MediaBin(m: m).frame(width: CGFloat(libWSaved)).mZone()
-                        MDivider(width: libW, range: 180...520, grow: 1, store: $libStart)
+                        MDivider(width: libW, range: 250...520, grow: 1, store: $libStart)
                         MontagePreview(m: m).frame(minWidth: 400, maxWidth: .infinity, maxHeight: .infinity).mZone()
-                        MDivider(width: propW, range: 220...520, grow: -1, store: $propStart)
+                        MDivider(width: propW, range: 260...520, grow: -1, store: $propStart)
                         VStack(spacing: 6) {
                             MontageProjectBar(m: m, showExport: $showExport, showComponents: $showComponents)
                             MontageInspector(m: m).mZone()
@@ -747,6 +781,9 @@ struct MontageProjectBar: View {
                 Divider()
                 Button(T("Вывод в файл…")) { showExport = true }
                     .disabled(m.total < 0.1 || ToolsManager.shared.tools == nil)
+                Button(T("Вывод выбранных дорожек в библиотеку…")) { m.exportSelectedTracksToLibrary() }
+                    .disabled(!m.canExportTracks)
+                    .help(T("Выводит в файл только выбранную дорожку или дорожки выбранных клипов, в пределах отметок «вход» и «выход», и сразу кладёт файл в библиотеку."))
                 Menu(T("Экспорт для другой программы")) {
                     ForEach(MExchangeFormat.allCases, id: \.self) { f in
                         Button(f.title) { MExchange.run(f, m) }
@@ -799,6 +836,8 @@ struct MontageProjectBar: View {
 
 struct MediaBin: View {
     @ObservedObject var m: MontageModel
+    @AppStorage("montageLibraryGrid") private var grid = false      // вид библиотеки: список или значки с превью
+    @FocusState private var searchFocus: Bool
 
     private func icon(_ x: MMedia) -> String {
         x.isImage ? "photo" : (x.hasVideo ? "film" : "waveform")
@@ -823,38 +862,46 @@ struct MediaBin: View {
         return m.project.media.filter { matches($0, words) }
     }
 
-    private func notesHelp(_ x: MMedia) -> String {
+    static func notesHelp(_ x: MMedia) -> String {
         var lines: [String] = []
         if let n = x.note, !n.isEmpty { lines.append(n) }
         for mk in x.marks ?? [] { lines.append(mtTime(mk.time) + (mk.text.isEmpty ? "" : " — " + mk.text)) }
         return lines.joined(separator: "\n")
     }
 
+    /// Значки с превью: плитки подстраиваются под ширину библиотеки
+    private func gridBlock(_ items: [MMedia]) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 92, maximum: 170), spacing: 4, alignment: .top)], alignment: .leading, spacing: 4) {
+            ForEach(items) { MediaTile(m: m, x: $0) }
+        }
+        .padding(.horizontal, 4).padding(.vertical, 2)
+    }
+
     @ViewBuilder
     private func mediaRow(_ x: MMedia) -> some View {
         HStack(spacing: 8) {
                                 if m.missingPaths.contains(x.path) {
-                                    Image(systemName: "exclamationmark.triangle.fill").frame(width: 18).foregroundColor(.red)
+                                    MIconTile("exclamationmark.triangle.fill", .red)
                                 } else {
-                                    Image(systemName: icon(x)).frame(width: 18).foregroundColor(.accentColor)
+                                    MIconTile(icon(x), x.isImage ? .orange : (x.hasVideo ? .blue : .green))
                                 }
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text(x.name).lineLimit(1).truncationMode(.middle)
+                                    Text(x.name).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
                                     if m.missingPaths.contains(x.path) {
-                                        Text(T("файл не найден")).font(.caption).foregroundColor(.red)
+                                        Text(T("файл не найден")).font(.system(size: 10.5)).foregroundColor(.red)
                                     } else {
                                         Text(x.isImage ? T("Картинка") : (x.probed ? mtTime(x.duration) : "…"))
-                                            .font(.caption).foregroundColor(.secondary)
+                                            .mNum(10.5).foregroundColor(.secondary)
                                     }
                                 }
                                 Spacer(minLength: 0)
                                 if m.missingPaths.contains(x.path) {
                                     Button(T("Указать…")) { m.relinkAsk(x.path) }
-                                        .buttonStyle(.bordered).controlSize(.small)
+                                        .buttonStyle(MButtonStyle()).controlSize(.small)
                                 }
                                 if !x.isImage || x.probed {
-                                    Button { m.propsMedia = x.id } label: { Image(systemName: "info.circle").foregroundColor(.secondary) }
-                                        .buttonStyle(.plain).help(T("Свойства файла: кодек, размер кадра, частота кадров, звук"))
+                                    Button { m.propsMedia = x.id } label: { Image(systemName: "info.circle").font(.system(size: 12, weight: .medium)).foregroundColor(.secondary) }
+                                        .buttonStyle(MIconButtonStyle(side: 20)).help(T("Свойства файла: кодек, размер кадра, частота кадров, звук"))
                                 }
                                 if x.hasNotes {
                                     Button { m.notesMedia = x.id } label: {
@@ -864,63 +911,32 @@ struct MediaBin: View {
                                         }
                                         .foregroundColor(.orange)
                                     }
-                                    .buttonStyle(.plain).help(notesHelp(x))
+                                    .buttonStyle(.plain).help(MediaBin.notesHelp(x))
                                 }
                             }
                             .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(RoundedRectangle(cornerRadius: 5)
-                                .fill((m.mediaSel == x.id || m.mediaMulti.contains(x.id)) ? Color.accentColor.opacity(0.28) : Color.clear))
-                            .overlay(RoundedRectangle(cornerRadius: 5)
-                                .stroke((m.mediaSel == x.id || m.mediaMulti.contains(x.id)) ? Color.accentColor : Color.clear, lineWidth: 1.5))
+                            .mHover(7)
+                            .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill((m.mediaSel == x.id || m.mediaMulti.contains(x.id)) ? Color.accentColor.opacity(0.20) : Color.clear))
+                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder((m.mediaSel == x.id || m.mediaMulti.contains(x.id)) ? Color.accentColor.opacity(0.85) : Color.clear, lineWidth: 1))
                             .padding(.horizontal, 4)
-                            .id(x.id)
-                            .contentShape(Rectangle())
-                            .onTapGesture(count: 2) { m.add(x, track: nil, at: nil) }
-                            .onTapGesture {
-                                let f = NSEvent.modifierFlags
-                                m.mediaClick(x, additive: f.contains(.shift) || f.contains(.command))
-                            }
-                            .onDrag { NSItemProvider(object: x.id.uuidString as NSString) }
-                            .contextMenu {
-                              if m.mediaMulti.count > 1 && m.mediaMulti.contains(x.id) {
-                                Button(String(format: T("Убрать выбранные из библиотеки (%d)"), m.mediaMulti.count)) { m.removeMedia(m.mediaMulti) }
-                              } else {
-                                Button(T("Добавить на дорожку по месту указателя")) { m.add(x, track: nil, at: nil) }
-                                Divider()
-                                ForEach(MTracks.order, id: \.self) { t in
-                                    Button(T("Добавить на") + " " + MTracks.name(t)) { m.add(x, track: t, at: nil) }
-                                }
-                                Divider()
-                                Menu(T("Переместить в папку")) {
-                                    Button(T("Вне папок")) { m.moveMedia(x.id, to: nil) }.disabled(x.folder == nil)
-                                    if !m.folders.isEmpty { Divider() }
-                                    ForEach(m.folders) { f in
-                                        Button(f.name) { m.moveMedia(x.id, to: f.id) }.disabled(x.folder == f.id)
-                                    }
-                                    Divider()
-                                    Button(T("Новая папка…")) {
-                                        if let n = askMontageName(T("Новая папка"), initial: "") { m.moveMedia(x.id, to: m.addFolder(named: n)) }
-                                    }
-                                }
-                                Button(T("Свойства файла…")) { m.propsMedia = x.id }
-                                Button(T("Заметки и закладки…")) { m.notesMedia = x.id }
-                                Button(T("Найти файл…")) { m.relinkAsk(x.path) }
-                                Button(T("Убрать из библиотеки")) { m.removeMedia(x.id) }
-                              }
-                            }
+                            .modifier(MediaActions(m: m, x: x))
     }
 
     private func folderRow(_ f: MFolder) -> some View {
         let open = m.openFolders.contains(f.id)
         let count = m.project.media.filter { $0.folder == f.id }.count
         return HStack(spacing: 6) {
-            Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .bold)).frame(width: 12).foregroundColor(.secondary)
+            Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold)).frame(width: 12).foregroundColor(.secondary)
             Image(systemName: open ? "folder.fill" : "folder").foregroundColor(.accentColor)
-            Text(f.name).lineLimit(1).truncationMode(.middle)
-            Text("\(count)").font(.caption).foregroundColor(.secondary)
+            Text(f.name).font(.system(size: 12, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+            Text("\(count)").mNum(10.5).foregroundColor(.secondary)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 10).padding(.vertical, 5)
+        .mHover(7)
+        .padding(.horizontal, 4)
         .contentShape(Rectangle())
         .onTapGesture { if open { m.openFolders.remove(f.id) } else { m.openFolders.insert(f.id) } }
         .onDrop(of: [.plainText], isTargeted: nil) { providers in
@@ -949,42 +965,42 @@ struct MediaBin: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                MZoneTitle(title: T("Библиотека"), symbol: "square.stack.3d.up")
-                Spacer()
+            HStack(spacing: 6) {
+                MZoneTitle(title: T("Библиотека"), symbol: "square.stack.3d.up").layoutPriority(2)
+                Spacer(minLength: 2)
+                MSegmentIcons(selection: Binding(get: { grid ? 1 : 0 }, set: { grid = $0 == 1 }),
+                              symbols: ["list.bullet", "square.grid.2x2"], helps: [T("Списком"), T("Значками с превью")])
                 Button { m.addFiles(chooseMediaFiles(prompt: T("Добавить"), directories: false)) } label: {
-                    Image(systemName: "plus").font(.system(size: 12, weight: .bold)).foregroundColor(.white)
-                        .frame(width: 22, height: 22)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor))
+                    Image(systemName: "plus").font(.system(size: 12, weight: .semibold)).foregroundColor(.white)
                 }
-                    .buttonStyle(.plain).help(T("Добавить видео, звук или картинки в библиотеку"))
+                    .buttonStyle(MAccentIconButtonStyle()).help(T("Добавить видео, звук или картинки в библиотеку"))
                 Button {
                     if let n = askMontageName(T("Новая папка"), initial: "") { m.addFolder(named: n) }
                 } label: {
-                    Image(systemName: "folder.fill.badge.plus").font(.system(size: 16))
+                    Image(systemName: "folder.fill.badge.plus").font(.system(size: 15, weight: .medium))
                         .foregroundColor(Color(nsColor: Self.folderBlue))
                 }
-                    .buttonStyle(.plain).help(T("Новая папка"))
+                    .buttonStyle(MIconButtonStyle()).help(T("Новая папка"))
             }
-            .padding(10)
+            .padding(.horizontal, 10).padding(.vertical, 10)
             if !m.project.media.isEmpty {
                 HStack(spacing: 4) {
                     Image(systemName: "magnifyingglass").foregroundColor(.secondary)
-                    TextField(T("Поиск по библиотеке"), text: $m.libraryQuery).textFieldStyle(.plain)
+                    TextField(T("Поиск по библиотеке"), text: $m.libraryQuery).textFieldStyle(.plain).font(.system(size: 12)).focused($searchFocus)
                     if !m.libraryQuery.isEmpty {
                         Button { m.libraryQuery = "" } label: { Image(systemName: "xmark.circle.fill").foregroundColor(.secondary) }
                             .buttonStyle(.plain)
                     }
                 }
                 .padding(.horizontal, 8).padding(.vertical, 5)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.07)))
+                .mInset(focused: searchFocus)
                 .padding(.horizontal, 10).padding(.bottom, 8)
             }
             Divider()
             if m.project.media.isEmpty {
                 VStack(spacing: 8) {
                     Spacer()
-                    Image(systemName: "tray.and.arrow.down").font(.system(size: 30)).foregroundColor(.secondary)
+                    Image(systemName: "tray.and.arrow.down").font(.system(size: 30, weight: .medium)).foregroundColor(.secondary)
                     Text(T("Перетащите сюда видео, звук или картинки"))
                         .multilineTextAlignment(.center).foregroundColor(.secondary).padding(.horizontal, 16)
                     Button(T("Добавить файлы…")) { m.addFiles(chooseMediaFiles(prompt: T("Добавить"), directories: false)) }
@@ -1000,15 +1016,17 @@ struct MediaBin: View {
                         }
                         if !m.libraryQuery.trimmingCharacters(in: .whitespaces).isEmpty {
                             if shown.isEmpty { Text(T("Ничего не найдено")).foregroundColor(.secondary).padding(14) }
-                            ForEach(shown) { x in mediaRow(x) }
+                            if grid { gridBlock(shown) } else { ForEach(shown) { x in mediaRow(x) } }
                         } else {
                             ForEach(m.folders) { f in
                                 folderRow(f)
                                 if m.openFolders.contains(f.id) {
-                                    ForEach(m.project.media.filter { $0.folder == f.id }) { x in mediaRow(x).padding(.leading, 16) }
+                                    let inside = m.project.media.filter { $0.folder == f.id }
+                                    if grid { gridBlock(inside) } else { ForEach(inside) { x in mediaRow(x).padding(.leading, 16) } }
                                 }
                             }
-                            ForEach(m.project.media.filter { x in x.folder == nil || !m.folders.contains(where: { $0.id == x.folder }) }) { x in mediaRow(x) }
+                            let root = m.project.media.filter { x in x.folder == nil || !m.folders.contains(where: { $0.id == x.folder }) }
+                            if grid { gridBlock(root) } else { ForEach(root) { x in mediaRow(x) } }
                         }
                     }
                     .padding(.vertical, 4)
@@ -1105,9 +1123,9 @@ struct MediaNotesSheet: View {
                                 .buttonStyle(.plain).help(T("Показать это место в окне просмотра"))
                             TextField("0:00", text: Binding(get: { mtTime(mk.time) },
                                                            set: { if let t = parse($0) { m.updateMark(id, mk.id, time: t) } }))
-                                .frame(width: 60).textFieldStyle(.roundedBorder)
+                                .frame(width: 60).textFieldStyle(MFieldStyle())
                             TextField(T("Что здесь"), text: Binding(get: { mk.text }, set: { m.updateMark(id, mk.id, text: $0) }))
-                                .textFieldStyle(.roundedBorder)
+                                .textFieldStyle(MFieldStyle())
                             Button { m.deleteMark(id, mk.id) } label: { Image(systemName: "trash") }.buttonStyle(.plain)
                         }
                         .contentShape(Rectangle())
@@ -1172,9 +1190,9 @@ struct MontageBookmarksSheet: View {
                             .help(T("Цвет"))
                             TextField("0:00", text: Binding(get: { mtTime(mk.time) },
                                                            set: { if let t = parse($0) { m.updateTimelineMark(mk.id, time: t) } }))
-                                .frame(width: 64).textFieldStyle(.roundedBorder)
+                                .frame(width: 64).textFieldStyle(MFieldStyle())
                             TextField(T("Что здесь"), text: Binding(get: { mk.text }, set: { m.updateTimelineMark(mk.id, text: $0) }))
-                                .textFieldStyle(.roundedBorder)
+                                .textFieldStyle(MFieldStyle())
                             Button { m.deleteTimelineMark(mk.id) } label: { Image(systemName: "trash") }.buttonStyle(.plain)
                         }
                     }
@@ -1522,6 +1540,71 @@ struct MPlayerView: NSViewRepresentable {
     static func dismantleNSView(_ nsView: AVPlayerView, coordinator: Coordinator) { coordinator.stop() }
 }
 
+/// Щипок на трекпаде и ⌥ + прокрутка над окном просмотра — масштаб просмотра; двумя пальцами (при своём масштабе) — сдвиг; двойное касание — как обычно
+struct MPreviewPinch: NSViewRepresentable {
+    let m: MontageModel
+    func makeNSView(context: Context) -> V { let v = V(); v.m = m; return v }
+    func updateNSView(_ v: V, context: Context) { v.m = m }
+    final class V: NSView {
+        weak var m: MontageModel?
+        private var token: Any?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }      // мышь проходит насквозь
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let t = token { NSEvent.removeMonitor(t); token = nil }
+            guard window != nil else { return }
+            token = NSEvent.addLocalMonitorForEvents(matching: [.magnify, .smartMagnify, .scrollWheel]) { [weak self] e in
+                guard let self = self, let w = self.window, e.window === w, let m = self.m, m.sourcePath == nil,
+                      self.bounds.contains(self.convert(e.locationInWindow, from: nil)) else { return e }
+                switch e.type {
+                case .magnify: m.zoomView(by: 1 + e.magnification); return nil
+                case .smartMagnify: m.resetView(); return nil
+                default:
+                    if e.modifierFlags.contains(.option) {
+                        let d = e.scrollingDeltaY * (e.hasPreciseScrollingDeltas ? 0.005 : 0.04)
+                        if abs(d) > 0.0001 { m.zoomView(by: 1 + d) }
+                        return nil
+                    }
+                    if m.viewZoom != 1 { m.panView(dx: e.scrollingDeltaX, dy: e.scrollingDeltaY); return nil }
+                    return e
+                }
+            }
+        }
+        deinit { if let t = token { NSEvent.removeMonitor(t) } }
+    }
+}
+
+/// Просмотр наведением (как skimming в Final Cut): мышь над дорожками показывает кадр под ней; тонкая линия — где этот кадр.
+/// Щелчки и перетаскивания проходят насквозь (hitTest = nil), события движения мыши приходят через область слежения
+struct MSkimOverlay: NSViewRepresentable {
+    let m: MontageModel
+    func makeNSView(context: Context) -> V { let v = V(); v.m = m; return v }
+    func updateNSView(_ v: V, context: Context) { v.m = m }
+    final class V: NSView {
+        weak var m: MontageModel?
+        private var x: CGFloat?
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            for a in trackingAreas { removeTrackingArea(a) }
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil))
+        }
+        override func mouseMoved(with e: NSEvent) {
+            guard let m = m else { return }
+            let p = convert(e.locationInWindow, from: nil)
+            let nx: CGFloat? = m.skim(Double(p.x) / max(0.0001, m.pps)) ? p.x : nil
+            if nx != x { x = nx; needsDisplay = true }
+        }
+        override func mouseExited(with e: NSEvent) { m?.endSkim(); if x != nil { x = nil; needsDisplay = true } }
+        override func draw(_ dirtyRect: NSRect) {
+            guard let x = x else { return }
+            NSColor.systemOrange.withAlphaComponent(0.85).setFill()
+            NSRect(x: x - 0.5, y: 0, width: 1, height: bounds.height).fill()
+        }
+    }
+}
+
 struct MPreviewSizeKey: PreferenceKey {
     static var defaultValue = CGSize(width: 680, height: 300)
     static func reduce(value: inout CGSize, nextValue: () -> CGSize) { value = nextValue() }
@@ -1530,6 +1613,21 @@ struct MPreviewSizeKey: PreferenceKey {
 struct MontagePreview: View {
     @ObservedObject var m: MontageModel
     @AppStorage("montageFollowMarker") private var followMarker = false
+    @State private var area: CGSize = .zero
+
+    /// Поле вокруг кадра: если выбранный клип вылезает за кадр, кадр уменьшается так, чтобы рамка с квадратиками была видна целиком
+    private var frameFit: EdgeInsets {
+        guard area.width > 20, area.height > 20, m.sourcePath == nil else { return EdgeInsets() }
+        let W = CGFloat(m.project.width), H = CGFloat(m.project.height)
+        let s0 = min(area.width / W, area.height / H)
+        // свой масштаб (щипок) или автоматическое поле, когда выбранный клип больше кадра (пока видео не идёт)
+        let k = m.viewZoom != 1 ? m.viewZoom : ((m.playerURL != nil && m.isPlaying) ? 1 : m.autoFrameRatio())
+        guard abs(k - 1) > 0.001 else { return EdgeInsets() }
+        let s = s0 * k
+        // при увеличении поля отрицательные: кадр больше окна и уходит за края
+        let ph = (area.width - W * s) / 2, pv = (area.height - H * s) / 2
+        return EdgeInsets(top: pv, leading: ph, bottom: pv, trailing: ph)
+    }
 
     /// Клип, рамку которого можно править мышкой в окне просмотра
     private var editorClip: MClip? {
@@ -1568,10 +1666,12 @@ struct MontagePreview: View {
                         }
                     }
                     .aspectRatio(CGFloat(m.project.width) / CGFloat(max(1, m.project.height)), contentMode: .fit)
+                    .padding(frameFit)
+                    .offset(m.viewPan)
                 }
-                if let c = editorClip, !(m.playerURL != nil && m.isPlaying) { MFrameEditor(m: m, id: c.id) }
-                if let c = m.selected, c.adj == true, c.hide != nil, m.sourcePath == nil, !(m.playerURL != nil && m.isPlaying) { MHideEditor(m: m, id: c.id) }
-                if let c = editorClip, (c.keys?.count ?? 0) >= 2, !(m.playerURL != nil && m.isPlaying) { MPathEditor(m: m, id: c.id) }   // пока видео идёт, рамка не нужна
+                if let c = editorClip, !(m.playerURL != nil && m.isPlaying) { MFrameEditor(m: m, id: c.id).padding(frameFit).offset(m.viewPan) }
+                if let c = m.selected, c.adj == true, c.hide != nil, m.sourcePath == nil, !(m.playerURL != nil && m.isPlaying) { MHideEditor(m: m, id: c.id).padding(frameFit).offset(m.viewPan) }
+                if let c = editorClip, (c.keys?.count ?? 0) >= 2, !(m.playerURL != nil && m.isPlaying) { MPathEditor(m: m, id: c.id).padding(frameFit).offset(m.viewPan) }   // пока видео идёт, рамка не нужна
                 if m.waitingNext && m.rendering == nil {
                     Text(T("Собираю следующий кусок…")).font(.caption).foregroundColor(.white)
                         .padding(.horizontal, 10).padding(.vertical, 5).background(Color.black.opacity(0.7)).cornerRadius(8)
@@ -1594,9 +1694,24 @@ struct MontagePreview: View {
                     .padding(14).background(Color.black.opacity(0.7)).cornerRadius(10)
                 }
             }
+            .overlay(alignment: .topTrailing) {
+                if m.viewZoom != 1, m.sourcePath == nil {
+                    Button { m.resetView() } label: {
+                        Label("\(Int((m.viewZoom * 100).rounded())) %", systemImage: "arrow.counterclockwise")
+                            .font(.caption.weight(.medium)).foregroundColor(.white)
+                            .padding(.horizontal, 8).padding(.vertical, 4).background(Capsule().fill(Color.black.opacity(0.6)))
+                    }
+                    .buttonStyle(.plain).padding(8)
+                    .help(T("Вернуть обычный масштаб просмотра (или двойное касание трекпада)"))
+                }
+            }
+            .animation(.easeOut(duration: 0.18), value: m.viewZoom == 1 ? frameFit : EdgeInsets())
+            .background(MPreviewPinch(m: m))           // щипок и ⌥ + прокрутка — масштаб просмотра; прокрутка при увеличении — сдвиг
+
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .cornerRadius(6)
             .background(GeometryReader { g in Color.clear.preference(key: MPreviewSizeKey.self, value: g.size) })
+            .onPreferenceChange(MPreviewSizeKey.self) { area = $0; m.previewArea = $0 }
             HStack(spacing: 8) {
                 Button { m.togglePlay() } label: { Image(systemName: m.playerURL != nil && m.isPlaying ? "pause.fill" : "play.fill").frame(width: 14) }
                     .buttonStyle(.borderedProminent)
@@ -1623,7 +1738,7 @@ struct MontagePreview: View {
             HStack(spacing: 12) {
                 Button { m.playhead = max(0, m.playhead - 1) } label: { Image(systemName: "gobackward.5") }
                     .help(T("На секунду назад (⇧←)"))
-                Text(mtTime(m.playhead) + " / " + mtTime(m.total)).monospacedDigit()
+                Text(mtTime(m.playhead) + " / " + mtTime(m.total)).mNum(12)
                     .padding(.horizontal, 8).padding(.vertical, 2)
                     .background(Capsule().fill(Color.primary.opacity(0.07)))
                 Button { m.playhead = m.playhead + 1 } label: { Image(systemName: "goforward.5") }
@@ -1684,9 +1799,15 @@ struct MontagePreview: View {
                     }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
                     .help(T("Что делают квадратики по краям рамки"))
-                    Toggle(T("Пропорции"), isOn: $m.keepAspect).toggleStyle(.checkbox)
-                        .help(T("Сохранять пропорции при изменении размера"))
+                    // пропорции — цепочка, как в графических редакторах
+                    Toggle(isOn: $m.keepAspect) { Image(systemName: "link") }
+                        .toggleStyle(.button).fixedSize()
+                        .help(T("Пропорции") + ": " + T("Сохранять пропорции при изменении размера"))
                         .disabled(m.cropMode)
+                    // направляющие — значком, чтобы строка не расползалась
+                    Toggle(isOn: $m.frameSnap) { Image(systemName: "squareshape.split.3x3") }
+                        .toggleStyle(.button).fixedSize()
+                        .help(T("Направляющие") + ": " + T("При перетаскивании в кадре клип прилипает к краям и центру кадра и других клипов; ⌘ — без прилипания"))
                     }
                 }
                 MontageRecordControl(m: m)
@@ -1727,6 +1848,9 @@ struct MFrameEditor: View {
     @State private var pendingCrop: MCrop?
     @State private var moveDelta: CGSize?     // пока рамку тянут: на сколько сдвинуты все выбранные вместе с ней
     @State private var resize: (from: CGRect, to: CGRect)?    // множественный выбор: самую большую рамку растягивают, остальные — пропорционально
+    @State private var guides: (x: CGFloat?, y: CGFloat?) = (nil, nil)     // направляющие прилипания (пиксели кадра)
+    @State private var snapTargets: (xs: [CGFloat], ys: [CGFloat])?
+    @State private var rot0: (start: Double, a0: Double)?                 // поворот ручкой: угол мыши и клипа в начале
 
     private enum Edge { case l, r, t, b }
     private let space = "mfe"
@@ -1765,6 +1889,17 @@ struct MFrameEditor: View {
                             .gesture(sizeGesture(edges: edges(hx, hy), base: base, W: W, H: H, s: s, keep: c.kind == .title), including: (m.cropMode && c.kind != .title) ? .none : .all)
                             .gesture(cropGesture(edges: edges(hx, hy), c: c, base: base, W: W, H: H, s: s), including: (m.cropMode && c.kind != .title) ? .all : .none)
                     }
+                    if !(m.cropMode && c.kind != .title), c.crawl != true {
+                        // ручка поворота над рамкой
+                        let hcx = ox + r.midX * s, top = oy + r.minY * s, hcy = top - 26
+                        Path { p in p.move(to: CGPoint(x: hcx, y: top)); p.addLine(to: CGPoint(x: hcx, y: hcy + 6)) }
+                            .stroke(Color.yellow, lineWidth: 1).allowsHitTesting(false)
+                        Circle().fill(Color.white).overlay(Circle().stroke(Color.black, lineWidth: 1))
+                            .frame(width: 12, height: 12)
+                            .offset(x: hcx - 6, y: hcy - 6)
+                            .gesture(rotateGesture(c: c, center: CGPoint(x: ox + r.midX * s, y: oy + r.midY * s)))
+                            .help(T("Поворот: тяните кружок; с ⇧ — шагами по 15°"))
+                    }
                 }
                 } else {
                     // несколько выбранных: рамки всех; квадратики — у самой большой, её размер меняет всех пропорционально
@@ -1795,13 +1930,64 @@ struct MFrameEditor: View {
                     }
                 }
                 }
+                .overlay(alignment: .topLeading) {
+                    // направляющие: клип прилип к краю или центру кадра или другого клипа
+                    ZStack(alignment: .topLeading) {
+                        if let gx = guides.x {
+                            Rectangle().fill(Color.pink).frame(width: 1, height: H * s + 40).offset(x: ox + gx * s - 0.5, y: oy - 20)
+                        }
+                        if let gy = guides.y {
+                            Rectangle().fill(Color.pink).frame(width: W * s + 40, height: 1).offset(x: ox - 20, y: oy + gy * s - 0.5)
+                        }
+                    }
+                    .allowsHitTesting(false)
+                }
                 .coordinateSpace(name: space)
             }
+        }
+        .onChange(of: m.escTick) { _ in
+            // Esc во время перетаскивания: всё как было до него
+            if let r = rot0 { m.setAngle(id, r.a0) }
+            live = nil; moveDelta = nil; resize = nil; pendingCrop = nil; guides = (nil, nil); snapTargets = nil; rot0 = nil
         }
         .help(T("Тяните рамку, чтобы переместить клип или титр, а квадратики по краям — чтобы изменить размер (у видео и картинок ещё и обрезать кадр, режим выбирается внизу). Если выбрано несколько клипов (или частей художественного титра), рамки всех выбранных видны и двигаются вместе"))
     }
 
     /// Можно ли менять размер рамки клипа в кадре (видео, картинки, титры и значки — да; слои-эффекты сюда не попадают)
+    /// Куда прилипает перетаскиваемый клип: края и центр кадра и других видимых сейчас клипов (не выбранных)
+    private func frameSnapTargets(W: CGFloat, H: CGFloat) -> (xs: [CGFloat], ys: [CGFloat]) {
+        var xs: [CGFloat] = [0, W / 2, W], ys: [CGFloat] = [0, H / 2, H]
+        let sel = Set(m.selectedIDs)
+        let t = m.playhead
+        for o in m.project.clips where !sel.contains(o.id) && o.start <= t && o.end > t
+            && (o.kind == .video || o.kind == .image || (o.kind == .title && o.adj != true)) && m.trackPictureShown(o.track) {
+            if let r = m.frameRect(o) ?? m.titleRect(o) { xs += [r.minX, r.midX, r.maxX]; ys += [r.minY, r.midY, r.maxY] }
+        }
+        return (xs, ys)
+    }
+
+    /// Ручка поворота: угол клипа меняется на столько, на сколько повернулась мышь вокруг центра рамки; ⇧ — шагами по 15°
+    private func rotateGesture(c: MClip, center: CGPoint) -> some Gesture {
+        DragGesture(minimumDistance: 1, coordinateSpace: .named(space))
+            .onChanged { v in
+                if m.frameDragCancelled { return }
+                m.frameDragging = true
+                func deg(_ p: CGPoint) -> Double { atan2(Double(p.y - center.y), Double(p.x - center.x)) * 180 / .pi }
+                if rot0 == nil { m.checkpoint(); rot0 = (deg(v.startLocation), m.angleAt(c)) }
+                guard let r0 = rot0 else { return }
+                var a = r0.a0 + deg(v.location) - r0.start
+                while a > 180 { a -= 360 }
+                while a < -180 { a += 360 }
+                if NSEvent.modifierFlags.contains(.shift) { a = (a / 15).rounded() * 15 } else { a = (a * 10).rounded() / 10; if abs(a) < 1 { a = 0 } }
+                m.setAngle(c.id, a)
+            }
+            .onEnded { _ in
+                m.frameDragging = false
+                m.frameDragCancelled = false
+                rot0 = nil
+            }
+    }
+
     private func canResize(_ c: MClip) -> Bool { c.kind == .video || c.kind == .image || (c.kind == .title && c.adj != true) }
 
     /// Пока самую большую рамку растягивают: где окажется рамка r (пропорционально, относительно растягиваемой)
@@ -1841,9 +2027,13 @@ struct MFrameEditor: View {
     private func groupSizeGesture(edges: Set<Edge>, base: CGRect, all: [(UUID, CGRect)], W: CGFloat, H: CGFloat, s: CGFloat, keep: Bool) -> some Gesture {
         DragGesture(minimumDistance: 1, coordinateSpace: .named(space))
             .onChanged { v in
+                if m.frameDragCancelled { return }
+                m.frameDragging = true
                 resize = (base, resized(edges, base: base, dx: v.translation.width / s, dy: v.translation.height / s, keep: keep))
             }
             .onEnded { _ in
+                m.frameDragging = false
+                if m.frameDragCancelled { m.frameDragCancelled = false; resize = nil; return }
                 if let z = resize {
                     let sx = z.to.width / max(1, z.from.width), sy = z.to.height / max(1, z.from.height)
                     let map: (CGRect) -> CGRect = { r in
@@ -1875,19 +2065,45 @@ struct MFrameEditor: View {
     private func moveGesture(base: CGRect, W: CGFloat, H: CGFloat, s: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 2, coordinateSpace: .named(space))
             .onChanged { v in
-                let x = min(max(40 - base.width, base.minX + v.translation.width / s), W - 40)
-                let y = min(max(40 - base.height, base.minY + v.translation.height / s), H - 40)
+                if m.frameDragCancelled { return }
+                m.frameDragging = true
+                var tx = v.translation.width / s, ty = v.translation.height / s
+                let f = NSEvent.modifierFlags
+                // ⇧ или ⌃ — только по одной оси (по той, куда тянут больше)
+                if f.contains(.shift) || f.contains(.control) { if abs(tx) >= abs(ty) { ty = 0 } else { tx = 0 } }
+                var x = min(max(40 - base.width, base.minX + tx), W - 40)
+                var y = min(max(40 - base.height, base.minY + ty), H - 40)
+                var g: (x: CGFloat?, y: CGFloat?) = (nil, nil)
+                // прилипание (включены «Направляющие», ⌘ — без них): края и центр клипа к краям и центру кадра и других клипов в кадре
+                if m.frameSnap && !f.contains(.command) {
+                    if snapTargets == nil { snapTargets = frameSnapTargets(W: W, H: H) }
+                    let tol = 7 / s
+                    func best(_ pos: CGFloat, _ size: CGFloat, _ ts: [CGFloat]) -> (CGFloat, CGFloat)? {
+                        var r: (CGFloat, CGFloat)?
+                        for p in [pos, pos + size / 2, pos + size] { for t in ts where abs(t - p) < tol && abs(t - p) < abs(r.map { $0.0 } ?? .infinity) { r = (t - p, t) } }
+                        return r
+                    }
+                    if let ts = snapTargets {
+                        if !(f.contains(.shift) || f.contains(.control)) || tx != 0, let b = best(x, base.width, ts.xs) { x += b.0; g.x = b.1 }
+                        if !(f.contains(.shift) || f.contains(.control)) || ty != 0, let b = best(y, base.height, ts.ys) { y += b.0; g.y = b.1 }
+                    }
+                }
+                guides = g
                 live = CGRect(x: x, y: y, width: base.width, height: base.height)
                 moveDelta = CGSize(width: x - base.minX, height: y - base.minY)
             }
             .onEnded { _ in
+                guides = (nil, nil); snapTargets = nil
+                m.frameDragging = false
+                if m.frameDragCancelled { m.frameDragCancelled = false; live = nil; moveDelta = nil; return }
                 let d = moveDelta ?? .zero
                 let group = mates.map { $0.id }
                 if group.isEmpty {
                     if let l = live {
-                        // у клипа с ключами движения рамка сдвигает весь путь (каждый ключ); отдельные точки правятся на самом пути
-                        if m.clip(id)?.keys?.isEmpty == false { m.transformInFrame(id) { $0.offsetBy(dx: l.minX - base.minX, dy: l.minY - base.minY) } }
-                        else { commit(l, W: W, H: H) }
+                        // готовая анимация (путь, наезд, камера) — сдвигается весь путь; ручные ключи — правится ключ на маркере; ⌥ — наоборот
+                        if let cc = m.clip(id), cc.keys?.isEmpty == false, cc.frameMovesWhole != NSEvent.modifierFlags.contains(.option) {
+                            m.transformInFrame(id) { $0.offsetBy(dx: l.minX - base.minX, dy: l.minY - base.minY) }
+                        } else { commit(l, W: W, H: H) }
                     }
                 } else if d != .zero {
                     // несколько выбранных: все сдвигаются на одно расстояние, у клипов с ключами — весь путь
@@ -1901,6 +2117,8 @@ struct MFrameEditor: View {
     private func sizeGesture(edges: Set<Edge>, base: CGRect, W: CGFloat, H: CGFloat, s: CGFloat, keep: Bool = false) -> some Gesture {
         DragGesture(minimumDistance: 1, coordinateSpace: .named(space))
             .onChanged { v in
+                if m.frameDragCancelled { return }
+                m.frameDragging = true
                 let dx = v.translation.width / s, dy = v.translation.height / s
                 var l = base.minX, r = base.maxX, t = base.minY, b = base.maxY
                 if edges.contains(.l) { l = min(l + dx, r - 20) }
@@ -1929,9 +2147,11 @@ struct MFrameEditor: View {
                 live = rect
             }
             .onEnded { _ in
+                m.frameDragging = false
+                if m.frameDragCancelled { m.frameDragCancelled = false; live = nil; return }
                 if let l = live {
-                    if m.clip(id)?.keys?.isEmpty == false {
-                        // у клипа с ключами движения размер меняется у всего пути: каждый ключ пропорционально
+                    if let cc = m.clip(id), cc.keys?.isEmpty == false, cc.frameMovesWhole != NSEvent.modifierFlags.contains(.option) {
+                        // готовая анимация: размер меняется у всего пути, каждый ключ пропорционально
                         let sx = l.width / max(1, base.width), sy = l.height / max(1, base.height)
                         m.transformInFrame(id) { r in
                             CGRect(x: l.minX + (r.minX - base.minX) * sx, y: l.minY + (r.minY - base.minY) * sy, width: r.width * sx, height: r.height * sy)
@@ -1945,6 +2165,8 @@ struct MFrameEditor: View {
     private func cropGesture(edges: Set<Edge>, c: MClip, base: CGRect, W: CGFloat, H: CGFloat, s: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 1, coordinateSpace: .named(space))
             .onChanged { v in
+                if m.frameDragCancelled { return }
+                m.frameDragging = true
                 let k = m.cropAt(c) ?? MCrop()
                 let wf = CGFloat(1 - k.l - k.r), hf = CGFloat(1 - k.t - k.b)
                 let dx = v.translation.width / s, dy = v.translation.height / s
@@ -1960,6 +2182,8 @@ struct MFrameEditor: View {
                               height: base.height * CGFloat(1 - nt - nb) / hf)
             }
             .onEnded { _ in
+                m.frameDragging = false
+                if m.frameDragCancelled { m.frameDragCancelled = false; pendingCrop = nil; live = nil; return }
                 // видимая часть остаётся того же размера, поэтому рамка сжимается вместе с обрезкой
                 if let l = live, let p = pendingCrop { commit(l, W: W, H: H, crop: p, setCrop: true) }
                 pendingCrop = nil
@@ -1986,15 +2210,15 @@ struct FSBar: View {
             Spacer(minLength: 0)
             HStack(spacing: 12) {
                 Button(action: onToggle) {
-                    Image(systemName: s.playing ? "pause.fill" : "play.fill").font(.system(size: 16)).foregroundColor(.white).frame(width: 22)
+                    Image(systemName: s.playing ? "pause.fill" : "play.fill").font(.system(size: 16, weight: .medium)).foregroundColor(.white).frame(width: 22)
                 }.buttonStyle(.plain)
-                Text(mtTime(s.pos)).monospacedDigit().font(.system(size: 12)).foregroundColor(.white)
+                Text(mtTime(s.pos)).mNum(12).foregroundColor(.white)
                 Slider(value: Binding(get: { min(s.pos, max(s.total, 0.1)) }, set: { s.pos = $0 }), in: 0...max(s.total, 0.1),
                        onEditingChanged: { editing in
                            s.dragging = editing
                            if !editing { onSeek(s.pos) }
                        })
-                Text(mtTime(s.total)).monospacedDigit().font(.system(size: 12)).foregroundColor(.white.opacity(0.7))
+                Text(mtTime(s.total)).mNum(12).foregroundColor(.white.opacity(0.7))
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.black.opacity(0.65)))
@@ -2483,7 +2707,7 @@ struct MontageTimeline: View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 Button { m.playhead = 0 } label: {
-                    Image(systemName: "backward.end.fill").font(.system(size: 11)).foregroundColor(.secondary)
+                    Image(systemName: "backward.end.fill").font(.system(size: 11, weight: .medium)).foregroundColor(.secondary)
                         .frame(width: labelW, height: rulerH)
                         .background(Color(nsColor: .controlBackgroundColor))
                         .contentShape(Rectangle())
@@ -2510,15 +2734,15 @@ struct MontageTimeline: View {
                                     let st = m.trackSoundDisplay(t)
                                     HStack(spacing: 2) {
                                         if MTracks.isVideo(t) {
-                                            let hid = m.trackHidden(t)
-                                            Button { m.toggleTrackHidden(t) } label: {
-                                                Image(systemName: hid ? "video.slash.fill" : "video.fill")
+                                            let vs = m.trackVideoDisplay(t)
+                                            Button { m.cycleTrackVideo(t) } label: {
+                                                Image(systemName: vs == 1 ? "video.slash.fill" : "video.fill")
                                                     .font(.system(size: 11))
-                                                    .foregroundColor(hid ? .gray : .blue)
+                                                    .foregroundColor(vs == 0 ? .blue : (vs == 1 ? .gray : .red))
                                                     .frame(width: 18, height: 16).contentShape(Rectangle())
                                             }
                                             .buttonStyle(.plain)
-                                            .help(T("Картинка дорожки: синяя камера — видна, серая зачёркнутая — выключена на всей дорожке (звук не отключается)."))
+                                            .help(T("Картинка дорожки: синяя камера — видна, серая зачёркнутая — выключена, красная — видна только эта дорожка (solo). Звук не отключается."))
                                         }
                                         Button { m.cycleTrackSound(t) } label: {
                                             Image(systemName: st == 1 ? "speaker.slash.fill" : "speaker.wave.2.fill")
@@ -2649,7 +2873,7 @@ struct MontageTimeline: View {
                 let col = MMarkPalette.color(mk.color)
                 let lane = bl.lanes[mk.id] ?? 0
                 HStack(spacing: 3) {
-                    Image(systemName: "bookmark.fill").font(.system(size: 13)).foregroundColor(col)
+                    Image(systemName: "bookmark.fill").font(.system(size: 13, weight: .medium)).foregroundColor(col)
                         .shadow(color: .black.opacity(0.5), radius: 1)
                     if (m.timelineLabelsOn || openMark == mk.id) && !mk.text.isEmpty {
                         Text(mk.text).font(.system(size: 9, weight: .semibold)).foregroundColor(.white).lineLimit(1)
@@ -2695,8 +2919,9 @@ struct MontageTimeline: View {
                     Button(T("Удалить")) { m.deleteTimelineMark(mk.id) }
                 }
             }
-            Rectangle().fill(Color.red).frame(width: 2, height: rulerH)
-                .offset(x: CGFloat(m.playhead * m.pps) - 1, y: 0)
+            ZStack(alignment: .top) { MPlayheadLine().frame(height: rulerH); MPlayheadHead() }
+                .frame(width: 11, height: rulerH, alignment: .top)
+                .offset(x: CGFloat(m.playhead * m.pps) - 5.5, y: 0)
                 .opacity(followActive ? 0 : 1)
                 .allowsHitTesting(false)
         }
@@ -2745,6 +2970,7 @@ struct MontageTimeline: View {
                 MClipView(m: m, clip: c, rowH: rowH, rulerH: 0)
             }
             MRecLiveView(m: m, rowH: rowH)       // идёт запись голоса: растущий клип с волной
+            MSkimOverlay(m: m).frame(width: contentWidth, height: rowsH)     // просмотр наведением: кадр под мышью, маркер стоит
             if let r = marquee {
                 Rectangle().fill(Color.accentColor.opacity(0.15))
                     .overlay(Rectangle().stroke(Color.accentColor, lineWidth: 1))
@@ -2758,8 +2984,8 @@ struct MontageTimeline: View {
                     .offset(x: CGFloat(mk.time * m.pps), y: 0)
                     .allowsHitTesting(false)
             }
-            Rectangle().fill(Color.red).frame(width: 2, height: rowsH)
-                .offset(x: CGFloat(m.playhead * m.pps) - 1, y: 0)
+            MPlayheadLine().frame(height: rowsH)
+                .offset(x: CGFloat(m.playhead * m.pps) - 0.625, y: 0)
                 .opacity(followActive ? 0 : 1)
                 .allowsHitTesting(false)
         }
@@ -2782,9 +3008,10 @@ struct MFollowLine: View {
     var body: some View {
         TimelineView(.animation) { ctx in
             let x = drive(m.estimatedPlayhead(ctx.date))
-            Rectangle().fill(Color.red).frame(width: 2)
+            ZStack(alignment: .top) { MPlayheadLine().frame(maxHeight: .infinity); MPlayheadHead() }
+                .frame(width: 11)
                 .frame(maxHeight: .infinity)
-                .offset(x: x - 1)
+                .offset(x: x - 5.5)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .allowsHitTesting(false)
@@ -2897,7 +3124,7 @@ struct MClipView: View {
         let partner = m.partners(ofSelected: clip)
         let w = max(10, CGFloat(clip.duration * m.pps))
         let row = MTracks.order.firstIndex(of: clip.track) ?? 0
-        let shape = RoundedRectangle(cornerRadius: 5)
+        let shape = RoundedRectangle(cornerRadius: 5.5, style: .continuous)
         ZStack(alignment: .leading) {
             shape.fill(color.opacity(selected ? 1 : 0.6))
             if clip.kind == .title {
@@ -2914,7 +3141,9 @@ struct MClipView: View {
                 shape.fill(Color.red.opacity(0.35))
                 shape.stroke(Color.red, lineWidth: 2)
             }
-            if !selected { shape.stroke(Color.black.opacity(0.3), lineWidth: 1) }
+            // объём: мягкий блик сверху и лёгкое затемнение снизу, тонкий контур — клип не выглядит плоским прямоугольником
+            shape.fill(LinearGradient(colors: [Color.white.opacity(0.16), .clear, Color.black.opacity(0.10)], startPoint: .top, endPoint: .bottom)).allowsHitTesting(false)
+            shape.strokeBorder(Color.black.opacity(selected ? 0.2 : 0.32), lineWidth: 0.75).allowsHitTesting(false)
             if partner { shape.stroke(Color.red, style: StrokeStyle(lineWidth: 3, dash: [6, 3])) }
             if let lc = linkColor, selected || partner {      // красная связь видна только у выбранного клипа и его связанных
                 VStack(spacing: 0) {
@@ -2925,8 +3154,8 @@ struct MClipView: View {
             }
             // выделение — синяя рамка с белой каймой внутри (видна и на светлых, и на тёмных клипах), поверх красного
             if selected {
-                shape.stroke(Color(red: 0.1, green: 0.42, blue: 1.0), lineWidth: 3)
-                shape.stroke(Color.white.opacity(0.9), lineWidth: 1).padding(3)
+                shape.strokeBorder(Color(red: 0.1, green: 0.42, blue: 1.0), lineWidth: 2.5)
+                shape.strokeBorder(Color.white.opacity(0.9), lineWidth: 0.75).padding(2.5)
             }
             // появление и затухание: серый длинный треугольник на соответствующем краю клипа
             if clip.fadeIn > 0.01 || clip.fadeOut > 0.01 {
@@ -2963,19 +3192,19 @@ struct MClipView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 3) {
                         if clip.compound != nil {
-                            Image(systemName: "square.stack.3d.up.fill").font(.system(size: 10, weight: .bold))
+                            Image(systemName: "square.stack.3d.up.fill").font(.system(size: 10, weight: .semibold))
                                 .padding(.horizontal, 4).padding(.vertical, 1)
                                 .background(Capsule().fill(Self.compoundColor))
                                 .help(T("Составной клип: несколько клипов, собранных в один"))
                         }
-                        if m.missingPaths.contains(clip.path) { Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 9)) }
-                        if clip.linkID != nil { Image(systemName: "link").font(.system(size: 9, weight: .bold)) }
+                        if m.missingPaths.contains(clip.path) { Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 9, weight: .medium)) }
+                        if clip.linkID != nil { Image(systemName: "link").font(.system(size: 9, weight: .semibold)) }
                         if clip.isRev {      // разворот: двойная стрелка «назад» (как перемотка)
-                            Image(systemName: "backward.fill").font(.system(size: 9, weight: .bold))
+                            Image(systemName: "backward.fill").font(.system(size: 9, weight: .semibold))
                                 .help(T("Играется задом наперёд"))
                         }
                         if clip.transition != .none && clip.isVisual {
-                            Image(systemName: "sparkles").font(.system(size: 9))
+                            Image(systemName: "sparkles").font(.system(size: 9, weight: .medium))
                         }
                         Text(label).font(.system(size: 10, weight: .medium)).lineLimit(1)
                     }
@@ -2992,7 +3221,7 @@ struct MClipView: View {
                         let fr0 = (mk.time - clip.inPoint) / (clip.outPoint - clip.inPoint)
                         let frac = clip.isRev ? 1 - fr0 : fr0
                         if frac >= 0 && frac <= 1 {
-                            Image(systemName: "bookmark.fill").font(.system(size: 11)).foregroundColor(.yellow)
+                            Image(systemName: "bookmark.fill").font(.system(size: 11, weight: .medium)).foregroundColor(.yellow)
                                 .shadow(color: .black, radius: 1)
                                 .offset(x: CGFloat(frac) * w - 5)
                                 .help(mtTime(mk.time) + (mk.text.isEmpty ? "" : " — " + mk.text))
@@ -3020,7 +3249,7 @@ struct MClipView: View {
                             .allowsHitTesting(false)
                             .help(badges.map { $0.name }.joined(separator: ", "))
                         }
-                        Image(systemName: "diamond.fill").font(.system(size: 9)).foregroundColor(.orange)
+                        Image(systemName: "diamond.fill").font(.system(size: 9, weight: .medium)).foregroundColor(.orange)
                             .shadow(color: .black, radius: 1)
                             .offset(x: CGFloat(k.t * m.pps) - 4.5, y: rowH - 6 - 13)
                             .onTapGesture { m.playhead = clip.start + k.t }
@@ -3044,11 +3273,11 @@ struct MClipView: View {
         }
         .frame(width: w, height: rowH - 6)
         .overlay(Group {
-            if clip.kind != .title && (clip.off == true || (clip.isVisual && m.trackHidden(clip.track))) {      // выключенный клип (или дорожка) на столе темнеет
+            if clip.kind != .title && (clip.off == true || (clip.isVisual && !m.trackPictureShown(clip.track)) || (clip.kind == .audio && !m.trackAudible(clip.track))) {      // выключенный клип (или дорожка: камера, звук, solo) на столе темнеет
                 RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.5)).allowsHitTesting(false)
             }
         })
-        .opacity(clip.kind == .title && (clip.off == true || m.trackHidden(clip.track)) ? 0.35 : 1)       // титры и слои и так тёмные: выключенные бледнеют
+        .opacity(clip.kind == .title && (clip.off == true || !m.trackPictureShown(clip.track)) ? 0.35 : 1)       // титры и слои и так тёмные: выключенные бледнеют
         .contentShape(Rectangle())
         .offset(x: CGFloat(clip.start * m.pps), y: rulerH + CGFloat(row) * rowH + 3)
         .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("mtl")).onEnded { v in
@@ -3091,7 +3320,7 @@ struct MClipView: View {
 
     /// Один шаг перетаскивания клипа; tw/th — сдвиг мыши с начала перетаскивания (при автопрокрутке стола считается заново без движения мыши)
     private func dragStep(_ tw: CGFloat, _ th: CGFloat) {
-                    guard let o = orig else { return }
+                    guard !m.dragCancelled, let o = orig else { return }
                     if fineMode != 0 {
                         let d = Double(tw) / m.pps
                         if fineMode == 1 { m.slip(o.id, by: -d) } else { m.slide(o.id, by: d) }
@@ -3099,8 +3328,8 @@ struct MClipView: View {
                         return
                     }
                     var ns = max(0, o.start + Double(tw) / m.pps)
-                    if NSEvent.modifierFlags.contains(.control) {
-                        ns = o.start        // с ⌃ — только по вертикали: время клипа не меняется, синхронизация не сбивается
+                    if NSEvent.modifierFlags.contains(.control) || NSEvent.modifierFlags.contains(.shift) {
+                        ns = o.start        // с ⌃ или ⇧ — только по вертикали: время клипа не меняется, синхронизация не сбивается
                     } else {
                     // прилипание — только для видео, картинок и звука; титры встают точно куда их поставили
                     let a = o.kind == .title ? ns : m.snapped(ns, excluding: o.id)
@@ -3116,7 +3345,7 @@ struct MClipView: View {
 
     /// Один шаг обрезки края клипа (см. dragStep)
     private func trimStep(left: Bool, _ tw: CGFloat) {
-                        guard let o = trimOrig else { return }
+                        guard !m.dragCancelled, let o = trimOrig else { return }
                         if rollEdge {
                             let raw = (left ? o.start : o.end) + Double(tw) / m.pps
                             m.roll(o.id, left: left, to: m.snapped(raw, excluding: o.id))
@@ -3219,8 +3448,20 @@ struct MontageInspector: View {
             sectionHeader("anim", T("Анимация"))
             if isOpen("anim") {
             Button { m.addKey(c.id) } label: { Label(T("Ключ на маркере"), systemImage: "diamond") }
-                .buttonStyle(.bordered)
+                .buttonStyle(MButtonStyle())
                 .help(T("Запомнить положение клипа на месте красного маркера"))
+            if c.hasMotion {
+                let kindNames = [T("Анимация: ручные ключи"), T("Анимация: путь по фигуре"), T("Анимация: наезд или панорама"), T("Анимация: камера (вписывание)"), T("Анимация: движение титра")]
+                HStack(spacing: 8) {
+                    Text(kindNames[min(4, max(0, c.motionKind))]).font(.caption).foregroundColor(.secondary)
+                    if c.motionKind != 0 {
+                        Button(T("Сделать ручной")) { m.makeAnimManual(c.id) }
+                            .buttonStyle(MButtonStyle())
+                            .help(T("Рамка в кадре начнёт править ключ на маркере, а не весь путь"))
+                    }
+                }
+                .help(c.motionKind == 0 ? T("Рамка в кадре правит ключ на маркере (или ставит новый); с ⌥ — сдвигает весь путь") : T("Рамка в кадре сдвигает и растягивает весь путь; с ⌥ — правит ключ на маркере, и анимация становится ручной"))
+            }
             if c.kind == .video || c.kind == .image || c.kind == .title {
                 Menu {
                     Button(T("Круг")) { m.applyPath(0, turns: pathTurns, amount: pathAmp) }
@@ -3235,13 +3476,19 @@ struct MontageInspector: View {
                     .help(T("Расставить ключи по готовой траектории вокруг текущего положения"))
                 HStack {
                     Text(T("Размах")).font(.caption).foregroundColor(.secondary)
-                    Slider(value: $pathAmp, in: 0.05...0.5)
+                    // на уже стоящем пути ползунок сразу растягивает или сжимает его; для новой фигуры — её размах
+                    Slider(value: Binding(get: { pathAmp }, set: { v in
+                        let old = pathAmp
+                        pathAmp = v
+                        if let cc = m.clip(c.id), cc.hasMotion, old > 0 { m.scalePath(c.id, by: v / old) }
+                    }), in: 0.05...0.5)
+                    .help(T("Размах пути: для новой фигуры — её размер, на уже стоящем пути — растягивает или сжимает его, картинка своего размера не меняет"))
                 }
                 Stepper(Tf("Витков: %@", String(format: "%g", pathTurns)), value: $pathTurns, in: 0.5...8, step: 0.5).font(.caption)
             }
             if c.kind == .video || c.kind == .image || c.kind == .title {
                 Button { MAnimWindow.shared.show(m) } label: { Label(T("Расширенные…"), systemImage: "slider.horizontal.3") }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(MButtonStyle())
                     .help(T("Отдельное окно: готовые пути, плавная кривая через ключи, скорость каждого отрезка"))
             }
             if let ks = c.keys, !ks.isEmpty {
@@ -3291,24 +3538,24 @@ struct MontageInspector: View {
                 if c.kind == .title {
                     row("X") {
                         Slider(value: Binding(get: { k.x }, set: { v in m.editKey(c.id, k.id) { $0.x = v } }), in: 0...1)
-                        Text("\(Int((k.x * 100).rounded()))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                        Text("\(Int((k.x * 100).rounded()))%").mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                         Color.clear.frame(width: 16, height: 1)
                     }
                     row("Y") {
                         Slider(value: Binding(get: { k.y }, set: { v in m.editKey(c.id, k.id) { $0.y = v } }), in: 0...1)
-                        Text("\(Int((k.y * 100).rounded()))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                        Text("\(Int((k.y * 100).rounded()))%").mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                         Color.clear.frame(width: 16, height: 1)
                     }
                     row(T("Размер")) {
                         Slider(value: Binding(get: { k.tsize ?? c.textSize }, set: { v in m.editKey(c.id, k.id) { $0.tsize = v } }), in: 0.03...0.25)
-                        Text("\(Int(((k.tsize ?? c.textSize) * 100).rounded()))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                        Text("\(Int(((k.tsize ?? c.textSize) * 100).rounded()))%").mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                         Color.clear.frame(width: 16, height: 1)
                     }
                 }
                 if c.hasOwnSound {
                     row(T("Громкость")) {
                         Slider(value: Binding(get: { k.vol ?? c.volume }, set: { v in m.editKey(c.id, k.id) { $0.vol = v < 0.03 ? 0 : v } }), in: 0...2)
-                        Text("\(Int((k.vol ?? c.volume) * 100))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                        Text("\(Int((k.vol ?? c.volume) * 100))%").mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                         Color.clear.frame(width: 16, height: 1)
                     }
                 }
@@ -3342,7 +3589,7 @@ struct MontageInspector: View {
         return row(title) {
             Slider(value: Binding(get: { k[keyPath: kp] ?? base }, set: { v in m.editKey(c.id, k.id) { $0[keyPath: kp] = v } }), in: range)
             Text(pct ? "\(Int((val * 100).rounded()))%" : (unit == "°" || unit == " dB" ? "\(Int(val.rounded()))\(unit)" : String(format: "%.1f", val)))
-                .monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                .mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                 Color.clear.frame(width: 16, height: 1)
         }
     }
@@ -3362,7 +3609,7 @@ struct MontageInspector: View {
     private func plateSlider(_ title: String, _ value: Double, _ range: ClosedRange<Double>, _ set: @escaping (inout MClip, Double) -> Void) -> some View {
         plateRow(title) {
             Slider(value: Binding(get: { value }, set: { v in m.editSelected { set(&$0, v) } }), in: range)
-            Text("\(Int((value * 100).rounded()))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+            Text("\(Int((value * 100).rounded()))%").mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
             Color.clear.frame(width: 16, height: 1)
         }
     }
@@ -3527,7 +3774,7 @@ struct MontageInspector: View {
                 Toggle(isOn: Binding(get: { m.project.clips.first(where: { $0.id == c.id })?.reversed == true },
                                      set: { v in m.setReversed(v) })) {
                     HStack(spacing: 4) {
-                        Image(systemName: "backward.fill").font(.system(size: 10)).foregroundColor(.secondary)
+                        Image(systemName: "backward.fill").font(.system(size: 10, weight: .medium)).foregroundColor(.secondary)
                         Text(T("Задом наперёд")).lineLimit(1)
                     }
                     .fixedSize()
@@ -3539,12 +3786,12 @@ struct MontageInspector: View {
         }
         row(T("Появление")) {
             Slider(value: bind(c, \.fadeIn), in: 0...10)
-            Text(String(format: "%.1f", c.fadeIn)).monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+            Text(String(format: "%.1f", c.fadeIn)).mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
             Color.clear.frame(width: 16, height: 1)
         }
         row(T("Затухание")) {
             Slider(value: bind(c, \.fadeOut), in: 0...10)
-            Text(String(format: "%.1f", c.fadeOut)).monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+            Text(String(format: "%.1f", c.fadeOut)).mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
             Color.clear.frame(width: 16, height: 1)
         }
         if c.kind == .title, c.crawl != true { animRows(c) }
@@ -3576,7 +3823,7 @@ struct MontageInspector: View {
         if c.animIn != nil || c.animOut != nil {
             row(T("Длительность хода")) {
                 Slider(value: Binding(get: { c.animDur ?? 0.6 }, set: { v in m.editSelected { $0.animDur = abs(v - 0.6) < 0.02 ? nil : v } }), in: 0.2...2)
-                Text(String(format: "%.1f", c.animDur ?? 0.6)).monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                Text(String(format: "%.1f", c.animDur ?? 0.6)).mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                 Color.clear.frame(width: 16, height: 1)
             }
         }
@@ -3596,7 +3843,7 @@ struct MontageInspector: View {
             })
         return row(title) {
             Slider(value: value, in: -1...1)
-            Text("\(Int((value.wrappedValue * 100).rounded()))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+            Text("\(Int((value.wrappedValue * 100).rounded()))%").mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
             Button { value.wrappedValue = 0 } label: { Image(systemName: "arrow.counterclockwise") }
                 .buttonStyle(.plain).frame(width: 16).foregroundColor(.secondary).help(T("По центру"))
         }
@@ -3608,7 +3855,7 @@ struct MontageInspector: View {
             set: { v in m.editSelected { $0[keyPath: kp] = abs(v) < 0.05 ? nil : v } })
         return row(title) {
             Slider(value: b, in: -15...15)
-            Text(String(format: "%+.0f дБ", b.wrappedValue)).monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+            Text(String(format: "%+.0f дБ", b.wrappedValue)).mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
             Button { b.wrappedValue = 0 } label: { Image(systemName: "arrow.counterclockwise") }
                 .buttonStyle(.plain).frame(width: 16).foregroundColor(.secondary).help(T("Сбросить"))
         }
@@ -3624,13 +3871,17 @@ struct MontageInspector: View {
         m.editSelected { var x = $0.fx ?? MAudioFx(); f(&x); $0.fx = x.isActive ? x : nil }
     }
 
-    private func fxSliderT(_ title: String, _ value: Double, _ range: ClosedRange<Double>, _ text: String, _ set: @escaping (Double) -> Void) -> some View {
+    private func fxSliderT(_ title: String, _ value: Double, _ range: ClosedRange<Double>, _ text: String, reset: Double? = nil, _ set: @escaping (Double) -> Void) -> some View {
         let t = text.replacingOccurrences(of: "кГц", with: T("кГц")).replacingOccurrences(of: "Гц", with: T("Гц"))
             .replacingOccurrences(of: "дБ", with: T("дБ")).replacingOccurrences(of: "мс", with: T("мс"))
         return row(title) {
             Slider(value: Binding(get: { value }, set: { set($0) }), in: range)
-            Text(t).monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
-            Color.clear.frame(width: 16, height: 1)
+            Text(t).mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+            if let d = reset {
+                Button { set(d) } label: { Image(systemName: "arrow.counterclockwise") }
+                    .buttonStyle(.plain).frame(width: 16).foregroundColor(.secondary).help(T("Сбросить"))
+                    .opacity(abs(value - d) > 0.0005 ? 1 : 0.35)
+            } else { Color.clear.frame(width: 16, height: 1) }
         }
     }
 
@@ -3805,7 +4056,7 @@ struct MontageInspector: View {
         let v = b.wrappedValue
         return keyBlock(title) {
             Slider(value: b, in: range)
-            Text(pct ? "\(Int((v * 100).rounded()))%" : String(format: "%.1f", v)).monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+            Text(pct ? "\(Int((v * 100).rounded()))%" : String(format: "%.1f", v)).mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
             Button { b.wrappedValue = def } label: { Image(systemName: "arrow.counterclockwise") }
                 .buttonStyle(.plain).frame(width: 16).foregroundColor(.secondary).help(T("Сбросить"))
         }
@@ -3832,12 +4083,16 @@ struct MontageInspector: View {
                             ForEach(0..<MAutoMask.names.count, id: \.self) { Text(T(MAutoMask.names[$0])).tag($0) }
                         }.labelsHidden().fixedSize()
                     }
-                    if am.mode != 0 {
-                        fxSliderT(T("Сила"), am.amount, 0...1, "\(Int((am.amount * 100).rounded()))%") { v in maskSet { $0.amount = v } }
+                    if am.mode == 4 {
+                        fxSliderT(T("Экспозиция"), am.cExp, -2...2, String(format: "%+.1f", am.cExp), reset: 0) { v in maskSet { $0.cExp = v } }
+                        fxSliderT(T("Цветность"), am.cSat, 0...2, "\(Int((am.cSat * 100).rounded()))%", reset: 1) { v in maskSet { $0.cSat = v } }
+                        fxSliderT(T("Теплота"), am.cWarm, -1...1, "\(Int((am.cWarm * 100).rounded()))%", reset: 0) { v in maskSet { $0.cWarm = v } }
+                    } else if am.mode != 0 {
+                        fxSliderT(T("Сила"), am.amount, 0...1, "\(Int((am.amount * 100).rounded()))%", reset: 0.7) { v in maskSet { $0.amount = v } }
                     }
-                    fxSliderT(T("Край"), Double(am.grow), -6...6, am.grow == 0 ? T("как есть") : (am.grow > 0 ? "+\(am.grow)" : "\(am.grow)")) { v in maskSet { $0.grow = Int(v.rounded()) } }
+                    fxSliderT(T("Край"), Double(am.grow), -6...6, am.grow == 0 ? T("как есть") : (am.grow > 0 ? "+\(am.grow)" : "\(am.grow)"), reset: 0) { v in maskSet { $0.grow = Int(v.rounded()) } }
                         .help(T("Сжать (минус) или расширить (плюс) границу маски: убирает ореол по контуру или возвращает срезанные волосы."))
-                    fxSliderT(T("Мягкость края"), am.feather, 0...1, "\(Int((am.feather * 100).rounded()))%") { v in maskSet { $0.feather = v } }
+                    fxSliderT(T("Мягкость края"), am.feather, 0...1, "\(Int((am.feather * 100).rounded()))%", reset: 0.3) { v in maskSet { $0.feather = v } }
                     row("") {
                         Toggle(T("Инвертировать (эффект на самом объекте)"), isOn: Binding(get: { am.invert }, set: { v in maskSet { $0.invert = v } })).toggleStyle(.checkbox)
                             .help(T("Эффект действует на человека или предмет, а фон остаётся как есть: например, размыть лицо или номер."))
@@ -3847,12 +4102,14 @@ struct MontageInspector: View {
                 }
                 HStack(spacing: 8) {
                     Button { m.openAutoMaskPanel() } label: { Label(cur.amask == nil ? T("Сделать маску…") : T("Объект и область…"), systemImage: "person.crop.rectangle") }
-                        .buttonStyle(.bordered).disabled(!m.canAutoMask || m.busyText != nil)
+                        .buttonStyle(MButtonStyle()).disabled(!m.canAutoMask || m.busyText != nil)
                         .help(T("Покажет кадр клипа: щёлкните по нужному человеку или предмету, протяните рамку, чтобы ограничить область. Программа найдёт их в кадрах клипа (до 3 минут). Фон потом можно убрать, размыть, сделать чёрно-белым или затемнить. Кеинг и цвет остаются как были."))
                     if cur.amask != nil {
                         Button(T("Убрать маску")) { m.removeAutoMask() }
                     }
                 }
+                Text(T("Зачем это нужно: маска отделяет человека или предмет от фона и сама следует за ним. Клип с убранным фоном можно положить на дорожку выше: под ним будет виден другой фон или копия этого же клипа с размытием или другим цветом. Так получаются движущиеся маски."))
+                    .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -3897,7 +4154,7 @@ struct MontageInspector: View {
                                 setKeying { $0.color = hex }
                             }
                         } label: { Label(T("Пипетка"), systemImage: "eyedropper") }
-                            .buttonStyle(.bordered).controlSize(.small)
+                            .buttonStyle(MButtonStyle()).controlSize(.small)
                             .help(T("Взять цвет фона с экрана: щёлкните по фону в окне просмотра. Esc — отмена."))
                         ColorPicker("", selection: Binding(get: { keyColor(keyingOf(c)?.color ?? "00B140") },
                                                            set: { col in
@@ -3923,7 +4180,7 @@ struct MontageInspector: View {
                 keySlider(c, T("Подавление отсвета"), \.despill, 0...1, 0.10, help: T("Убирает зелёный или синий отсвет фона на краях и волосах предмета."))
                 keyBlock(T("Сжатие края")) {
                     Stepper(value: Binding(get: { keyingOf(c)?.shrink ?? 0 }, set: { v in setKeying { $0.shrink = v } }), in: 0...6) {
-                        Text("\(k.shrink) px").monospacedDigit().font(.caption)
+                        Text("\(k.shrink) px").mNum(10.5)
                     }
                     .help(T("Подтачивает край предмета на несколько пикселей: убирает светлую кайму."))
                 }
@@ -3949,7 +4206,7 @@ struct MontageInspector: View {
         let text = pct ? "\(Int((v * 100).rounded()))%" : String(format: "%.1f", v) + unit
         return row(title) {
             Slider(value: b, in: range)
-            Text(text).monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+            Text(text).mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
             Button { b.wrappedValue = def } label: { Image(systemName: "arrow.counterclockwise") }
                 .buttonStyle(.plain).frame(width: 16).foregroundColor(.secondary).help(T("Сбросить"))
         }
@@ -3961,14 +4218,14 @@ struct MontageInspector: View {
             set: { v in m.editSelected { m.editCrop(&$0) { $0[keyPath: kp] = v } } })
         return row(title) {
             Slider(value: b, in: 0...0.8)
-            Text("\(Int(b.wrappedValue * 100))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+            Text("\(Int(b.wrappedValue * 100))%").mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
             Color.clear.frame(width: 16, height: 1)
         }
     }
 
     private func row<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
         HStack(alignment: .center, spacing: 8) {
-            Text(title).lineLimit(2).minimumScaleFactor(0.85).fixedSize(horizontal: false, vertical: true).frame(width: 82, alignment: .trailing).foregroundColor(.secondary).font(.callout)
+            Text(title).lineLimit(2).minimumScaleFactor(0.85).fixedSize(horizontal: false, vertical: true).frame(width: 82, alignment: .trailing).foregroundColor(.secondary).font(.system(size: 11.5, weight: .medium))
             content()
             Spacer(minLength: 0)
         }
@@ -4001,7 +4258,7 @@ struct MontageInspector: View {
     private func toggleSection(_ key: String) {
         var parts = openRaw.split(separator: ",").map(String.init)
         if let i = parts.firstIndex(of: key) { parts.remove(at: i) } else { parts.append(key) }
-        openRaw = parts.joined(separator: ",")
+        withAnimation(.easeInOut(duration: 0.22)) { openRaw = parts.joined(separator: ",") }
     }
     private static let sectionSymbols: [String: String] = [
         "text": "textformat", "color": "paintpalette", "crop": "crop", "anim": "diamond",
@@ -4015,30 +4272,44 @@ struct MontageInspector: View {
         "automask": Color(red: 0.55, green: 0.40, blue: 0.85)]
     private func sectionHeader(_ key: String, _ title: String) -> some View {
         let open = isOpen(key)
+        let tint = Self.sectionColors[key] ?? Color.gray
         return Button { toggleSection(key) } label: {
             HStack(spacing: 7) {
                 Image(systemName: Self.sectionSymbols[key] ?? "square.grid.2x2")
                     .font(.system(size: 11, weight: .semibold)).foregroundColor(.white)
                     .frame(width: 20, height: 20)
-                    .background(RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(Self.sectionColors[key] ?? Color.gray))
+                    .background(RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                        .fill(LinearGradient(colors: [tint, tint.opacity(0.78)], startPoint: .top, endPoint: .bottom)))
+                    .overlay(RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                        .strokeBorder(LinearGradient(colors: [Color.white.opacity(0.32), Color.black.opacity(0.12)], startPoint: .top, endPoint: .bottom), lineWidth: 0.6))
                     .frame(width: 22)
-                Text(title).font(.system(size: 12, weight: .semibold))
+                Text(title).font(.system(size: 12, weight: .semibold)).tracking(0.1)
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundColor(.secondary)
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                    .foregroundColor(open ? tint : .secondary)
                     .rotationEffect(.degrees(open ? 90 : 0))
+                    .animation(.spring(response: 0.28, dampingFraction: 0.78), value: open)
             }
             .padding(.horizontal, 8).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(open ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.05)))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MSectionHeaderStyle(open: open, tint: tint))
         .help(isOpen(key) ? T("Свернуть раздел") : T("Развернуть раздел"))
     }
     @ViewBuilder
     private func collapsible<Content: View>(_ key: String, _ title: String, @ViewBuilder _ content: () -> Content) -> some View {
-        sectionHeader(key, title)
-        if isOpen(key) { content() }
+        VStack(alignment: .leading, spacing: 10) {
+            sectionHeader(key, title)
+            if isOpen(key) {
+                VStack(alignment: .leading, spacing: 10) { content() }
+                    .padding(.leading, 7)
+                    .overlay(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 1, style: .continuous)
+                            .fill((Self.sectionColors[key] ?? Color.gray).opacity(0.38)).frame(width: 2).padding(.vertical, 2)
+                    }
+                    .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+            }
+        }
     }
 
     var body: some View {
@@ -4049,7 +4320,7 @@ struct MontageInspector: View {
                     Spacer()
                     if m.selected != nil {
                         Button { openRaw = "" } label: { Label(T("Свернуть все"), systemImage: "rectangle.compress.vertical") }
-                            .buttonStyle(.bordered).controlSize(.small)
+                            .buttonStyle(MButtonStyle()).controlSize(.small)
                             .foregroundColor(.accentColor)
                             .help(T("Свернуть все разделы панели свойств"))
                     }
@@ -4187,24 +4458,24 @@ struct MontageInspector: View {
                 }
                 row(T("Размер")) {
                     Slider(value: Binding(get: { st.size }, set: { v in m.editSelected { m.applyTitleState(&$0, size: v) } }), in: 0.03...0.25)
-                    Text("\(Int((st.size * 100).rounded()))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                    Text("\(Int((st.size * 100).rounded()))%").mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                     Color.clear.frame(width: 16, height: 1)
                 }
                 row(T("По горизонтали")) {
                     Slider(value: Binding(get: { (st.fx - 0.5) * 2 },
                                           set: { v in m.editSelected { m.applyTitleState(&$0, fx: 0.5 + (abs(v) < 0.03 ? 0 : v) / 2) } }), in: -1...1)
-                    Text("\(Int(((st.fx - 0.5) * 200).rounded()))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                    Text("\(Int(((st.fx - 0.5) * 200).rounded()))%").mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                     Color.clear.frame(width: 16, height: 1)
                 }
                 row(T("По вертикали")) {
                     Slider(value: Binding(get: { (st.fy - 0.5) * 2 },
                                           set: { v in m.editSelected { m.applyTitleState(&$0, fy: 0.5 + (abs(v) < 0.03 ? 0 : v) / 2) } }), in: -1...1)
-                    Text("\(Int(((st.fy - 0.5) * 200).rounded()))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                    Text("\(Int(((st.fy - 0.5) * 200).rounded()))%").mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                     Color.clear.frame(width: 16, height: 1)
                 }
                 row(T("Поворот")) {
                     Slider(value: Binding(get: { m.angleAt(c) }, set: { v in m.setAngle(c.id, abs(v) < 1.5 ? 0 : v.rounded()) }), in: -180...180)
-                    Text("\(Int(m.angleAt(c).rounded()))°").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                    Text("\(Int(m.angleAt(c).rounded()))°").mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                     Color.clear.frame(width: 16, height: 1)
                 }
                 row(T("Место")) {
@@ -4223,6 +4494,7 @@ struct MontageInspector: View {
             frameSection(c, sel)
             transitionSection(c, sel)
             colorSection(c, sel)
+            imageFxSection(c)
             keyframeSection(c)
             keyingSection(c)
             autoMaskSection(c)
@@ -4240,7 +4512,7 @@ struct MontageInspector: View {
         if isOpen("sound"), sel.allSatisfy({ ($0.kind == .video && $0.hasAudio) || $0.kind == .audio }) {
             row(T("Громкость")) {
                 Slider(value: Binding(get: { c.volume }, set: { v in bind(c, \.volume).wrappedValue = v < 0.03 ? 0 : v }), in: 0...2)
-                Text("\(Int(c.volume * 100))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                Text("\(Int(c.volume * 100))%").mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                 Color.clear.frame(width: 16, height: 1)
             }
             .disabled(c.animVol)
@@ -4250,7 +4522,7 @@ struct MontageInspector: View {
                     set: { v in m.editSelected { $0.pan = abs(v) < 0.04 ? nil : v } })
                 Slider(value: pb, in: -1...1)
                 Text(abs(pb.wrappedValue) < 0.04 ? T("центр") : (pb.wrappedValue < 0 ? "Л" : "П") + " \(Int(abs(pb.wrappedValue) * 100))%")
-                    .monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                    .mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                 Button { pb.wrappedValue = 0 } label: { Image(systemName: "arrow.counterclockwise") }
                     .buttonStyle(.plain).frame(width: 16).foregroundColor(.secondary).help(T("Сбросить"))
             }
@@ -4268,7 +4540,7 @@ struct MontageInspector: View {
                                          set: { v in m.editSelected { $0.gainDB = abs(v) < 0.25 ? nil : (v * 2).rounded() / 2 } })
                 Slider(value: gb, in: -12...24)
                 Text((abs(gb.wrappedValue) < 0.25 ? "0" : String(format: "%+.1f", gb.wrappedValue)) + " " + T("дБ"))
-                    .monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                    .mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                 Button { gb.wrappedValue = 0 } label: { Image(systemName: "arrow.counterclockwise") }
                     .buttonStyle(.plain).frame(width: 16).foregroundColor(.secondary).help(T("Сбросить"))
             }
@@ -4290,9 +4562,12 @@ struct MontageInspector: View {
                     Divider()
                     ForEach([(0, T("Наезд")), (1, T("Отъезд")), (2, T("Панорама вправо")), (3, T("Панорама влево")), (4, T("Панорама вверх")), (5, T("Панорама вниз"))], id: \.0) { item in
                         Menu(item.1) {
-                            Button(T("Слабо (10%)")) { m.kenBurns(item.0, amount: 0.10) }
-                            Button(T("Средне (20%)")) { m.kenBurns(item.0, amount: 0.20) }
-                            Button(T("Сильно (35%)")) { m.kenBurns(item.0, amount: 0.35) }
+                            // наезд и отъезд — до 60 %, панорама — до 50 %
+                            let steps: [Int] = item.0 <= 1 ? [15, 30, 45, 60] : [10, 20, 35, 50]
+                            let names = [T("Слабо"), T("Средне"), T("Сильно"), T("Очень сильно")]
+                            ForEach(0..<4, id: \.self) { i in
+                                Button("\(names[i]) (\(steps[i])%)") { m.kenBurns(item.0, amount: Double(steps[i]) / 100) }
+                            }
                         }
                     }
                 } label: { Text(T("Выбрать…")) }
@@ -4311,7 +4586,7 @@ struct MontageInspector: View {
                     })
                 let pct = Int(((m.project.clips.first(where: { $0.id == c.id }).map { m.sizeFactor($0) } ?? 1) * 100).rounded())
                 Slider(value: pos, in: 0...1)
-                Text("\(pct)%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                Text("\(pct)%").mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                 Button { m.setSizeFactor(c.id, 1) } label: { Image(systemName: "arrow.counterclockwise") }
                     .buttonStyle(.plain).frame(width: 16).foregroundColor(.secondary).help(T("Вписать в кадр (100%)"))
             }
@@ -4323,7 +4598,7 @@ struct MontageInspector: View {
                 row(T("Поворот")) {
                     Slider(value: Binding(get: { m.project.clips.first(where: { $0.id == c.id }).map { m.angleAt($0) } ?? 0 },
                                           set: { v in m.setAngle(c.id, abs(v) < 1.5 ? 0 : v.rounded()) }), in: -180...180)
-                    Text("\(Int(m.angleAt(c).rounded()))°").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                    Text("\(Int(m.angleAt(c).rounded()))°").mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                     Color.clear.frame(width: 16, height: 1)
                 }
             }
@@ -4365,7 +4640,7 @@ struct MontageInspector: View {
                 row(T("Длительность")) {
                     Slider(value: Binding(get: { m.project.clips.first(where: { $0.id == c.id })?.transitionDur ?? 0.6 },
                                           set: { v in m.setTransitionDur(v) }), in: 0.2...3)
-                    Text(String(format: "%.1f", c.transitionDur ?? 0.6)).monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                    Text(String(format: "%.1f", c.transitionDur ?? 0.6)).mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                     Color.clear.frame(width: 16, height: 1)
                 }
                 Text(T("Переход идёт по нахлёсту с предыдущим клипом — на этой или на другой дорожке (клип начинается поверх другого и тот кончается внутри него). Без нахлёста переход идёт поверх того, что лежит ниже, или поверх чёрного."))
@@ -4407,12 +4682,12 @@ struct MontageInspector: View {
             }
             row(T("Сила")) {
                 Slider(value: Binding<Double>(get: { h.power }, set: { v in set { $0.power = v } }), in: 0...1)
-                Text("\(Int((h.power * 100).rounded()))%").monospacedDigit().font(.caption).frame(width: 50, alignment: .trailing)
+                Text("\(Int((h.power * 100).rounded()))%").mNum(10.5).frame(width: 50, alignment: .trailing)
                 Color.clear.frame(width: 16)
             }
             row(T("Мягкость")) {
                 Slider(value: Binding<Double>(get: { h.feather }, set: { v in set { $0.feather = v } }), in: 0...1)
-                Text("\(Int((h.feather * 100).rounded()))%").monospacedDigit().font(.caption).frame(width: 50, alignment: .trailing)
+                Text("\(Int((h.feather * 100).rounded()))%").mNum(10.5).frame(width: 50, alignment: .trailing)
                 Color.clear.frame(width: 16)
             }
             HStack {
@@ -4441,12 +4716,12 @@ struct MontageInspector: View {
                 let b = Binding<Double>(get: { m.project.clips.first(where: { $0.id == c.id })?.vignette ?? 0 },
                                         set: { v in m.editSelected { $0.vignette = v < 0.01 ? nil : v } })
                 Slider(value: b, in: 0...1)
-                Text("\(Int((b.wrappedValue * 100).rounded()))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                Text("\(Int((b.wrappedValue * 100).rounded()))%").mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                 Button { b.wrappedValue = 0 } label: { Image(systemName: "arrow.counterclockwise") }
                     .buttonStyle(.plain).frame(width: 16).foregroundColor(.secondary).help(T("Сбросить"))
             }
             Button { MGradeWindow.shared.show(m) } label: { Label(T("Цветокоррекция…"), systemImage: "circle.lefthalf.filled") }
-                .buttonStyle(.bordered)
+                .buttonStyle(MButtonStyle())
             if c.color?.isActive == true || c.vignette != nil {
                 Button(T("Сбросить цвет")) { m.editSelected { $0.color = nil; $0.vignette = nil } }
             }
@@ -4473,7 +4748,7 @@ struct MontageInspector: View {
                 let b = Binding<Double>(get: { 1 - (m.project.clips.first(where: { $0.id == c.id })?.opacity ?? 1) },
                                         set: { v in m.editSelected { $0.opacity = v < 0.01 ? nil : 1 - v } })
                 Slider(value: b, in: 0...1)
-                Text("\(Int((b.wrappedValue * 100).rounded()))%").monospacedDigit().font(.caption).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                Text("\(Int((b.wrappedValue * 100).rounded()))%").mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                 Button { b.wrappedValue = 0 } label: { Image(systemName: "arrow.counterclockwise") }
                     .buttonStyle(.plain).frame(width: 16).foregroundColor(.secondary).help(T("Сбросить"))
             }.disabled(c.animOpa)
@@ -4487,15 +4762,55 @@ struct MontageInspector: View {
             colorRow(c, T("Размытие"), \.blur, 0...20, 0, pct: false).disabled(c.animBlur)
             colorRow(c, T("Мозаика"), \.mosaic, 0...1, 0, pct: true)
             Button { MGradeWindow.shared.show(m) } label: { Label(T("Цветокоррекция…"), systemImage: "circle.lefthalf.filled") }
-                .buttonStyle(.bordered)
+                .buttonStyle(MButtonStyle())
                 .help(T("Отдельное окно: цветовые колёса, кривые, таблица цвета (LUT), осциллограф и вектороскоп"))
             Button { m.startMatchColorPick() } label: { Label(T("Подобрать по образцу…"), systemImage: "eyedropper") }
-                .buttonStyle(.bordered).disabled(!m.canMatchColor)
+                .buttonStyle(MButtonStyle()).disabled(!m.canMatchColor)
                 .help(T("Нажмите и щёлкните по клипу на столе — он станет образцом. Выбранные клипы подгоняются под его цвет по яркости, контрасту, цветности и теплоте (кадр образца — в точке щелчка). Прежние яркость, контраст, цветность, теплота и тон выбранных клипов заменяются."))
+            HStack(spacing: 8) {
+                Button { m.autoColor(whiteBalanceOnly: false) } label: { Label(T("Автоцвет"), systemImage: "wand.and.stars") }
+                    .buttonStyle(MButtonStyle()).disabled(!m.canMatchColor || m.busyText != nil)
+                    .help(T("По кадру на маркере (или из середины клипа) сами подбираются яркость, контраст, цветность, теплота и тон. Результат можно поправить ползунками."))
+                Button { m.autoColor(whiteBalanceOnly: true) } label: { Label(T("Баланс белого"), systemImage: "circle.lefthalf.striped.horizontal") }
+                    .buttonStyle(MButtonStyle()).disabled(!m.canMatchColor || m.busyText != nil)
+                    .help(T("Убирает цветной оттенок кадра: подбирает только теплоту и тон, чтобы нейтральные места стали серыми. Остальной цвет не меняется."))
+            }
             if c.color?.isActive == true {
                 Button(T("Сбросить цвет")) { m.editSelected { $0.color = nil } }
             }
             }
+    }
+
+    @ViewBuilder
+    private func imageFxSection(_ c: MClip) -> some View {
+        Divider()
+        collapsible("imgfx", T("Шум, плёнка и объектив")) {
+            if c.kind == .video {
+                colorRow(c, T("Шум по кадру"), \.denoiseS, 0...1, 0, pct: true)
+                    .help(T("Сглаживает зернистый шум внутри кадра (тёмные сцены, высокий ISO). Сильное значение размывает мелкие детали."))
+                colorRow(c, T("Шум по времени"), \.denoiseT, 0...1, 0, pct: true)
+                    .help(T("Убирает шум, сравнивая соседние кадры: на неподвижных местах чище всего, у быстро движущегося может оставлять лёгкий шлейф."))
+                colorRow(c, T("Мерцание"), \.deflicker, 0...1, 0, pct: true)
+                    .help(T("Выравнивает скачки яркости от кадра к кадру: мерцание ламп, таймлапс. Чем больше, тем сильнее усреднение."))
+            }
+            colorRow(c, T("Искажение"), \.lensK1, -1...1, 0, pct: true)
+                .help(T("Исправляет искажение объектива: минус — выпрямляет «бочку» широкоугольника, плюс — «подушку». Кадр при этом немного увеличивается или обрезается по краям."))
+            colorRow(c, T("Края объектива"), \.lensK2, -1...1, 0, pct: true)
+                .help(T("То же искажение, но сильнее у краёв кадра: для экшн-камер и очень широких объективов."))
+            colorRow(c, T("Зерно"), \.grain, 0...1, 0, pct: true)
+                .help(T("Плёночное зерно, оно меняется от кадра к кадру."))
+            colorRow(c, T("Свечение"), \.glow, 0...1, 0, pct: true)
+                .help(T("Светлые места мягко светятся (глоу)."))
+            colorRow(c, T("Гало"), \.halation, 0...1, 0, pct: true)
+                .help(T("Красно-оранжевое свечение вокруг светов, как на киноплёнке."))
+            if c.color?.hasFx == true {
+                Button(T("Сбросить шум и плёнку")) {
+                    m.editSelected { var k = $0.color ?? MColorAdj()
+                        k.denoiseS = 0; k.denoiseT = 0; k.deflicker = 0; k.lensK1 = 0; k.lensK2 = 0; k.grain = 0; k.glow = 0; k.halation = 0
+                        $0.color = k.isActive ? k : nil }
+                }
+            }
+        }
     }
 }
 
@@ -4527,6 +4842,9 @@ struct MontageExportSheet: View {
                         Toggle(T("Вшить в картинку"), isOn: $s.burnSubs).toggleStyle(.checkbox)
                             .help(T("Выключено: в картинке субтитров нет, а рядом с роликом сохраняется файл .srt"))
                     }
+                }
+                OptionRow(T("Библиотека")) {
+                    Toggle(T("Добавить готовый файл в библиотеку"), isOn: $s.addToLibrary).toggleStyle(.checkbox)
                 }
                 OptionRow(L("vid.sound")) {
                     Picker("", selection: $s.sound) {
@@ -4714,7 +5032,7 @@ struct MontageRecordControl: View {
                 Button { rec.stop() } label: {
                     HStack(spacing: 3) {
                         Image(systemName: "stop.circle.fill").foregroundColor(.red)
-                        Text(label).monospacedDigit().lineLimit(1).fixedSize()
+                        Text(label).mNum(11).lineLimit(1).fixedSize()
                     }
                 }
                 .help(T("Остановить запись"))
@@ -4776,7 +5094,7 @@ struct MMasterControl: View {
             Image(systemName: m.master < 0.01 ? "speaker.slash.fill" : "speaker.wave.2.fill").foregroundColor(.secondary)
                 .onTapGesture { m.setMaster(m.master < 0.01 ? 1 : 0) }
             Slider(value: Binding(get: { m.master }, set: { m.setMaster($0) }), in: 0...1).frame(width: 90)
-            Text("\(Int(m.master * 100))%").monospacedDigit().font(.caption).foregroundColor(.secondary).frame(width: 36, alignment: .trailing)
+            Text("\(Int(m.master * 100))%").mNum(10.5).foregroundColor(.secondary).frame(width: 36, alignment: .trailing)
             MLevelBar(m: m, track: nil, vertical: false).frame(width: 70, height: 8)
         }
         .help(T("Общая громкость проекта и уровень звука (примерный). В просмотре меняется сразу, в готовый файл попадает при выводе."))

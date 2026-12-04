@@ -20,10 +20,20 @@ struct MAutoMask: Codable, Equatable {
     var people = false       // искать только людей
     var picked = false       // выбран один объект
     var area = false         // маска только внутри рамки
-    static let names = ["Убрать фон", "Размыть фон", "Фон чёрно-белый", "Затемнить фон"]
+    var cExp = 0.0           // режим «Цвет»: экспозиция, ступени −2 … 2
+    var cSat = 1.0           // цветность 0 … 2
+    var cWarm = 0.0          // теплота −1 … 1
+    var strokes: [MStroke] = []        // мазки, пока есть маска: окно открывается с ними же
+    var savedTime: Double? = nil       // кадр (время в исходнике), на котором рисовали
+    var pickPt: [Double]? = nil        // точка выбора объекта
+    var areaRect: [Double]? = nil      // рамка области: x, y, ширина, высота
+    var shapeKind: Int? = nil          // фигура-вырез (овал, звезда …): вместо контура объекта; повторяет его движение
+    var shapeRect: [Double]? = nil     // где поставили фигуру: x, y, ширина, высота (доли кадра)
+    var shapeTime: Double? = nil       // время исходника кадра, где фигуру поставили
+    static let names = ["Убрать фон", "Размыть фон", "Фон чёрно-белый", "Затемнить фон", "Поправить цвет фона"]
 
     init() {}
-    enum CodingKeys: String, CodingKey { case dir, from, to, fps, w, h, mode, amount, grow, feather, invert, people, picked, area }
+    enum CodingKeys: String, CodingKey { case dir, from, to, fps, w, h, mode, amount, grow, feather, invert, people, picked, area, cExp, cSat, cWarm, strokes, savedTime, pickPt, areaRect, shapeKind, shapeRect, shapeTime }
     /// Проекты, сохранённые раньше, читаются без ошибок: чего нет — берётся по умолчанию
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -41,6 +51,16 @@ struct MAutoMask: Codable, Equatable {
         people = try c.decodeIfPresent(Bool.self, forKey: .people) ?? false
         picked = try c.decodeIfPresent(Bool.self, forKey: .picked) ?? false
         area = try c.decodeIfPresent(Bool.self, forKey: .area) ?? false
+        cExp = try c.decodeIfPresent(Double.self, forKey: .cExp) ?? 0
+        cSat = try c.decodeIfPresent(Double.self, forKey: .cSat) ?? 1
+        cWarm = try c.decodeIfPresent(Double.self, forKey: .cWarm) ?? 0
+        strokes = try c.decodeIfPresent([MStroke].self, forKey: .strokes) ?? []
+        savedTime = try c.decodeIfPresent(Double.self, forKey: .savedTime)
+        pickPt = try c.decodeIfPresent([Double].self, forKey: .pickPt)
+        areaRect = try c.decodeIfPresent([Double].self, forKey: .areaRect)
+        shapeKind = try c.decodeIfPresent(Int.self, forKey: .shapeKind)
+        shapeRect = try c.decodeIfPresent([Double].self, forKey: .shapeRect)
+        shapeTime = try c.decodeIfPresent(Double.self, forKey: .shapeTime)
     }
 }
 
@@ -56,6 +76,53 @@ extension MClip {
     var maskStale: Bool { amask != nil && activeMask == nil }
 }
 
+/// Мазок кистью по кадру: точки в долях кадра (от левого верхнего угла), радиус в долях ширины; зелёный (plus) — выбрать, красный — не нужно
+struct MStroke: Codable, Equatable {
+    var pts: [CGPoint]
+    var r: Double
+    var plus: Bool
+    var erase = false          // «Стереть»: закрашенное вырезается из маски по пикселям на всём клипе
+}
+
+/// Готовые фигуры-вырезы
+enum MShapes {
+    static let names = ["Овал", "Прямоугольник", "Скруглённый прямоугольник", "Звезда", "Сердце", "Треугольник", "Ромб", "Шестиугольник"]
+    /// Контур фигуры в прямоугольнике r (ось Y вниз)
+    static func path(_ kind: Int, _ r: CGRect) -> CGPath {
+        let u = CGMutablePath()
+        switch kind {
+        case 0: u.addEllipse(in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        case 1: u.addRect(CGRect(x: 0, y: 0, width: 1, height: 1))
+        case 2: u.addRoundedRect(in: CGRect(x: 0, y: 0, width: 1, height: 1), cornerWidth: 0.2, cornerHeight: 0.2)
+        case 3:
+            for k in 0..<10 {
+                let a = -Double.pi / 2 + Double(k) * Double.pi / 5, rad = k % 2 == 0 ? 0.5 : 0.21
+                let pt = CGPoint(x: 0.5 + rad * cos(a), y: 0.55 + rad * sin(a))
+                if k == 0 { u.move(to: pt) } else { u.addLine(to: pt) }
+            }
+            u.closeSubpath()
+        case 4:
+            u.move(to: CGPoint(x: 0.5, y: 0.95))
+            u.addCurve(to: CGPoint(x: 0.02, y: 0.33), control1: CGPoint(x: 0.25, y: 0.78), control2: CGPoint(x: 0.02, y: 0.55))
+            u.addCurve(to: CGPoint(x: 0.5, y: 0.22), control1: CGPoint(x: 0.02, y: 0.05), control2: CGPoint(x: 0.40, y: 0.02))
+            u.addCurve(to: CGPoint(x: 0.98, y: 0.33), control1: CGPoint(x: 0.60, y: 0.02), control2: CGPoint(x: 0.98, y: 0.05))
+            u.addCurve(to: CGPoint(x: 0.5, y: 0.95), control1: CGPoint(x: 0.98, y: 0.55), control2: CGPoint(x: 0.75, y: 0.78))
+            u.closeSubpath()
+        case 5: u.move(to: CGPoint(x: 0.5, y: 0)); u.addLine(to: CGPoint(x: 1, y: 1)); u.addLine(to: CGPoint(x: 0, y: 1)); u.closeSubpath()
+        case 6: u.move(to: CGPoint(x: 0.5, y: 0)); u.addLine(to: CGPoint(x: 1, y: 0.5)); u.addLine(to: CGPoint(x: 0.5, y: 1)); u.addLine(to: CGPoint(x: 0, y: 0.5)); u.closeSubpath()
+        default:
+            for k in 0..<6 {
+                let a = Double(k) * Double.pi / 3
+                let pt = CGPoint(x: 0.5 + 0.5 * cos(a), y: 0.5 + 0.5 * sin(a))
+                if k == 0 { u.move(to: pt) } else { u.addLine(to: pt) }
+            }
+            u.closeSubpath()
+        }
+        var t = CGAffineTransform(translationX: r.minX, y: r.minY).scaledBy(x: r.width, y: r.height)
+        return u.copy(using: &t) ?? u
+    }
+}
+
 struct MMaskRequest {
     var path: String
     var from: Double, to: Double
@@ -64,6 +131,11 @@ struct MMaskRequest {
     var pick: (x: Double, y: Double, time: Double)?     // точка на кадре (доли, от левого верхнего угла) и время исходника, где её поставили
     var area: CGRect?                                   // рамка (доли кадра, от левого верхнего угла)
     var longSide: Int
+    var strokes: [MStroke] = []                         // мазки кистью на кадре, где выбирали
+    var strokeTime = 0.0                                // время исходника этого кадра
+    var shapeKind: Int? = nil                           // фигура-вырез вместо контура объекта
+    var shapeRect: CGRect? = nil                        // где она стоит (доли кадра, Y вниз) на кадре shapeTime
+    var shapeTime = 0.0
 }
 
 enum MAutoMaskMaker {
@@ -86,6 +158,9 @@ enum MAutoMaskMaker {
         var s = "\(r.path)|\(size)|\(Int(mt))|\(Int(r.from * 1000))|\(Int(r.to * 1000))|\(r.fps)|\(r.people)|v2"
         if let p = r.pick { s += String(format: "|p%.3f,%.3f,%.3f", p.x, p.y, p.time) }
         if let q = r.area { s += String(format: "|a%.3f,%.3f,%.3f,%.3f", q.minX, q.minY, q.width, q.height) }
+        for st in r.strokes { s += (st.erase ? "|e" : (st.plus ? "|+" : "|-")) + String(format: "%.3f", st.r) + st.pts.map { String(format: "%.3f,%.3f", $0.x, $0.y) }.joined(separator: ";") }
+        if !r.strokes.isEmpty { s += String(format: "|t%.3f", r.strokeTime) }
+        if let k = r.shapeKind, let q = r.shapeRect { s += String(format: "|S%d,%.3f,%.3f,%.3f,%.3f,%.3f", k, q.minX, q.minY, q.width, q.height, r.shapeTime) }
         var h: UInt64 = 0xcbf29ce484222325
         for b in s.utf8 { h = (h ^ UInt64(b)) &* 0x100000001b3 }
         return String(h, radix: 16)
@@ -112,6 +187,7 @@ enum MAutoMaskMaker {
     private final class State {
         var prevSel: [UInt8]?          // пиксели выбранного объекта в прошлом кадре (для слежения)
         var prevImage: CGImage?        // прошлая маска: если в кадре ничего не нашли, держим её
+        var miss = false               // кисть не задела ни одного найденного объекта
     }
 
     private static func labels(_ pb: CVPixelBuffer) -> (px: [UInt8], w: Int, h: Int)? {
@@ -128,7 +204,85 @@ enum MAutoMaskMaker {
     }
 
     /// Маска кадра. nil — ничего подходящего не нашли
-    private static func frameMask(_ cg: CGImage, _ ci: CIContext, people: Bool, pick: (x: Double, y: Double)?, anchor: Bool, state: State) -> CGImage? {
+    /// Какие объекты кадра задеты кистью: зелёным — выбраны, красным — исключены (где красного больше, объект не берётся)
+    private static func brushLabels(_ lb: (px: [UInt8], w: Int, h: Int), _ strokes: [MStroke]) -> [Int] {
+        let w = lb.w, h = lb.h
+        func raster(_ plus: Bool) -> [Bool] {
+            var out = [Bool](repeating: false, count: w * h)
+            guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return out }
+            ctx.setStrokeColor(gray: 1, alpha: 1); ctx.setFillColor(gray: 1, alpha: 1)
+            ctx.setLineCap(.round); ctx.setLineJoin(.round)
+            for s in strokes where s.plus == plus && !s.erase && !s.pts.isEmpty {
+                let r = max(1.5, s.r * Double(w))
+                ctx.setLineWidth(CGFloat(r * 2))
+                let pts = s.pts.map { CGPoint(x: Double($0.x) * Double(w), y: (1 - Double($0.y)) * Double(h)) }
+                if pts.count == 1 { ctx.fillEllipse(in: CGRect(x: pts[0].x - r, y: pts[0].y - r, width: r * 2, height: r * 2)) }
+                else {
+                    ctx.beginPath(); ctx.move(to: pts[0])
+                    for p in pts.dropFirst() { ctx.addLine(to: p) }
+                    ctx.strokePath()
+                }
+            }
+            guard let d = ctx.data else { return out }
+            let b = d.assumingMemoryBound(to: UInt8.self)
+            for i in 0..<(w * h) { out[i] = b[i] > 127 }
+            return out
+        }
+        let plusR = raster(true), minusR = raster(false)
+        var cnt = [Int](repeating: 0, count: 256), pl = [Int](repeating: 0, count: 256), mi = [Int](repeating: 0, count: 256)
+        for i in 0..<lb.px.count {
+            let l = Int(lb.px[i])
+            if l == 0 { continue }
+            cnt[l] += 1
+            if plusR[i] { pl[l] += 1 }
+            if minusR[i] { mi[l] += 1 }
+        }
+        var sel: [Int] = []
+        if !strokes.contains(where: { $0.plus }) {                      // только красное: берём всех найденных, кроме задетых
+            for l in 1..<256 where cnt[l] > 0 && mi[l] == 0 { sel.append(l) }
+            return sel
+        }
+        for l in 1..<256 where cnt[l] > 0 && pl[l] > 0 && pl[l] >= mi[l] { sel.append(l) }
+        if sel.isEmpty {                                                // зелёное не попало ни в один объект: берём ближайший к его центру
+            let pts = strokes.filter { $0.plus }.flatMap { $0.pts }
+            guard !pts.isEmpty else { return [] }
+            let cx = Int(pts.map { Double($0.x) }.reduce(0, +) / Double(pts.count) * Double(w)), cy = Int(pts.map { Double($0.y) }.reduce(0, +) / Double(pts.count) * Double(h))
+            var best = Int.max, label = 0
+            let reach = (strokes.filter { $0.plus }.map { $0.r }.max() ?? 0.02) * Double(w) * 2.5     // дальше этого от мазка объект не берём
+            let limit = Int(reach * reach)
+            for y in 0..<h { for x in 0..<w {
+                let l = Int(lb.px[y * w + x])
+                if l != 0 && mi[l] == 0 {
+                    let d = (x - cx) * (x - cx) + (y - cy) * (y - cy)
+                    if d < best { best = d; label = l }
+                }
+            } }
+            if label != 0 && best <= limit { sel = [label] }
+        }
+        return sel
+    }
+
+    /// Слежение за несколькими объектами: берём те, что в основном лежат там, где было выбранное в прошлом кадре
+    private static func trackLabels(_ lb: (px: [UInt8], w: Int, h: Int), _ prev: [UInt8]) -> [Int] {
+        var inter = [Int](repeating: 0, count: 256), cnt = [Int](repeating: 0, count: 256)
+        for i in 0..<lb.px.count {
+            let l = Int(lb.px[i])
+            if l != 0 { cnt[l] += 1; if prev[i] != 0 { inter[l] += 1 } }
+        }
+        var out: [Int] = []
+        for l in 1..<256 where cnt[l] > 0 && Double(inter[l]) / Double(cnt[l]) > 0.4 { out.append(l) }
+        if out.isEmpty {
+            var best = 0, bv = 0.05
+            for l in 1..<256 where cnt[l] > 0 {
+                let v = Double(inter[l]) / Double(cnt[l])
+                if v > bv { bv = v; best = l }
+            }
+            if best != 0 { out = [best] }
+        }
+        return out
+    }
+
+    private static func frameMask(_ cg: CGImage, _ ci: CIContext, people: Bool, pick: (x: Double, y: Double)?, brush: [MStroke]?, anchor: Bool, state: State) -> CGImage? {
         let handler = VNImageRequestHandler(cgImage: cg, options: [:])
         var buffer: CVPixelBuffer?
         if #available(macOS 14.0, *) {
@@ -174,6 +328,16 @@ enum MAutoMaskMaker {
                 guard label != 0 else { return nil }
                 state.prevSel = lb.px.map { Int($0) == label ? 1 : 0 }
                 chosen = IndexSet(integer: label)
+            } else if let br = brush {
+                guard let lb = labels(o.instanceMask) else { return nil }
+                var sel: [Int] = []
+                if anchor { sel = brushLabels(lb, br) }
+                else if let prev = state.prevSel, prev.count == lb.px.count { sel = trackLabels(lb, prev) }
+                guard !sel.isEmpty else { if anchor { state.miss = true }; return nil }
+                var table = [Bool](repeating: false, count: 256)
+                for l in sel { table[l] = true }
+                state.prevSel = lb.px.map { table[Int($0)] ? 1 : 0 }
+                chosen = IndexSet(sel)
             }
             buffer = try? o.generateScaledMaskForImage(forInstances: chosen, from: handler)
         } else {
@@ -198,11 +362,100 @@ enum MAutoMaskMaker {
         return ctx.makeImage()
     }
 
+    /// Силуэт людей в кадре (яркость — вероятность человека), подогнанный под размер маски и чуть расширенный
+    private static func personMask(_ cg: CGImage, _ ci: CIContext, w: Int, h: Int) -> CIImage? {
+        let req = VNGeneratePersonSegmentationRequest()
+        req.qualityLevel = .balanced
+        guard (try? VNImageRequestHandler(cgImage: cg, options: [:]).perform([req])) != nil, let pb = req.results?.first?.pixelBuffer else { return nil }
+        let src = CIImage(cvPixelBuffer: pb)
+        let sx = Double(w) / max(1, src.extent.width), sy = Double(h) / max(1, src.extent.height)
+        let scaled = src.transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+        return scaled.applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: 3.0]).cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
+    }
+
+    /// Вырезает мазки «Стереть» из маски; там, где в кадре человек (person), вырез его не трогает
+    private static func erased(_ m: CGImage, _ strokes: [MStroke], person: CIImage?, _ ci: CIContext) -> CGImage? {
+        let w = m.width, h = m.height
+        let gray = CGColorSpaceCreateDeviceGray()
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: gray, bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+        ctx.setFillColor(gray: 0, alpha: 1); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.setStrokeColor(gray: 1, alpha: 1); ctx.setFillColor(gray: 1, alpha: 1)
+        ctx.setLineCap(.round); ctx.setLineJoin(.round)
+        for s in strokes where !s.pts.isEmpty {
+            let r = max(1.5, s.r * Double(w))
+            ctx.setLineWidth(CGFloat(r * 2))
+            let pts = s.pts.map { CGPoint(x: Double($0.x) * Double(w), y: (1 - Double($0.y)) * Double(h)) }
+            if pts.count == 1 { ctx.fillEllipse(in: CGRect(x: pts[0].x - r, y: pts[0].y - r, width: r * 2, height: r * 2)) }
+            else {
+                ctx.beginPath(); ctx.move(to: pts[0])
+                for p in pts.dropFirst() { ctx.addLine(to: p) }
+                ctx.strokePath()
+            }
+        }
+        guard let eImg = ctx.makeImage() else { return nil }
+        var cut = CIImage(cgImage: eImg)                                   // белое — что вырезать
+        if let p = person {                                                // …кроме людей
+            let notPerson = p.applyingFilter("CIColorInvert")
+            cut = cut.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: notPerson])
+        }
+        let keep = cut.applyingFilter("CIColorInvert")
+        let out = CIImage(cgImage: m).applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: keep])
+        guard let rgb = ci.createCGImage(out, from: CGRect(x: 0, y: 0, width: w, height: h)),
+              let g2 = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: gray, bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+        g2.draw(rgb, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return g2.makeImage()
+    }
+
     private static func black(_ w: Int, _ h: Int) -> CGImage? {
         let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
         ctx?.setFillColor(gray: 0, alpha: 1)
         ctx?.fill(CGRect(x: 0, y: 0, width: w, height: h))
         return ctx?.makeImage()
+    }
+
+    /// Центр тяжести белого в маске (доли кадра, Y вниз); nil, если маска почти пуста
+    private static func centroid(_ g: CGImage) -> (Double, Double, Double)? {
+        let w = 64, h = max(1, 64 * g.height / max(1, g.width))
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
+              let d = ctx.data else { return nil }
+        ctx.draw(g, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let px = d.bindMemory(to: UInt8.self, capacity: w * h)
+        var m = 0.0, sx = 0.0, sy = 0.0
+        for y in 0..<h { for x in 0..<w { let v = Double(px[y * w + x]) / 255; m += v; sx += v * Double(x); sy += v * Double(y) } }
+        guard m > Double(w * h) * 0.002 else { return nil }
+        return ((sx / m + 0.5) / Double(w), (sy / m + 0.5) / Double(h), m / Double(w * h))      // третье — доля кадра, занятая объектом
+    }
+
+    /// Кадры маски заменяются фигурой, которая повторяет движение объекта
+    private static func applyShape(kind: Int, rect: CGRect, time: Double, req: MMaskRequest, n: Int, cents: [Int: (Double, Double, Double)], size: (Int, Int), masks: URL) {
+        let keys = cents.keys.sorted()
+        func near(_ idx: Int) -> (Double, Double, Double)? {
+            let win = (max(0, idx - 2)...min(n - 1, idx + 2)).compactMap { cents[$0] }
+            let k = Double(win.count)
+            if !win.isEmpty { return (win.map { $0.0 }.reduce(0, +) / k, win.map { $0.1 }.reduce(0, +) / k, win.map { $0.2 }.reduce(0, +) / k) }
+            guard let k = keys.min(by: { abs($0 - idx) < abs($1 - idx) }) else { return nil }
+            return cents[k]
+        }
+        let refIdx = min(n - 1, max(0, Int(((time - req.from) * Double(req.fps)).rounded())))
+        let ref = near(refIdx)
+        let w = size.0, h = size.1
+        for idx in 0..<n {
+            var rect2 = rect
+            if let r = ref, let c = near(idx) {
+                // фигура держит то же место относительно объекта и растёт или уменьшается вместе с ним
+                let sc = min(2.5, max(0.4, (c.2 / max(1e-6, r.2)).squareRoot()))
+                let cx = c.0 + (rect.midX - r.0) * sc, cy = c.1 + (rect.midY - r.1) * sc
+                rect2 = CGRect(x: cx - rect.width * sc / 2, y: cy - rect.height * sc / 2, width: rect.width * sc, height: rect.height * sc)
+            }
+            guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { continue }
+            ctx.setFillColor(gray: 0, alpha: 1); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            ctx.translateBy(x: 0, y: CGFloat(h)); ctx.scaleBy(x: 1, y: -1)
+            let rr = CGRect(x: rect2.minX * Double(w), y: rect2.minY * Double(h), width: rect2.width * Double(w), height: rect2.height * Double(h))
+            ctx.addPath(MShapes.path(kind, rr)); ctx.setFillColor(gray: 1, alpha: 1); ctx.fillPath()
+            if let img = ctx.makeImage(), let png = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) {
+                try? png.write(to: masks.appendingPathComponent(String(format: "m%05d.png", idx)))
+            }
+        }
     }
 
     /// Делает кадры маски. Блокирует поток — вызывать не из главного
@@ -213,7 +466,9 @@ enum MAutoMaskMaker {
         let w = max(2, Int(Double(native.0) * k) / 2 * 2), h = max(2, Int(Double(native.1) * k) / 2 * 2)
         var result = MAutoMask()
         result.from = req.from; result.to = req.to; result.fps = req.fps; result.w = w; result.h = h
-        result.people = req.people; result.picked = req.pick != nil; result.area = req.area != nil
+        let brushStrokes = req.strokes.filter { !$0.erase }, eraseStrokes = req.strokes.filter { $0.erase }
+        let hasBrush = !brushStrokes.isEmpty, anchored = req.pick != nil || hasBrush
+        result.people = req.people; result.picked = anchored; result.area = req.area != nil
         let name = key(req)
         let out = dir.appendingPathComponent(name, isDirectory: true)
         result.dir = out.path
@@ -228,8 +483,9 @@ enum MAutoMaskMaker {
         // порядок: от кадра, где выбран объект, вперёд, потом назад (слежение идёт в обе стороны)
         var order = Array(0..<n)
         var anchorIdx = 0
-        if let p = req.pick {
-            anchorIdx = min(n - 1, max(0, Int(((p.time - req.from) * Double(req.fps)).rounded())))
+        if anchored {
+            let at = req.pick?.time ?? req.strokeTime
+            anchorIdx = min(n - 1, max(0, Int(((at - req.from) * Double(req.fps)).rounded())))
             order = Array(anchorIdx..<n) + Array((0..<anchorIdx).reversed())
         }
         let ci = CIContext()
@@ -237,18 +493,26 @@ enum MAutoMaskMaker {
         var anchorSel: [UInt8]?
         var anchorImage: CGImage?
         var done = 0
+        var cents: [Int: (Double, Double, Double)] = [:]
+        var msize = (0, 0)
         for idx in order {
-            if req.pick != nil && idx == anchorIdx - 1 && anchorIdx > 0 && order.firstIndex(of: idx) == n - anchorIdx {   // начало обратного прохода
+            if state.miss { break }
+            if anchored && idx == anchorIdx - 1 && anchorIdx > 0 && order.firstIndex(of: idx) == n - anchorIdx {   // начало обратного прохода
                 state.prevSel = anchorSel; state.prevImage = anchorImage
             }
             autoreleasepool {
                 var img: CGImage?
                 if let cg = MVision.image(frames.appendingPathComponent(String(format: "f%05d.jpg", idx))) {
-                    img = frameMask(cg, ci, people: req.people, pick: req.pick.map { (x: $0.x, y: $0.y) }, anchor: idx == anchorIdx && req.pick != nil, state: state)
+                    img = frameMask(cg, ci, people: req.people, pick: req.pick.map { (x: $0.x, y: $0.y) }, brush: hasBrush ? brushStrokes : nil, anchor: idx == anchorIdx && anchored, state: state)
                     if img == nil { img = state.prevImage ?? black(cg.width, cg.height) }
                     if let a = req.area, let i = img { img = limited(i, to: a) }
+                    if !eraseStrokes.isEmpty, let i = img {
+                        let pm = req.people ? nil : personMask(cg, ci, w: i.width, h: i.height)
+                        img = erased(i, eraseStrokes, person: pm, ci) ?? i
+                    }
                 }
                 if let i = img {
+                    if req.shapeKind != nil { msize = (i.width, i.height); if let c = centroid(i) { cents[idx] = c } }
                     state.prevImage = i
                     if idx == anchorIdx { anchorSel = state.prevSel; anchorImage = state.prevImage }
                     if let png = NSBitmapImageRep(cgImage: i).representation(using: .png, properties: [:]) {
@@ -259,7 +523,11 @@ enum MAutoMaskMaker {
             done += 1
             if done % 4 == 0 { progress(Double(done) / Double(n)) }
         }
+        if state.miss { return (nil, T("Кисть не задела ни одного найденного объекта. Apple Vision не видит этот предмет (тонкие и мелкие предметы часто не находит). Закрасьте крупнее или выберите другой объект.")) }
         guard fm.fileExists(atPath: masks.appendingPathComponent("m00000.png").path) else { return (nil, T("Маска не получилась")) }
+        if let sk = req.shapeKind, let sr = req.shapeRect, msize.0 > 0 {
+            applyShape(kind: sk, rect: sr, time: req.shapeTime, req: req, n: n, cents: cents, size: msize, masks: masks)
+        }
         try? fm.removeItem(at: out)
         guard (try? fm.moveItem(at: masks, to: out)) != nil else { return (nil, T("Маска не получилась")) }
         fm.createFile(atPath: out.appendingPathComponent(".done").path, contents: Data())
@@ -274,6 +542,14 @@ final class MMaskPickView: NSView {
     let image: NSImage
     var point: CGPoint?            // доли кадра, от левого верхнего угла
     var rect: CGRect?
+    var tool = 0 { didSet { guard tool != oldValue else { return }; window?.invalidateCursorRects(for: self); needsDisplay = true } }   // 0 — щелчок и рамка, 1 — зелёная кисть, 2 — красная, 3 — стереть, 4 — ластик мазков
+    private var hover: NSPoint?
+    var brushR = 0.035             // радиус кисти, доля ширины кадра
+    var strokes: [MStroke] = []
+    var shapeKind: Int?            // фигура-вырез и её прямоугольник (доли кадра, Y вниз)
+    var shapeRect: CGRect?
+    var shapeChanged = false
+    private var shapeMode = 0, shapeGrab = CGPoint.zero, shapeFixed = CGPoint.zero      // 1 — двигаем, 2 — тянем за угол
     private var start: CGPoint?
     private var dragged = false
     override var isFlipped: Bool { true }
@@ -284,30 +560,153 @@ final class MMaskPickView: NSView {
     }
     required init?(coder: NSCoder) { nil }
 
+    // масштаб: щипок на трекпаде (⌥ + прокрутка на мыши), сдвиг — прокрутка двумя пальцами, двойное касание — приблизить/вернуть
+    private(set) var zoom: CGFloat = 1
+    private var ox: CGFloat = 0, oy: CGFloat = 0           // сдвиг кадра в точках вида
+
     private func norm(_ p: NSPoint) -> CGPoint {
-        CGPoint(x: min(1, max(0, p.x / max(1, bounds.width))), y: min(1, max(0, p.y / max(1, bounds.height))))
+        let w = max(1, bounds.width) * zoom, h = max(1, bounds.height) * zoom
+        return CGPoint(x: min(1, max(0, (p.x - ox) / w)), y: min(1, max(0, (p.y - oy) / h)))
+    }
+    /// «Ластик»: убирает мазки, которых коснулась кисть
+    private func removeStrokes(at q: CGPoint) {
+        let rr = brushR / Double(zoom)
+        let before = strokes.count
+        strokes.removeAll { st in
+            let reach = (st.r + rr) * Double(bounds.width)
+            func near(_ a: CGPoint) -> Bool { Double(hypot((a.x - q.x) * bounds.width, (a.y - q.y) * bounds.height)) <= reach }
+            for i in 0..<st.pts.count {
+                if near(st.pts[i]) { return true }
+                if i > 0, near(CGPoint(x: (st.pts[i].x + st.pts[i - 1].x) / 2, y: (st.pts[i].y + st.pts[i - 1].y) / 2)) { return true }
+            }
+            return false
+        }
+        if strokes.count != before { needsDisplay = true }
+    }
+    private func clampPan() {
+        ox = min(0, max(bounds.width * (1 - zoom), ox)); oy = min(0, max(bounds.height * (1 - zoom), oy))
+    }
+    private func setZoom(_ z: CGFloat, at p: NSPoint) {
+        let nz = min(6, max(1, z))
+        guard abs(nz - zoom) > 0.0005 else { return }
+        let ix = (p.x - ox) / zoom, iy = (p.y - oy) / zoom        // точка кадра под курсором остаётся на месте
+        zoom = nz
+        ox = p.x - ix * zoom; oy = p.y - iy * zoom
+        clampPan(); needsDisplay = true
+    }
+    override func setFrameSize(_ newSize: NSSize) {
+        let ow = frame.width, oh = frame.height
+        super.setFrameSize(newSize)
+        if ow > 1, oh > 1, zoom > 1 { ox *= newSize.width / ow; oy *= newSize.height / oh }
+        clampPan(); needsDisplay = true
+    }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for a in trackingAreas { removeTrackingArea(a) }
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+    }
+    override func mouseMoved(with e: NSEvent) { hover = convert(e.locationInWindow, from: nil); if tool != 0 { needsDisplay = true } }
+    override func mouseExited(with e: NSEvent) { hover = nil; needsDisplay = true }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: (tool == 0 || tool == 5) ? .arrow : .crosshair) }
+    override func magnify(with e: NSEvent) { setZoom(zoom * (1 + e.magnification), at: convert(e.locationInWindow, from: nil)) }
+    override func smartMagnify(with e: NSEvent) { setZoom(zoom > 1.01 ? 1 : 3, at: convert(e.locationInWindow, from: nil)) }
+    override func scrollWheel(with e: NSEvent) {
+        if e.modifierFlags.contains(.option) { setZoom(zoom * (1 + e.scrollingDeltaY * 0.02), at: convert(e.locationInWindow, from: nil)); return }
+        guard zoom > 1 else { super.scrollWheel(with: e); return }
+        ox += e.scrollingDeltaX; oy += e.scrollingDeltaY
+        clampPan(); needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        NSBezierPath(rect: bounds).addClip()
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        let tf = NSAffineTransform(); tf.translateX(by: ox, yBy: oy); tf.scale(by: zoom); tf.concat()
+        let z = zoom
         image.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
         if let r = rect {
             let rr = NSRect(x: r.minX * bounds.width, y: r.minY * bounds.height, width: r.width * bounds.width, height: r.height * bounds.height)
             NSColor.systemYellow.withAlphaComponent(0.12).setFill(); rr.fill()
-            let p = NSBezierPath(rect: rr); p.lineWidth = 2; p.setLineDash([6, 4], count: 2, phase: 0)
+            let p = NSBezierPath(rect: rr); p.lineWidth = 2 / z; p.setLineDash([6 / z, 4 / z], count: 2, phase: 0)
             NSColor.systemYellow.setStroke(); p.stroke()
         }
-        if let pt = point {
+        for st in strokes where !st.pts.isEmpty {
+            let path = NSBezierPath()
+            path.lineWidth = max(3 / z, CGFloat(st.r) * bounds.width * 2)
+            path.lineCapStyle = .round; path.lineJoinStyle = .round
+            let pts = st.pts.map { NSPoint(x: $0.x * bounds.width, y: $0.y * bounds.height) }
+            path.move(to: pts[0])
+            if pts.count == 1 { path.line(to: pts[0]) } else { for q in pts.dropFirst() { path.line(to: q) } }
+            (st.erase ? NSColor.systemOrange : (st.plus ? NSColor.systemGreen : NSColor.systemRed)).withAlphaComponent(0.5).setStroke()
+            path.stroke()
+        }
+        if let k = shapeKind, let sr = shapeRect {
+            let rr = CGRect(x: sr.minX * bounds.width, y: sr.minY * bounds.height, width: sr.width * bounds.width, height: sr.height * bounds.height)
+            let cg = NSGraphicsContext.current!.cgContext
+            cg.addPath(MShapes.path(k, rr)); cg.setFillColor(NSColor.systemCyan.withAlphaComponent(0.22).cgColor); cg.fillPath()
+            cg.addPath(MShapes.path(k, rr)); cg.setStrokeColor(NSColor.systemCyan.cgColor); cg.setLineWidth(2 / z); cg.strokePath()
+            if tool == 5 {
+                for c in [CGPoint(x: rr.minX, y: rr.minY), CGPoint(x: rr.maxX, y: rr.minY), CGPoint(x: rr.minX, y: rr.maxY), CGPoint(x: rr.maxX, y: rr.maxY)] {
+                    let h = CGRect(x: c.x - 5 / z, y: c.y - 5 / z, width: 10 / z, height: 10 / z)
+                    cg.setFillColor(NSColor.white.cgColor); cg.fill(h); cg.setStrokeColor(NSColor.systemCyan.cgColor); cg.setLineWidth(1.5 / z); cg.stroke(h)
+                }
+            }
+        }
+        if let pt = point, tool == 0 {
             let c = NSPoint(x: pt.x * bounds.width, y: pt.y * bounds.height)
-            let o = NSBezierPath(ovalIn: NSRect(x: c.x - 9, y: c.y - 9, width: 18, height: 18)); o.lineWidth = 3
+            let o = NSBezierPath(ovalIn: NSRect(x: c.x - 9 / z, y: c.y - 9 / z, width: 18 / z, height: 18 / z)); o.lineWidth = 3 / z
             NSColor.white.setStroke(); o.stroke()
-            let i = NSBezierPath(ovalIn: NSRect(x: c.x - 9, y: c.y - 9, width: 18, height: 18)); i.lineWidth = 1.2
+            let i = NSBezierPath(ovalIn: NSRect(x: c.x - 9 / z, y: c.y - 9 / z, width: 18 / z, height: 18 / z)); i.lineWidth = 1.2 / z
             NSColor.systemGreen.setStroke(); i.stroke()
+        }
+        if tool != 0, tool != 5, let hp = hover {                                  // кружок кисти под курсором: видно, что кисть включена и какого она размера
+            let c = NSPoint(x: (hp.x - ox) / z, y: (hp.y - oy) / z), r = CGFloat(brushR) * bounds.width / z
+            let o = NSBezierPath(ovalIn: NSRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)); o.lineWidth = 1.5 / z
+            (tool == 1 ? NSColor.systemGreen : (tool == 3 ? NSColor.systemOrange : (tool == 4 ? NSColor.labelColor : NSColor.systemRed))).setStroke(); o.stroke()
         }
     }
 
-    override func mouseDown(with e: NSEvent) { start = convert(e.locationInWindow, from: nil); dragged = false }
+    override func mouseDown(with e: NSEvent) {
+        start = convert(e.locationInWindow, from: nil); dragged = false; hover = start
+        if tool == 5 {
+            let q = norm(start!)
+            shapeMode = 0
+            if let sr = shapeRect, shapeKind != nil {
+                let tol = 12 / zoom
+                let corners = [CGPoint(x: sr.minX, y: sr.minY), CGPoint(x: sr.maxX, y: sr.minY), CGPoint(x: sr.minX, y: sr.maxY), CGPoint(x: sr.maxX, y: sr.maxY)]
+                for (i, c) in corners.enumerated() where hypot((c.x - q.x) * bounds.width, (c.y - q.y) * bounds.height) < tol {
+                    shapeMode = 2; shapeFixed = corners[3 - i]
+                }
+                if shapeMode == 0, sr.contains(q) { shapeMode = 1; shapeGrab = CGPoint(x: q.x - sr.minX, y: q.y - sr.minY) }
+            }
+            if shapeMode == 0, shapeKind != nil { shapeMode = 2; shapeFixed = q; shapeRect = CGRect(x: q.x, y: q.y, width: 0.001, height: 0.001) }
+        }
+        else if tool == 4 { removeStrokes(at: norm(start!)); needsDisplay = true }
+        else if tool != 0 { strokes.append(MStroke(pts: [norm(start!)], r: brushR / Double(zoom), plus: tool == 1, erase: tool == 3)); needsDisplay = true }
+    }
     override func mouseDragged(with e: NSEvent) {
         guard let s = start else { return }
+        if tool == 5 {
+            let q = norm(convert(e.locationInWindow, from: nil))
+            if shapeMode == 1, let sr = shapeRect {
+                shapeRect = CGRect(x: min(1 - 0.01, max(-0.5, q.x - shapeGrab.x)), y: min(1 - 0.01, max(-0.5, q.y - shapeGrab.y)), width: sr.width, height: sr.height)
+                shapeChanged = true
+            } else if shapeMode == 2 {
+                shapeRect = CGRect(x: min(q.x, shapeFixed.x), y: min(q.y, shapeFixed.y), width: max(0.02, abs(q.x - shapeFixed.x)), height: max(0.02, abs(q.y - shapeFixed.y)))
+                shapeChanged = true
+            }
+            needsDisplay = true
+            return
+        }
+        if tool != 0 {
+            hover = convert(e.locationInWindow, from: nil); needsDisplay = true
+            let q = norm(hover!)
+            if tool == 4 { removeStrokes(at: q); return }
+            if var last = strokes.last, let lp = last.pts.last, hypot(q.x - lp.x, q.y - lp.y) > 0.004 / zoom {
+                last.pts.append(q); strokes[strokes.count - 1] = last; needsDisplay = true
+            }
+            return
+        }
         let p = convert(e.locationInWindow, from: nil)
         if hypot(p.x - s.x, p.y - s.y) > 5 { dragged = true }
         if dragged {
@@ -317,11 +716,63 @@ final class MMaskPickView: NSView {
         }
     }
     override func mouseUp(with e: NSEvent) {
+        if tool != 0 { start = nil; shapeMode = 0; return }
         if !dragged { point = norm(convert(e.locationInWindow, from: nil)) }
         else if let r = rect, r.width < 0.03 || r.height < 0.03 { rect = nil }
         start = nil
         needsDisplay = true
     }
+}
+
+/// Ползунок размера кисти: своя отрисовка и своя обработка мыши (щелчок ставит значение, протяжка двигает в обе стороны)
+final class MBrushSlider: NSView {
+    var minV = 0.01, maxV = 0.12
+    var value = 0.035 { didSet { needsDisplay = true } }
+    var onChange: ((Double) -> Void)?
+    override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    private let knobR: CGFloat = 8
+    private func knobX(_ v: Double) -> CGFloat {
+        knobR + CGFloat((v - minV) / (maxV - minV)) * max(1, bounds.width - 2 * knobR)
+    }
+    private func set(from p: NSPoint) {
+        let t = min(1, max(0, Double((p.x - knobR) / max(1, bounds.width - 2 * knobR))))
+        value = minV + t * (maxV - minV)
+        onChange?(value)
+    }
+    override func mouseDown(with e: NSEvent) { set(from: convert(e.locationInWindow, from: nil)) }
+    override func mouseDragged(with e: NSEvent) { set(from: convert(e.locationInWindow, from: nil)) }
+    override func draw(_ dirtyRect: NSRect) {
+        let cy = bounds.midY, kx = knobX(value)
+        NSColor.tertiaryLabelColor.withAlphaComponent(0.45).setFill()
+        NSBezierPath(roundedRect: NSRect(x: 2, y: cy - 2, width: bounds.width - 4, height: 4), xRadius: 2, yRadius: 2).fill()
+        NSColor.controlAccentColor.setFill()
+        NSBezierPath(roundedRect: NSRect(x: 2, y: cy - 2, width: max(0, kx - 2), height: 4), xRadius: 2, yRadius: 2).fill()
+        let knob = NSBezierPath(ovalIn: NSRect(x: kx - knobR, y: cy - knobR, width: knobR * 2, height: knobR * 2))
+        NSGraphicsContext.saveGraphicsState()
+        let sh = NSShadow()
+        sh.shadowColor = NSColor.black.withAlphaComponent(0.3); sh.shadowBlurRadius = 2; sh.shadowOffset = NSSize(width: 0, height: -1)
+        sh.set()
+        NSColor.white.setFill(); knob.fill()
+        NSGraphicsContext.restoreGraphicsState()
+        NSColor.black.withAlphaComponent(0.18).setStroke(); knob.lineWidth = 0.5; knob.stroke()
+    }
+}
+
+/// Содержимое окна маски: кадр занимает всё свободное место, блок кнопок остаётся своего размера
+final class MMaskPanelBox: NSView {
+    var relayout: ((NSRect) -> Void)?
+    override func resizeSubviews(withOldSize oldSize: NSSize) {
+        super.resizeSubviews(withOldSize: oldSize)
+        relayout?(bounds)
+    }
+}
+
+/// Закрытие окна крестиком = «Отмена»
+final class MMaskWinDelegate: NSObject, NSWindowDelegate {
+    let onClose: () -> Void
+    init(_ f: @escaping () -> Void) { onClose = f }
+    func windowWillClose(_ notification: Notification) { onClose() }
 }
 
 /// Кнопка с замыканием (цель для NSButton)
@@ -342,17 +793,30 @@ extension MontageModel {
         if c.outPoint - c.inPoint > 180 { message = T("Маска делается для клипов до 3 минут — разрежьте клип"); return }
         let t = playhead
         let u = (t > c.start && t < c.end) ? t - c.start : c.duration / 2
+        // маска уже есть: окно открывается на кадре под маркером, объект и кисти остаются как были, дочищать можно «Стереть»
+        let editing = c.amask?.savedTime != nil
+        let oldAnchor = c.amask?.savedTime ?? 0
+        let carriedBrush = editing ? (c.amask?.strokes.filter { !$0.erase } ?? []) : []
+        let carriedPick = editing ? c.amask?.pickPt : nil
         let src = c.srcTime(at: u)
         guard let img = Self.rawFrame(c, at: c.start + u, ffmpeg: tools.ffmpeg, width: 720) else { message = T("Не удалось прочитать кадры клипа"); return }
         let asp = max(0.2, img.size.width / max(1, img.size.height))
         let vw = min(560, 340 * asp), vh = vw / asp
         let pickView = MMaskPickView(image: img, size: NSSize(width: vw, height: vh))
-        let box = NSView(frame: NSRect(x: 0, y: 0, width: 560, height: vh + 78))
-        pickView.frame.origin = NSPoint(x: (560 - vw) / 2, y: 78)
+        if let am = c.amask, editing {
+            pickView.strokes = am.strokes.filter { $0.erase }
+            if let a = am.areaRect, a.count == 4 { pickView.rect = CGRect(x: a[0], y: a[1], width: a[2], height: a[3]) }
+            pickView.tool = 3
+            pickView.shapeKind = am.shapeKind
+            if let a = am.shapeRect, a.count == 4 { pickView.shapeRect = CGRect(x: a[0], y: a[1], width: a[2], height: a[3]) }
+        }
+        pickView.toolTip = T("Щипок — масштаб, прокрутка двумя пальцами — сдвиг, двойное касание — приблизить")
         pickView.autoresizingMask = []
-        let hint = NSTextField(wrappingLabelWithString: T("Щёлкните по человеку или предмету, который нужно выделить. Протяните рамку, чтобы ограничить область. Ничего не выбрано — маска по всем найденным."))
+        let ctlH: CGFloat = 240, topY: CGFloat = ctlH + 16
+        let cw: CGFloat = 720, ch = topY + 14 + vh
+        let hint = NSTextField(wrappingLabelWithString: editing ? T("Маска уже построена: объект и кисти сохранены. Здесь её можно дочистить руками. «Стереть» вырезает закрашенное из маски на всём клипе, людей в этой зоне не трогает (камера должна стоять) — найдите кадр под маркером, где видно лишнее. «Ластик» убирает мазки. Чтобы выбрать объект заново, удалите маску и создайте её снова. Приблизить кадр — щипок. «Фигура» — вырез по овалу, звезде и другим формам: он повторяет движение маски, даже если стоит в стороне; в кадре остаётся только то, что внутри фигуры (инверсия — наоборот).") : T("Щёлкните по человеку или предмету, который нужно выделить. Или возьмите кисть: зелёной закрасьте тех, кто нужен (можно нескольких), красной — тех, кто не нужен. Протяните рамку, чтобы ограничить область. Ничего не выбрано — маска по всем найденным. Для точности приблизьте кадр щипком (⌥ + прокрутка на мыши), сдвиг — двумя пальцами; кисть при этом становится тоньше. «Стереть» вырезает закрашенное из маски на всём клипе, людей в этой зоне не трогает: так убирают лишнее внутри объекта, например экран рядом с человеком (камера должна стоять). «Фигура»: овал, звезда, сердце и другие — вырез повторяет движение маски, даже если фигура стоит в стороне; в кадре остаётся только то, что внутри фигуры (инверсия — наоборот)."))
         hint.font = .systemFont(ofSize: 11); hint.textColor = .secondaryLabelColor
-        hint.frame = NSRect(x: 0, y: 40, width: 560, height: 34)
+        hint.frame = NSRect(x: 0, y: 108, width: 680, height: 88)
         let l = NSTextField(labelWithString: T("Искать"))
         l.frame = NSRect(x: 0, y: 10, width: 56, height: 20)
         let pop = NSPopUpButton(frame: NSRect(x: 58, y: 6, width: 190, height: 26), pullsDown: false)
@@ -362,25 +826,101 @@ extension MontageModel {
         b1.frame = NSRect(x: 262, y: 6, width: 140, height: 26); b1.bezelStyle = .rounded
         let b2 = NSButton(title: T("Сбросить область"), target: nil, action: nil)
         b2.frame = NSRect(x: 408, y: 6, width: 150, height: 26); b2.bezelStyle = .rounded
+        let segTools = editing ? [3, 4, 5] : [0, 1, 2, 3, 4, 5]
+        let segLabels = editing ? [T("Стереть"), T("Ластик"), T("Фигура")] : [T("Щелчок и рамка"), T("Кисть +"), T("Кисть −"), T("Стереть"), T("Ластик"), T("Фигура")]
+        let seg = NSSegmentedControl(labels: segLabels, trackingMode: .selectOne, target: nil, action: nil)
+        seg.selectedSegment = 0
+        seg.selectedSegmentBezelColor = .controlAccentColor        // выбранный инструмент хорошо виден
+        seg.frame = NSRect(x: 0, y: 42, width: editing ? 230 : 400, height: 24)
+        seg.toolTip = T("Ластик убирает отдельные мазки: проведите по ним")
+        let sl = NSTextField(labelWithString: T("Размер"))
+        sl.frame = NSRect(x: 0, y: 78, width: 46, height: 20)
+        let slider = MBrushSlider(frame: NSRect(x: 48, y: 77, width: 110, height: 22))
+        let b3 = NSButton(title: T("Сбросить мазки"), target: nil, action: nil)
+        b3.frame = NSRect(x: 166, y: 74, width: 130, height: 26); b3.bezelStyle = .rounded
+        let r3 = Reset { pickView.strokes = []; pickView.needsDisplay = true }
+        let shapePop = NSPopUpButton(frame: NSRect(x: seg.frame.maxX + 6, y: 41, width: 130, height: 26), pullsDown: false)
+        shapePop.addItems(withTitles: [T("Без фигуры")] + MShapes.names.map { T($0) })
+        shapePop.selectItem(at: (pickView.shapeKind ?? -1) + 1)
+        let setShape: (Int) -> Void = { k in
+            pickView.shapeKind = k
+            if pickView.shapeRect == nil { pickView.shapeRect = CGRect(x: 0.3, y: 0.25, width: 0.4, height: 0.5) }
+            pickView.shapeChanged = true
+            shapePop.selectItem(at: k + 1)
+            pickView.needsDisplay = true
+        }
+        let rPop = Reset {
+            let i = shapePop.indexOfSelectedItem
+            if i <= 0 { pickView.shapeKind = nil; pickView.shapeRect = nil; pickView.shapeChanged = true; pickView.needsDisplay = true }
+            else { setShape(i - 1); seg.selectedSegment = segTools.count - 1; pickView.tool = 5 }
+        }
+        shapePop.target = rPop; shapePop.action = #selector(Reset.go)
+        let rSeg = Reset {
+            pickView.tool = segTools[max(0, seg.selectedSegment)]
+            if pickView.tool == 5, pickView.shapeKind == nil { setShape(0) }
+        }
+        seg.target = rSeg; seg.action = #selector(Reset.go)
+        slider.onChange = { v in pickView.brushR = v; pickView.needsDisplay = true }
+        b3.target = r3; b3.action = #selector(Reset.go)
         let r1 = Reset { pickView.point = nil; pickView.needsDisplay = true }
         let r2 = Reset { pickView.rect = nil; pickView.needsDisplay = true }
         b1.target = r1; b1.action = #selector(Reset.go)
         b2.target = r2; b2.action = #selector(Reset.go)
-        [pickView, hint, l, pop, b1, b2].forEach { box.addSubview($0) }
-        let alert = NSAlert()
-        alert.messageText = T("Маска по человеку и предмету")
-        alert.informativeText = ""
-        alert.accessoryView = box
-        alert.addButton(withTitle: T("Сделать маску"))
-        alert.addButton(withTitle: T("Отмена"))
-        let ok = alert.runModal() == .alertFirstButtonReturn
-        withExtendedLifetime([r1, r2]) {}
+        // блок кнопок и ползунков фиксированного размера, внизу по центру; при растягивании окна растёт только кадр
+        let ctl = NSView(frame: NSRect(x: (cw - 680) / 2, y: 8, width: 680, height: ctlH))
+        ctl.autoresizingMask = [.minXMargin, .maxXMargin]
+        let ctlItems: [NSView] = (editing ? [hint, seg, sl, slider, b3, l, pop, b2] : [hint, seg, sl, slider, b3, l, pop, b1, b2]) + [shapePop]
+        ctlItems.forEach { $0.frame.origin.y += 40; ctl.addSubview($0) }
+        var ok = false
+        let okR = Reset { ok = true; NSApp.stopModal() }
+        let cancelR = Reset { NSApp.stopModal() }
+        let okB = NSButton(title: T("Сделать маску"), target: okR, action: #selector(Reset.go))
+        okB.frame = NSRect(x: 550, y: 4, width: 130, height: 30); okB.bezelStyle = .rounded; okB.keyEquivalent = "\r"
+        let cancelB = NSButton(title: T("Отмена"), target: cancelR, action: #selector(Reset.go))
+        cancelB.frame = NSRect(x: 450, y: 4, width: 90, height: 30); cancelB.bezelStyle = .rounded; cancelB.keyEquivalent = "\u{1b}"
+        ctl.addSubview(okB); ctl.addSubview(cancelB)
+        let box = MMaskPanelBox(frame: NSRect(x: 0, y: 0, width: cw, height: ch))
+        box.addSubview(pickView); box.addSubview(ctl)
+        box.relayout = { b in
+            let aw = max(100, b.width - 24), ah = max(100, b.height - topY - 14)
+            let w = min(aw, ah * asp), h = w / asp
+            pickView.frame = NSRect(x: ((b.width - w) / 2).rounded(), y: topY + ((ah - h) / 2).rounded(), width: w.rounded(), height: h.rounded())
+        }
+        box.relayout?(box.bounds)
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: cw, height: ch), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        win.title = T("Маска по человеку и предмету")
+        win.isReleasedWhenClosed = false
+        win.contentView = box
+        win.contentMinSize = NSSize(width: cw, height: ch)         // можно только увеличивать
+        let del = MMaskWinDelegate { NSApp.stopModal() }
+        win.delegate = del
+        // окно помнит свой размер и место
+        let frameKey = "MaskWindowFrame"
+        if let str = UserDefaults.standard.string(forKey: frameKey) {
+            var r = NSRectFromString(str)
+            r.size.width = max(r.width, win.frame.width); r.size.height = max(r.height, win.frame.height)
+            if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(r) }) { win.setFrame(r, display: false) } else { win.center() }
+        } else { win.center() }
+        NSApp.runModal(for: win)
+        UserDefaults.standard.set(NSStringFromRect(win.frame), forKey: frameKey)
+        win.delegate = nil
+        win.orderOut(nil)
+        withExtendedLifetime([r1, r2, r3, rSeg, rPop, okR, cancelR, del]) {}
         guard ok else { return }
         let people = pop.indexOfSelectedItem == 1
+        let allStrokes = carriedBrush + pickView.strokes
+        let shapeT = (editing && !pickView.shapeChanged) ? (c.amask?.shapeTime ?? src) : src
+        let anchor = editing ? oldAnchor : src
+        let hasPlus = allStrokes.contains { !$0.erase }        // красные без зелёных = все найденные, кроме задетых
         let req = MMaskRequest(path: c.path, from: c.inPoint, to: c.outPoint, fps: min(30, max(12, project.fps)), people: people,
-                               pick: pickView.point.map { (x: Double($0.x), y: Double($0.y), time: src) }, area: pickView.rect,
-                               longSide: min(1920, max(960, max(project.width, project.height))))
+                               pick: hasPlus ? nil : (editing ? carriedPick.flatMap { $0.count == 2 ? (x: $0[0], y: $0[1], time: anchor) : nil } : pickView.point.map { (x: Double($0.x), y: Double($0.y), time: anchor) }), area: pickView.rect,
+                               longSide: min(1920, max(960, max(project.width, project.height))),
+                               strokes: allStrokes, strokeTime: anchor,
+                               shapeKind: pickView.shapeRect == nil ? nil : pickView.shapeKind, shapeRect: pickView.shapeKind == nil ? nil : pickView.shapeRect,
+                               shapeTime: shapeT)
         let id = c.id, old = c.amask
+        let keepStrokes = allStrokes, keepPt = editing ? carriedPick : pickView.point.map { [Double($0.x), Double($0.y)] }
+        let keepRect = pickView.rect.map { [Double($0.minX), Double($0.minY), Double($0.width), Double($0.height)] }
         busyText = T("Ищу человека и предметы в кадрах…")
         busyProgress = 0
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -390,7 +930,9 @@ extension MontageModel {
                 self.busyText = nil
                 self.busyProgress = nil
                 guard var m = r.mask else { self.message = r.error ?? T("Маска не получилась"); return }
-                if let o = old { m.mode = o.mode; m.amount = o.amount; m.grow = o.grow; m.feather = o.feather; m.invert = o.invert }
+                m.strokes = keepStrokes; if let sk = req.shapeKind, let sr = req.shapeRect { m.shapeKind = sk; m.shapeRect = [Double(sr.minX), Double(sr.minY), Double(sr.width), Double(sr.height)]; m.shapeTime = req.shapeTime }
+                m.savedTime = anchor; m.pickPt = keepPt; m.areaRect = keepRect
+                if let o = old { m.mode = o.mode; m.amount = o.amount; m.grow = o.grow; m.feather = o.feather; m.invert = o.invert; m.cExp = o.cExp; m.cSat = o.cSat; m.cWarm = o.cWarm }
                 self.editClip(id) { $0.amask = m }
             }
         }

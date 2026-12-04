@@ -105,7 +105,7 @@ extension MontageModel {
         var sub = MProject()
         sub.width = project.width; sub.height = project.height; sub.fps = project.fps
         sub.vTracks = project.vTracks; sub.aTracks = project.aTracks
-        sub.muteTracks = project.muteTracks; sub.soloTracks = project.soloTracks; sub.hideTracks = project.hideTracks
+        sub.muteTracks = project.muteTracks; sub.soloTracks = project.soloTracks; sub.hideTracks = project.hideTracks; sub.soloVideoTracks = project.soloVideoTracks
         sub.duckOn = project.duckOn; sub.duckTracks = project.duckTracks
         sub.duckDepth = project.duckDepth; sub.duckAttack = project.duckAttack; sub.duckRelease = project.duckRelease
         // клип, заезжающий переходом на клип снаружи, теряет переход (переход потом ставится на сам составной клип)

@@ -363,7 +363,7 @@ struct MGradeView: View {
         return HStack(spacing: 8) {
             Text(name).frame(width: 110, alignment: .trailing).foregroundColor(.secondary).font(.callout)
             Slider(value: b, in: range)
-            Text(text).monospacedDigit().font(.caption).frame(width: 60, alignment: .trailing)
+            Text(text).mNum(10.5).frame(width: 60, alignment: .trailing)
             Button { b.wrappedValue = def } label: { Image(systemName: "arrow.counterclockwise") }
                 .buttonStyle(.plain).foregroundColor(.secondary).help(T("Сбросить"))
         }
@@ -686,7 +686,7 @@ struct MSecondaryTab: View {
         return HStack(spacing: 8) {
             Text(title).frame(width: 110, alignment: .trailing).foregroundColor(.secondary).font(.callout)
             Slider(value: b, in: range)
-            Text(fmt(b.wrappedValue)).monospacedDigit().font(.caption).frame(width: 60, alignment: .trailing)
+            Text(fmt(b.wrappedValue)).mNum(10.5).frame(width: 60, alignment: .trailing)
             Button { b.wrappedValue = def } label: { Image(systemName: "arrow.counterclockwise") }
                 .buttonStyle(.plain).foregroundColor(.secondary).help(T("Сбросить"))
         }

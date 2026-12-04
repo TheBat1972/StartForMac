@@ -1,0 +1,145 @@
+import SwiftUI
+import AppKit
+
+/// Действия с файлом библиотеки — одни и те же в списке и в значках: двойной щелчок кладёт на дорожку, щелчок выбирает
+/// (⇧ и ⌘ добавляют к выбору), перетаскивание на стол, меню правой кнопки
+struct MediaActions: ViewModifier {
+    @ObservedObject var m: MontageModel
+    let x: MMedia
+
+    func body(content: Content) -> some View {
+        content
+                            .id(x.id)
+                            .contentShape(Rectangle())
+                            .onTapGesture(count: 2) { m.add(x, track: nil, at: nil) }
+                            .onTapGesture {
+                                let f = NSEvent.modifierFlags
+                                m.mediaClick(x, additive: f.contains(.shift) || f.contains(.command))
+                            }
+                            .onDrag { NSItemProvider(object: x.id.uuidString as NSString) }
+                            .contextMenu {
+                              if m.mediaMulti.count > 1 && m.mediaMulti.contains(x.id) {
+                                Button(String(format: T("Убрать выбранные из библиотеки (%d)"), m.mediaMulti.count)) { m.removeMedia(m.mediaMulti) }
+                              } else {
+                                Button(T("Добавить на дорожку по месту указателя")) { m.add(x, track: nil, at: nil) }
+                                Divider()
+                                ForEach(MTracks.order, id: \.self) { t in
+                                    Button(T("Добавить на") + " " + MTracks.name(t)) { m.add(x, track: t, at: nil) }
+                                }
+                                Divider()
+                                Menu(T("Переместить в папку")) {
+                                    Button(T("Вне папок")) { m.moveMedia(x.id, to: nil) }.disabled(x.folder == nil)
+                                    if !m.folders.isEmpty { Divider() }
+                                    ForEach(m.folders) { f in
+                                        Button(f.name) { m.moveMedia(x.id, to: f.id) }.disabled(x.folder == f.id)
+                                    }
+                                    Divider()
+                                    Button(T("Новая папка…")) {
+                                        if let n = askMontageName(T("Новая папка"), initial: "") { m.moveMedia(x.id, to: m.addFolder(named: n)) }
+                                    }
+                                }
+                                Button(T("Свойства файла…")) { m.propsMedia = x.id }
+                                Button(T("Заметки и закладки…")) { m.notesMedia = x.id }
+                                Button(T("Найти файл…")) { m.relinkAsk(x.path) }
+                                Button(T("Убрать из библиотеки")) { m.removeMedia(x.id) }
+                              }
+                            }
+    }
+}
+
+/// Файл библиотеки значком: превью-кадр, длительность, закладки, название; выбранный обведён акцентом, под указателем подсвечен
+struct MediaTile: View {
+    @ObservedObject var m: MontageModel
+    let x: MMedia
+    @ObservedObject private var th = MontageThumbs.shared
+    @State private var hover = false
+
+    private var selected: Bool { m.mediaSel == x.id || m.mediaMulti.contains(x.id) }
+    private var missing: Bool { m.missingPaths.contains(x.path) }
+    private var tint: MTint { x.isImage ? .orange : (x.hasVideo ? .blue : .green) }
+    private var symbol: String { x.isImage ? "photo" : (x.hasVideo ? "film" : "waveform") }
+
+    @ViewBuilder
+    private var posterContent: some View {
+        if missing {
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 20, weight: .medium)).foregroundColor(.red)
+        } else if let im = th.poster(x.path), x.hasVideo || x.isImage {
+            Image(nsImage: im).resizable().scaledToFit()
+        } else {
+            Image(systemName: symbol).font(.system(size: 22, weight: .medium)).foregroundColor(.white.opacity(0.92))
+        }
+    }
+
+    private var posterBackground: some View {
+        Group {
+            if !x.isImage && !x.hasVideo {
+                LinearGradient(colors: [tint.color, tint.color.opacity(0.65)], startPoint: .top, endPoint: .bottom)
+            } else {
+                LinearGradient(colors: [Color.black.opacity(0.80), Color.black.opacity(0.92)], startPoint: .top, endPoint: .bottom)
+            }
+        }
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        VStack(alignment: .leading, spacing: 5) {
+            posterBackground.aspectRatio(16.0 / 9.0, contentMode: .fit)
+                .overlay(posterContent)
+                .overlay(alignment: .bottomTrailing) {
+                    if !x.isImage && x.probed && !missing {
+                        Text(mtTime(x.duration)).mNum(10, weight: .semibold).foregroundColor(.white)
+                            .padding(.horizontal, 5).padding(.vertical, 1.5)
+                            .background(Capsule().fill(Color.black.opacity(0.62)))
+                            .padding(4)
+                    }
+                }
+                .overlay(alignment: .topLeading) {
+                    if x.hasNotes {
+                        Button { m.notesMedia = x.id } label: {
+                            HStack(spacing: 2) {
+                                Image(systemName: "bookmark.fill")
+                                if let n = x.marks?.count, n > 0 { Text("\(n)").mNum(9.5, weight: .semibold) }
+                            }
+                            .font(.system(size: 9.5, weight: .semibold)).foregroundColor(.white)
+                            .padding(.horizontal, 5).padding(.vertical, 2)
+                            .background(Capsule().fill(Color.orange.opacity(0.92)))
+                        }
+                        .buttonStyle(.plain).padding(4).help(MediaBin.notesHelp(x))
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if hover && !missing && (!x.isImage || x.probed) {
+                        Button { m.propsMedia = x.id } label: {
+                            Image(systemName: "info").font(.system(size: 9, weight: .semibold)).foregroundColor(.white)
+                                .frame(width: 18, height: 18)
+                                .background(Circle().fill(Color.black.opacity(0.55)))
+                                .overlay(Circle().strokeBorder(Color.white.opacity(0.25), lineWidth: 0.6))
+                        }
+                        .buttonStyle(.plain).padding(4)
+                        .help(T("Свойства файла: кодек, размер кадра, частота кадров, звук"))
+                        .transition(.opacity)
+                    }
+                }
+                .clipShape(shape)
+                .overlay(shape.strokeBorder(selected ? Color.accentColor : MTheme.hairlineStrong, lineWidth: selected ? 2 : 0.75))
+                .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.22), .clear], startPoint: .top, endPoint: .center), lineWidth: 0.75).padding(0.75).allowsHitTesting(false))
+                .shadow(color: MTheme.shadow, radius: 2, x: 0, y: 1)
+            Text(x.name).font(.system(size: 11, weight: selected ? .semibold : .medium))
+                .lineLimit(2).truncationMode(.middle).multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if missing {
+                HStack(spacing: 4) {
+                    Text(T("файл не найден")).font(.system(size: 10)).foregroundColor(.red)
+                    Button(T("Указать…")) { m.relinkAsk(x.path) }.buttonStyle(MButtonStyle()).controlSize(.small)
+                }
+            }
+        }
+        .padding(5)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(selected ? Color.accentColor.opacity(0.16) : (hover ? Color.primary.opacity(0.06) : Color.clear)))
+        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
+        .onAppear { th.ensureMedia(x) }
+        .onChange(of: x.probed) { _ in th.ensureMedia(x) }
+        .modifier(MediaActions(m: m, x: x))
+    }
+}

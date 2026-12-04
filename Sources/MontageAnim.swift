@@ -31,6 +31,30 @@ extension MontageModel {
         c.keys = ks
     }
 
+    /// Рамка вокруг всего пути (линии и точек ключей), пиксели кадра
+    func pathBounds(_ c: MClip) -> CGRect? {
+        let pts = pathSamples(c) + (c.keys ?? []).map { keyCenter(c, $0) }
+        guard pts.count >= 2, let x0 = pts.map({ $0.x }).min(), let x1 = pts.map({ $0.x }).max(),
+              let y0 = pts.map({ $0.y }).min(), let y1 = pts.map({ $0.y }).max() else { return nil }
+        return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+    }
+
+    /// Растянуть или сжать путь вокруг точки anchor: двигаются только центры ключей, размер клипа в каждом ключе прежний
+    func scalePathKeys(_ c: inout MClip, sx: Double, sy: Double, anchor: CGPoint) {
+        guard let ks = c.keys else { return }
+        for k in ks {
+            let p = keyCenter(c, k)
+            setKeyCenter(&c, key: k.id, to: CGPoint(x: Double(anchor.x) + (Double(p.x) - Double(anchor.x)) * sx,
+                                                    y: Double(anchor.y) + (Double(p.y) - Double(anchor.y)) * sy))
+        }
+    }
+
+    /// «Размах» на уже стоящем пути: путь растягивается в f раз вокруг своего центра
+    func scalePath(_ id: UUID, by f: Double) {
+        guard let c = clip(id), !isLocked(c), c.hasMotion, f > 0, abs(f - 1) > 0.0001, let b = pathBounds(c) else { return }
+        edit(id) { cc in scalePathKeys(&cc, sx: f, sy: f, anchor: CGPoint(x: b.midX, y: b.midY)) }
+    }
+
     /// Путь центра клипа по всей анимации (точки в пикселях кадра)
     func pathSamples(_ c: MClip, count: Int = 160) -> [CGPoint] {
         guard let ks0 = c.keys, ks0.count >= 2 else { return [] }
@@ -63,12 +87,36 @@ struct MPathEditor: View {
     @ObservedObject var m: MontageModel
     let id: UUID
     @State private var live: (UUID, CGPoint)?
+    @State private var pscale: (sx: Double, sy: Double, anchor: CGPoint)?     // пока тянут квадратик рамки пути
     private let space = "mpe"
 
     private func liveClip(_ c: MClip) -> MClip {
         var c = c
         if let l = live { m.setKeyCenter(&c, key: l.0, to: l.1) }
+        if let p = pscale { m.scalePathKeys(&c, sx: p.sx, sy: p.sy, anchor: p.anchor) }
         return c
+    }
+
+    /// Квадратик рамки пути: растягивает путь от противоположной стороны (угол — по обеим осям, ⇧ — равномерно)
+    private func pathHandle(_ b: CGRect, hx: CGFloat, hy: CGFloat, s: CGFloat, ox: CGFloat, oy: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 1, coordinateSpace: .named(space))
+            .onChanged { v in
+                let p = CGPoint(x: (v.location.x - ox) / s, y: (v.location.y - oy) / s)
+                let ax = hx == 0 ? b.maxX : (hx == 1 ? b.minX : b.midX), ay = hy == 0 ? b.maxY : (hy == 1 ? b.minY : b.midY)
+                let ex = hx == 0 ? b.minX : b.maxX, ey = hy == 0 ? b.minY : b.maxY
+                var sx = (hx == 0.5 || abs(ex - ax) < 2) ? 1.0 : Double((p.x - ax) / (ex - ax))
+                var sy = (hy == 0.5 || abs(ey - ay) < 2) ? 1.0 : Double((p.y - ay) / (ey - ay))
+                sx = min(20, max(0.02, sx)); sy = min(20, max(0.02, sy))
+                if NSEvent.modifierFlags.contains(.shift), hx != 0.5, hy != 0.5 { let u = max(sx, sy); sx = u; sy = u }
+                pscale = (sx, sy, CGPoint(x: ax, y: ay))
+            }
+            .onEnded { _ in
+                if let p = pscale {
+                    m.checkpoint()
+                    m.edit(id) { cc in m.scalePathKeys(&cc, sx: p.sx, sy: p.sy, anchor: p.anchor) }
+                }
+                pscale = nil
+            }
     }
 
     var body: some View {
@@ -88,6 +136,23 @@ struct MPathEditor: View {
                     }
                     .stroke(Color.orange, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: [6, 4]))
                     .allowsHitTesting(false)
+                    // рамка всего пути: квадратики меняют размах пути, картинка своего размера не меняет
+                    if let b0 = m.pathBounds(c0), b0.width > 4 || b0.height > 4 {
+                        let rb = CGRect(x: ox + b0.minX * s, y: oy + b0.minY * s, width: b0.width * s, height: b0.height * s).insetBy(dx: -10, dy: -10)
+                        Rectangle().stroke(Color.orange.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                            .frame(width: rb.width, height: rb.height).offset(x: rb.minX, y: rb.minY)
+                            .allowsHitTesting(false)
+                        ForEach(0..<8, id: \.self) { i in
+                            let hx = [0, 0.5, 1, 1, 1, 0.5, 0, 0][i], hy = [0, 0, 0, 0.5, 1, 1, 1, 0.5][i]
+                            if (hx == 0.5 && b0.height <= 4) || (hy == 0.5 && b0.width <= 4) { EmptyView() } else {
+                                Rectangle().fill(Color.orange).overlay(Rectangle().stroke(Color.white, lineWidth: 1))
+                                    .frame(width: 9, height: 9)
+                                    .offset(x: rb.minX + rb.width * CGFloat(hx) - 4.5, y: rb.minY + rb.height * CGFloat(hy) - 4.5)
+                                    .gesture(pathHandle(b0, hx: CGFloat(hx), hy: CGFloat(hy), s: s, ox: ox, oy: oy))
+                                    .help(T("Размах пути: тяните, чтобы растянуть или сжать путь; размер картинки не меняется. ⇧ — равномерно"))
+                            }
+                        }
+                    }
                     ForEach(c.keys?.sorted { $0.t < $1.t } ?? []) { k in
                         let q = m.keyCenter(c, k)
                         Circle().fill(Color.white)
@@ -187,13 +252,13 @@ struct MAnimView: View {
             ForEach(Self.presets, id: \.0) { p in
                 Button { m.applyPath(p.0, turns: turns, amount: amp, from: from, to: to) } label: {
                     VStack(spacing: 2) { Image(systemName: p.2); Text(T(p.1)).font(.caption) }.frame(maxWidth: .infinity)
-                }.buttonStyle(.bordered)
+                }.buttonStyle(MButtonStyle())
             }
         }
-        HStack { Text(T("Размах")).frame(width: 90, alignment: .leading); Slider(value: $amp, in: 0.05...0.6); Text(pct(amp)).monospacedDigit().frame(width: 44, alignment: .trailing) }
-        HStack { Text(T("Оборотов")).frame(width: 90, alignment: .leading); Slider(value: $turns, in: 0.5...8, step: 0.5); Text(String(format: "%g", turns)).monospacedDigit().frame(width: 44, alignment: .trailing) }
-        HStack { Text(T("Начало")).frame(width: 90, alignment: .leading); Slider(value: $from, in: 0...0.9); Text(pct(from)).monospacedDigit().frame(width: 44, alignment: .trailing) }
-        HStack { Text(T("Конец")).frame(width: 90, alignment: .leading); Slider(value: $to, in: 0.1...1); Text(pct(to)).monospacedDigit().frame(width: 44, alignment: .trailing) }
+        HStack { Text(T("Размах")).frame(width: 90, alignment: .leading); Slider(value: $amp, in: 0.05...0.6); Text(pct(amp)).mNum(11).frame(width: 44, alignment: .trailing) }
+        HStack { Text(T("Оборотов")).frame(width: 90, alignment: .leading); Slider(value: $turns, in: 0.5...8, step: 0.5); Text(String(format: "%g", turns)).mNum(11).frame(width: 44, alignment: .trailing) }
+        HStack { Text(T("Начало")).frame(width: 90, alignment: .leading); Slider(value: $from, in: 0...0.9); Text(pct(from)).mNum(11).frame(width: 44, alignment: .trailing) }
+        HStack { Text(T("Конец")).frame(width: 90, alignment: .leading); Slider(value: $to, in: 0.1...1); Text(pct(to)).mNum(11).frame(width: 44, alignment: .trailing) }
         Text(T("Начало и конец — какая часть клипа движется по пути; до и после клип стоит на месте.")).font(.caption).foregroundColor(.secondary)
 
         }
@@ -227,9 +292,9 @@ struct MAnimView: View {
             }.menuStyle(.borderlessButton).fixedSize().disabled(ks.count < 2)
         }
         HStack {
-            Button { m.addKey(c.id) } label: { Label(T("Ключ на маркере"), systemImage: "diamond") }.buttonStyle(.bordered)
+            Button { m.addKey(c.id) } label: { Label(T("Ключ на маркере"), systemImage: "diamond") }.buttonStyle(MButtonStyle())
             if !ks.isEmpty {
-                Button(T("Убрать анимацию")) { m.clearKeys(c.id) }.buttonStyle(.bordered)
+                Button(T("Убрать анимацию")) { m.clearKeys(c.id) }.buttonStyle(MButtonStyle())
             }
         }
         if ks.isEmpty {
