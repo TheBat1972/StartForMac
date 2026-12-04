@@ -297,6 +297,32 @@ struct MToolGroup<Content: View>: View {
     }
 }
 
+/// Панель кнопок внизу окна инструмента, как в файловом менеджере: сверху строка состояния, ниже кнопки равной ширины
+struct MButtonPanel<Content: View>: View {
+    var status: String = ""
+    var busy = false
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                if busy { ProgressView().scaleEffect(0.5).frame(width: 16, height: 16) }
+                Text(status).font(.caption).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
+                Spacer()
+            }
+            .frame(height: 16)
+            HStack(spacing: 6) { content }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .mZone()
+    }
+}
+
+/// Кнопка панели: название растягивается на всю ширину ячейки
+func mPanelButton(_ title: String, prominent: Bool = false, action: @escaping () -> Void) -> some View {
+    Button(action: action) { Text(title).lineLimit(1).frame(maxWidth: .infinity) }
+        .buttonStyle(MButtonStyle(prominent: prominent))
+}
+
 /// Заголовок зоны: значок в цвете акцента и название
 struct MZoneTitle: View {
     let title: String

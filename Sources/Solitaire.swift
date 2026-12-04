@@ -41,8 +41,8 @@ enum SolAssets {
         ("back", "Синяя клетка"), ("back2", "Красная с орнаментом"), ("back3", "Масти"), ("back4", "Шотландка"), ("back5", "Чёрная с узором"),
     ]
     static var backIndex: Int {
-        // по умолчанию — «Шотландка» (back4)
-        get { min(max((UserDefaults.standard.object(forKey: "solitaire.back") as? Int) ?? 3, 0), backs.count - 1) }
+        // по умолчанию — «Красная с орнаментом» (back2); общая для «Косынки» и «Дурака»
+        get { min(max((UserDefaults.standard.object(forKey: "solitaire.back") as? Int) ?? 1, 0), backs.count - 1) }
         set { UserDefaults.standard.set(newValue, forKey: "solitaire.back") }
     }
     static var backImage: NSImage? { image(backs[backIndex].file) }

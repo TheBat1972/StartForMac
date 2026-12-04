@@ -457,6 +457,7 @@ final class ClipPanelController {
     private var panel: ClipPanel?
     private let ui = ClipUI()
     private var stickerTarget: UUID?                 // стикер, по которому щёлкнули перед вызовом списка: вставка пойдёт в него
+    private weak var prevKey: NSWindow?              // своё окно, которое было активным (калькулятор и т. п.): после выбора фокус возвращается ему, и ⌘V попадает туда
     private let digitCodes: [UInt16] = [18, 19, 20, 21, 23, 22, 26, 28, 25, 29]
 
     func toggle() {
@@ -468,6 +469,8 @@ final class ClipPanelController {
         p.onResign = nil
         p.orderOut(nil)
         panel = nil
+        if let w = prevKey, w.isVisible, !(w is ClipPanel) { w.makeKey() }
+        prevKey = nil
     }
 
     private func show() {
@@ -505,15 +508,22 @@ final class ClipPanelController {
         p.setFrameOrigin(o)
         panel = p
         stickerTarget = StickerManager.shared.keyStickerID()
+        prevKey = NSApp.keyWindow
         p.makeKeyAndOrderFront(nil)
     }
 
     private func pick(_ item: ClipItem) {
+        let prev = prevKey
         close()
         if let t = stickerTarget {                   // вставка в стикер идёт напрямую: нажатие ⌘V ушло бы в программу под ним (на рабочем столе — в Finder)
             stickerTarget = nil
             ClipboardHistory.shared.copy(item)
             StickerManager.shared.insertFromClipboard(t)
+            return
+        }
+        if let w = prev, CalcWindowController.shared.isCalc(w) {
+            ClipboardHistory.shared.copy(item)
+            _ = CalcWindowController.shared.pasteIfKey(w)
             return
         }
         ClipboardHistory.shared.paste(item)

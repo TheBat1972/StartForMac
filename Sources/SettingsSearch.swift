@@ -90,6 +90,8 @@ enum SettingsIndex {
             e("finder", "Finder и рабочий стол", "Delete в Finder — в Корзину", "удалить корзина trash delete"),
             e("finder", "Finder и рабочий стол", "⇧Delete в Finder — удалить мимо Корзины", "удалить сразу навсегда мимо корзины delete permanently"),
             e("finder", "Finder и рабочий стол", "«Создать» в контекстном меню Finder", "новый файл документ контекстное меню create new file context menu"),
+            e("finder", "Finder и рабочий стол", "«Анализ аудио и видео» в контекстном меню Finder", "анализ аудио видео медиа файл контекстное меню правый клик analyze media audio video context menu"),
+            e("finder", "Finder и рабочий стол", "«Теги аудио» в контекстном меню Finder", "теги аудио mp3 flac m4a ogg контекстное меню правый клик редактор тегов audio tags context menu"),
             e("finder", "Finder и рабочий стол", "Кнопка «Сортировка» на панели Finder", "сортировка панель toolbar sort"),
             e("layout", "Раскладка", "Автоматический переключатель раскладки", "раскладка язык ввода русский английский keyboard layout switcher punto"),
             e("layout", "Раскладка", "Исправлять автоматически", "раскладка исправить слово auto correct"),

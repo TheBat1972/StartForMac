@@ -697,6 +697,8 @@ final class MinimizeController: NSObject, ObservableObject {
     /// «Создать» в контекстном меню Finder (по умолчанию выключено)
     @Published var finderNewOn = FinderNew.enabled
     @Published var finderSortOn = FinderNew.sortEnabled
+    @Published var finderAnalyzeOn = FinderNew.analyzeEnabled
+    @Published var finderTagsOn = FinderNew.tagsEnabled
     @Published var finderNewComboTitle = Combo.load(prefix: "finder.new.hk", fallback: Combo.finderNewFallback).title
     /// Переключение окон по ⌥Tab и миниатюры (по умолчанию оба выключены)
     @Published var switcherOn = WindowSwitcher.enabled
@@ -1007,10 +1009,40 @@ final class MinimizeController: NSObject, ObservableObject {
     func setFinderNew(_ on: Bool) {
         FinderNew.enabled = on
         finderNewOn = on
-        FinderNew.shared.setEnabled(on || FinderNew.sortEnabled)
+        FinderNew.shared.setEnabled(on || FinderNew.sortEnabled || FinderNew.analyzeEnabled || FinderNew.tagsEnabled)
         registerFinderNewHotkey()
         guard on else { return }
         // если система ещё не включила расширение — показываем «Разрешения» и список расширений Finder
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            Store.current?.refreshPermissions()
+            if Store.current?.finderExtension != true {
+                Store.current?.showPermissions = true
+                FinderNew.openManagement()
+            }
+        }
+    }
+
+    /// «Теги аудио» в контекстном меню Finder: то же расширение Finder
+    func setFinderTags(_ on: Bool) {
+        FinderNew.tagsEnabled = on
+        finderTagsOn = on
+        FinderNew.shared.setEnabled(on || FinderNew.enabled || FinderNew.sortEnabled || FinderNew.analyzeEnabled)
+        guard on else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            Store.current?.refreshPermissions()
+            if Store.current?.finderExtension != true {
+                Store.current?.showPermissions = true
+                FinderNew.openManagement()
+            }
+        }
+    }
+
+    /// «Анализ аудио и видео» в контекстном меню Finder: то же расширение Finder
+    func setFinderAnalyze(_ on: Bool) {
+        FinderNew.analyzeEnabled = on
+        finderAnalyzeOn = on
+        FinderNew.shared.setEnabled(on || FinderNew.enabled || FinderNew.sortEnabled || FinderNew.tagsEnabled)
+        guard on else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             Store.current?.refreshPermissions()
             if Store.current?.finderExtension != true {
@@ -1024,7 +1056,7 @@ final class MinimizeController: NSObject, ObservableObject {
     func setFinderSort(_ on: Bool) {
         FinderNew.sortEnabled = on
         finderSortOn = on
-        FinderNew.shared.setEnabled(on || FinderNew.enabled)
+        FinderNew.shared.setEnabled(on || FinderNew.enabled || FinderNew.analyzeEnabled || FinderNew.tagsEnabled)
         guard on else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             Store.current?.refreshPermissions()
@@ -1072,7 +1104,7 @@ final class MinimizeController: NSObject, ObservableObject {
         if FinderDelete.enabled || FinderDelete.shiftEnabled { FinderDelete.shared.start() }
         FinderNew.shared.registerURLHandler()
         registerFinderNewHotkey()
-        if FinderNew.enabled || FinderNew.sortEnabled { FinderNew.shared.start() }
+        if FinderNew.enabled || FinderNew.sortEnabled || FinderNew.analyzeEnabled || FinderNew.tagsEnabled { FinderNew.shared.start() }
         if ClipboardHistory.enabled { ClipboardHistory.shared.start() }
         if WindowSwitcher.enabled { WindowSwitcher.shared.start() }
         if DockPreview.enabled { DockPreview.shared.start() }

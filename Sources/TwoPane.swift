@@ -781,6 +781,7 @@ final class TPState: ObservableObject {
         case 96: copyMove(move: false); return true               // F5
         case 97: if shift { renameSelected() } else { copyMove(move: true) }; return true   // F6
         case 98: newFolder(); return true                          // F7
+        case 101: compareFolders(); return true                    // F9
         case 69: markAll(p); return true                           // Num +
         case 78: p.marked = []; return true                        // Num -
         case 67:                                                    // Num *
@@ -1766,6 +1767,7 @@ struct TPRootView: View {
                     button("F6", T("Переместить")) { st.copyMove(move: true) }.disabled(st.src.offDisk || st.dst.offDisk)
                     button("F7", T("Новая папка")) { st.newFolder() }.disabled(st.src.mtp != nil)
                     button("F8", T("Удалить")) { st.deleteSelected() }
+                    button("F9", T("Сравнить")) { st.compareFolders() }.disabled(st.panes[0].offDisk || st.panes[1].offDisk)
                 }
             }
             .padding(.horizontal, 10).padding(.vertical, 8)

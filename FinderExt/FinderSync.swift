@@ -90,6 +90,29 @@ final class StartFinderSync: FIFinderSync {
             }
             return menu
         }
+        if menuKind == .contextualMenuForItems {
+            // пункты для выбранных файлов: показываются, только если включены в настройках «Пуска»
+            // настройка «Пуска»: из системных настроек, а если их не видно из песочницы — прямо из файла настроек
+            func pref(_ k: String) -> Bool {
+                if let v = CFPreferencesCopyAppValue(k as CFString, "ru.local.StartMenu" as CFString) as? Bool, v { return true }
+                guard let pw = getpwuid(getuid()), let h = pw.pointee.pw_dir else { return false }
+                let path = String(cString: h) + "/Library/Preferences/ru.local.StartMenu.plist"
+                return (NSDictionary(contentsOfFile: path)?[k] as? Bool) ?? false
+            }
+            let media: Set<String> = ["mp4", "mov", "m4v", "mkv", "avi", "webm", "wmv", "flv", "ts", "mts", "m2ts", "3gp", "mpg", "mpeg", "mxf",
+                                      "mp3", "flac", "m4a", "aac", "wav", "ogg", "oga", "opus", "aiff", "aif", "wma", "ape", "alac", "caf", "ac3", "mka"]
+            let tagged: Set<String> = ["mp3", "flac", "m4a", "m4b", "m4p", "ogg", "oga", "opus"]
+            let sel = FIFinderSyncController.default().selectedItemURLs() ?? []
+            guard !sel.isEmpty else { return menu }
+            let exts = sel.map { $0.pathExtension.lowercased() }
+            if pref("finder.analyze"), exts.allSatisfy({ media.contains($0) }) {
+                menu.addItem(NSMenuItem(title: russian ? "Анализ аудио и видео" : "Analyze Audio and Video", action: #selector(analyze(_:)), keyEquivalent: ""))
+            }
+            if pref("finder.tags"), exts.allSatisfy({ tagged.contains($0) }) {
+                menu.addItem(NSMenuItem(title: russian ? "Теги аудио" : "Audio Tags", action: #selector(editTags(_:)), keyEquivalent: ""))
+            }
+            return menu
+        }
         guard menuKind == .contextualMenuForContainer else { return menu }
         var titles = russian ? ["Текстовый документ", "Документ Markdown", "Пустой файл", "Страница HTML", "Файл JSON", "Таблица CSV", "Документ RTF"]
                              : ["Text document", "Markdown document", "Empty file", "HTML page", "JSON file", "CSV table", "RTF document"]
@@ -138,6 +161,22 @@ final class StartFinderSync: FIFinderSync {
         menu.addItem(top)
         return menu
     }
+
+    private func sendSelection(_ host: String) {
+        let sel = FIFinderSyncController.default().selectedItemURLs() ?? []
+        guard !sel.isEmpty else { return }
+        var c = URLComponents()
+        c.scheme = "startformac"
+        c.host = host
+        c.queryItems = sel.map { URLQueryItem(name: "path", value: $0.path) }
+        guard let url = c.url else { return }
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.activates = true
+        NSWorkspace.shared.open(url, configuration: cfg, completionHandler: nil)
+    }
+
+    @objc func analyze(_ sender: AnyObject?) { sendSelection("analyze") }
+    @objc func editTags(_ sender: AnyObject?) { sendSelection("tags") }
 
     @objc func sortItems(_ sender: AnyObject?) {
         guard let item = sender as? NSMenuItem, item.tag >= 0, item.tag < StartFinderSync.sortKeys.count else { return }

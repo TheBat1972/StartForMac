@@ -561,7 +561,7 @@ struct RemoteManagerView: View {
                         Spacer()
                         Button(T("Удалить")) { model.remove() }.disabled(model.selected == nil)
                     }
-                    .padding(8)
+                    .padding(.horizontal, 14).padding(.vertical, 12)      // отступ от скруглённого угла окна
                 }
                 .frame(width: 210)
                 Divider()
@@ -612,7 +612,7 @@ struct RemoteManagerView: View {
                     if let s = model.save() { onConnect(s, model.password) }
                 }.keyboardShortcut(.defaultAction).buttonStyle(MButtonStyle(prominent: true))
             }
-            .padding(10)
+            .padding(.horizontal, 14).padding(.vertical, 12)
         }
         .frame(width: 700, height: 440)
     }

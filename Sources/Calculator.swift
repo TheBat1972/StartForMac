@@ -314,8 +314,11 @@ final class CalcModel: ObservableObject {
     func paste() {
         prepare()
         guard let t = NSPasteboard.general.string(forType: .string) else { return }
-        let s = t.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: " ", with: "").replacingOccurrences(of: ",", with: ".")
+        // из любой записи буфера (в том числе из умного буфера) берётся первое число: «12 345,6 ₽», «−5 кг», «≈ 3.14»
+        let clean = t.replacingOccurrences(of: "\u{00A0}", with: " ").replacingOccurrences(of: "\u{202F}", with: " ")
+            .replacingOccurrences(of: "−", with: "-")
+        guard let r = clean.range(of: #"-?\d[\d ]*(?:[.,]\d+)?"#, options: .regularExpression) else { return }
+        let s = clean[r].replacingOccurrences(of: " ", with: "").replacingOccurrences(of: ",", with: ".")
         guard let v = Double(s) else { return }
         buffer = ""
         current = v
@@ -743,6 +746,14 @@ final class CalcWindowController: NSObject, NSWindowDelegate {
     static let shared = CalcWindowController()
     private var window: NSWindow?
     private let calc = CalcModel()
+
+    /// Вставка из умного буфера напрямую (имитация ⌘V до калькулятора не доходит)
+    func isCalc(_ w: NSWindow) -> Bool { w === window && state.tab == .calculator }
+    func pasteIfKey(_ w: NSWindow?) -> Bool {
+        guard let w = w, w === window, state.tab == .calculator else { return false }
+        calc.paste()
+        return true
+    }
     private let conv = ConverterModel()
     private let state = CalcWindowState()
     private var monitor: Any?

@@ -23,6 +23,18 @@ final class FinderNew {
         set { UserDefaults.standard.set(newValue, forKey: "finder.sort") }
     }
 
+    /// Пункт «Анализ аудио и видео» в правом клике по выбранным файлам: отдельная настройка, по умолчанию выключена
+    static var analyzeEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: "finder.analyze") as? Bool ?? false }
+        set { UserDefaults.standard.set(newValue, forKey: "finder.analyze"); UserDefaults.standard.synchronize() }
+    }
+
+    /// Пункт «Теги аудио» в правом клике по выбранным аудиофайлам: по умолчанию выключен
+    static var tagsEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: "finder.tags") as? Bool ?? false }
+        set { UserDefaults.standard.set(newValue, forKey: "finder.tags"); UserDefaults.standard.synchronize() }
+    }
+
     private var urlHandlerSet = false
 
     /// Принимает ссылки startformac://create?dir=…&kind=… от расширения Finder
@@ -40,6 +52,16 @@ final class FinderNew {
         for i in comps.queryItems ?? [] { if let v = i.value { q[i.name] = v } }
         if comps.host == "create" { create(dir: q["dir"], kind: q["kind"]) }
         else if comps.host == "sort" { sortFrontWindow(by: q["by"]) }
+        else if comps.host == "analyze", FinderNew.analyzeEnabled {
+            let urls = (comps.queryItems ?? []).filter { $0.name == "path" }.compactMap { $0.value }.map { URL(fileURLWithPath: $0) }
+            guard !urls.isEmpty, let store = Store.current else { return }
+            store.beginAnalyzer(urls)
+        }
+        else if comps.host == "tags", FinderNew.tagsEnabled {
+            let urls = (comps.queryItems ?? []).filter { $0.name == "path" }.compactMap { $0.value }.map { URL(fileURLWithPath: $0) }
+            guard !urls.isEmpty, let store = Store.current else { return }
+            store.beginTags(urls)
+        }
     }
 
     /// Кнопка «Сортировка» на панели Finder: нажимает в Finder пункт «Вид → Сортировать по …» (Finder сам применяет сортировку

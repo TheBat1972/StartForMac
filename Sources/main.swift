@@ -772,6 +772,7 @@ final class Store: ObservableObject, @unchecked Sendable {
         let items = m.selectedItems
         // то, что уже лежит в Корзине, удаляется насовсем; всё остальное сначала уходит в Корзину, чтобы ошибку можно было отменить
         let inTrash = Set(m.categories.filter { $0.id == "trash" }.flatMap { $0.items.map { $0.url.path } })
+        let emptyDirs = Set(m.categories.filter { $0.id == "emptydirs" }.flatMap { $0.items.map { $0.url.path } })
         DispatchQueue.global(qos: .userInitiated).async {
             let fm = FileManager.default
             var freed: Int64 = 0
@@ -783,6 +784,8 @@ final class Store: ObservableObject, @unchecked Sendable {
                 if inTrash.contains(it.url.path) {
                     do { try fm.removeItem(at: it.url); freed += it.size; removed += 1 }
                     catch { failed.append(it) }
+                } else if emptyDirs.contains(it.url.path), !Junk.wholly(it.url, fm) {
+                    failed.append(it)            // в папке за это время что-то появилось: не трогаем
                 } else {
                     toRecycle.append(it)
                 }
@@ -832,6 +835,10 @@ final class Store: ObservableObject, @unchecked Sendable {
     }
     func beginDisk() { DiskWindowController.shared.show(store: self) }
     func beginDups() { DupWindowController.shared.show(store: self) }
+    func beginQR() { QRWindowController.shared.show(store: self) }
+    func beginTags(_ urls: [URL] = []) { ATWindowController.shared.show(store: self, urls: urls) }
+    func beginAnalyzer(_ urls: [URL] = []) { MAWindowController.shared.show(store: self, urls: urls) }
+    func beginCompare() { CmpWindowController.shared.show(left: CmpModel.shared.left, right: CmpModel.shared.right) }
     func beginUnrar() { UnRarWindowController.shared.show(store: self) }
 
     func runMaint(_ m: MaintModel) {
@@ -1741,12 +1748,12 @@ enum Junk {
         var result: [JunkCategory] = []
 
         func make(_ id: String, _ title: String, _ symbol: String, _ note: String,
-                  _ urls: [URL], selected: Bool) {
+                  _ urls: [URL], selected: Bool, allowZero: Bool = false) {
             guard !urls.isEmpty else { return }
             progress(title)
             let sz = sizes(urls)
             var items: [JunkItem] = []
-            for (i, u) in urls.enumerated() where sz[i] > 0 {
+            for (i, u) in urls.enumerated() where allowZero || sz[i] > 0 {
                 items.append(JunkItem(url: u, size: sz[i], needsAdmin: !fm.isDeletableFile(atPath: u.path)))
             }
             guard !items.isEmpty else { return }
@@ -1796,14 +1803,18 @@ enum Junk {
         make("installers", T("Установщики в «Загрузках»"), "shippingbox",
              T("Файлы .dmg, .pkg и .iso. Проверьте список: вдруг что-то ещё нужно."), installers, selected: false)
 
-        // Кэш видео монтажа: собранные куски просмотра (пересоберутся сами)
-        let montageCache = MontageModel.cacheDir
-        let montageFiles = children(montageCache.path)
-        if !montageFiles.isEmpty {
-            make("montage", T("Кэш видео монтажа"), "film",
-                 T("Собранные куски просмотра инструмента «Видео монтаж». Они соберутся заново, проект не затрагивается."),
-                 montageFiles, selected: true)
-        }
+        // Кэши видео монтажа (все пересоберутся сами, проект не затрагивается; по умолчанию не отмечены)
+        let montageFiles = children(MontageModel.cacheDir.path)
+        make("montage", T("Кэш видео монтажа"), "film",
+             T("Собранные куски просмотра инструмента «Видео монтаж». Они соберутся заново, проект не затрагивается."),
+             montageFiles, selected: false)
+        let thumbsDir = ToolsManager.supportDir.appendingPathComponent("Montage/thumbs", isDirectory: true)
+        make("montageThumbs", T("Видео монтаж: миниатюры и звуковые волны"), "photo.on.rectangle",
+             T("Миниатюры кадров и волны звука на таймлайне. Нарисуются заново при открытии проекта."),
+             children(thumbsDir.path), selected: false)
+        make("montageProxy", T("Видео монтаж: прокси-копии"), "film.stack",
+             T("Облегчённые копии тяжёлых роликов для плавного просмотра. Делаются заново в фоне; вывод всегда берёт исходники."),
+             children(MProxy.dir.path), selected: false)
 
         // 7. Остатки удалённых приложений
         progress(T("Остатки удалённых приложений"))
@@ -1831,7 +1842,99 @@ enum Junk {
              T("Настройки и состояние окон программ, которых уже нет на Маке. Проверьте список перед удалением."),
              orphans, selected: false)
 
+        // 8. Старое и забытое (по умолчанию ничего не отмечено)
+        progress(T("Старое и забытое"))
+        let downloads = home + "/Downloads"
+        let archiveExt: Set<String> = ["zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "tbz"]
+        var unpacked: [URL] = []
+        for u in children(downloads) where archiveExt.contains(u.pathExtension.lowercased()) {
+            var stem = u.deletingPathExtension().lastPathComponent
+            if stem.lowercased().hasSuffix(".tar") { stem = String(stem.dropLast(4)) }
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: downloads + "/" + stem, isDirectory: &isDir), isDir.boolValue { unpacked.append(u) }
+        }
+        make("unpacked", T("Архивы, которые уже распакованы"), "doc.zipper",
+             T("Архивы в «Загрузках», рядом с которыми лежит папка с тем же названием. Проверьте, что распакованное на месте."),
+             unpacked, selected: false)
+        let shotPrefixes = ["Снимок экрана", "Запись экрана", "Screenshot", "Screen Shot", "Screen Recording"]
+        let shotExt: Set<String> = ["png", "jpg", "jpeg", "heic", "mov", "mp4"]
+        let shotLimit = Date().addingTimeInterval(-90 * 86400)
+        var shots: [URL] = []
+        for dir in [home + "/Desktop", downloads] {
+            for u in children(dir) where shotExt.contains(u.pathExtension.lowercased())
+                && shotPrefixes.contains(where: { u.lastPathComponent.hasPrefix($0) }) {
+                let d = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date()
+                if d < shotLimit { shots.append(u) }
+            }
+        }
+        make("shots", T("Старые снимки и записи экрана"), "camera.viewfinder",
+             T("Снимки и записи экрана на Рабочем столе и в «Загрузках», которым больше трёх месяцев."),
+             shots, selected: false)
+
+        // 9. Мусор по форме: пустое, битое, служебное (по умолчанию ничего не отмечено)
+        progress(T("Пустые папки и лишние файлы"))
+        let roots = ["Downloads", "Desktop", "Documents", "Movies", "Music", "Pictures"].map { URL(fileURLWithPath: home + "/" + $0) }
+            .filter { fm.fileExists(atPath: $0.path) }
+        var empty: [URL] = []
+        var service: [URL] = [], zero: [URL] = [], broken: [URL] = []
+        let flatKeys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey]
+        for root in roots {
+            _ = collectEmpty(root, fm, &empty)
+            guard let en = fm.enumerator(at: root, includingPropertiesForKeys: flatKeys, options: [.skipsPackageDescendants]) else { continue }
+            for case let u as URL in en {
+                let n = u.lastPathComponent
+                let v = try? u.resourceValues(forKeys: Set(flatKeys))
+                if v?.isSymbolicLink == true { if !fm.fileExists(atPath: u.path) { broken.append(u) }; continue }
+                if v?.isDirectory == true {
+                    if n.hasPrefix(".") || n == "node_modules" { en.skipDescendants() }
+                    continue
+                }
+                guard v?.isRegularFile == true else { continue }
+                if serviceNames.contains(n) || n.hasPrefix("._") { service.append(u) }
+                else if v?.fileSize == 0, !n.hasPrefix("."), n != "__init__.py" { zero.append(u) }
+            }
+        }
+        make("emptydirs", T("Пустые папки"), "folder",
+             T("Папки без файлов (и папки, где внутри только такие же пустые). Из «Загрузок», Рабочего стола, «Документов», «Фильмов», «Музыки» и «Изображений»."),
+             empty, selected: false, allowZero: true)
+        make("zerofiles", T("Пустые файлы (0 байт)"), "doc",
+             T("Файлы нулевого размера. Бывают оставшимися от сбоев, но иногда нужны программе: смотрите список."),
+             zero, selected: false, allowZero: true)
+        make("brokenlinks", T("Битые ссылки"), "link.badge.plus",
+             T("Ссылки на файлы и папки, которых уже нет."), broken, selected: false, allowZero: true)
+        make("servicefiles", T("Служебные файлы Mac и Windows"), "eye.slash",
+             T("Файлы .DS_Store, ._*, Thumbs.db и desktop.ini. Системы создадут их заново, если понадобится."),
+             service, selected: false, allowZero: true)
+
         return result
+    }
+
+    private static let serviceNames: Set<String> = [".DS_Store", "Thumbs.db", "desktop.ini", "ehthumbs.db"]
+
+    private static func ignorable(_ n: String) -> Bool { n == ".DS_Store" || n == ".localized" || n.hasPrefix("._") }
+
+    /// Находит самые верхние папки, внутри которых нет ни одного файла (только такие же пустые папки и служебные файлы).
+    /// Возвращает true, если пуста сама папка dir. Скрытые папки и пакеты (.app и подобные) считаются непустыми.
+    static func collectEmpty(_ dir: URL, _ fm: FileManager, _ out: inout [URL]) -> Bool {
+        guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return false }
+        var blocked = false
+        var kids: [URL] = []
+        for n in names {
+            if ignorable(n) { continue }
+            let u = dir.appendingPathComponent(n)
+            guard let a = try? fm.attributesOfItem(atPath: u.path), (a[.type] as? FileAttributeType) == .typeDirectory,
+                  !n.hasPrefix("."), !NSWorkspace.shared.isFilePackage(atPath: u.path) else { blocked = true; continue }
+            if collectEmpty(u, fm, &out) { kids.append(u) } else { blocked = true }
+        }
+        if !blocked { return true }
+        out += kids
+        return false
+    }
+
+    /// Проверка перед удалением: папка всё ещё пустая
+    static func wholly(_ dir: URL, _ fm: FileManager) -> Bool {
+        var sink: [URL] = []
+        return collectEmpty(dir, fm, &sink)
     }
 
     struct AppIndex {
@@ -1906,11 +2009,11 @@ struct CleanOverlay: View {
         ZStack {
             ToolScrim()
             VStack(spacing: 8) {
-                ToolHeaderCard(symbol: "sparkles", title: T("Очистка мусора"), subtitle: T("Кэши, логи, Корзина, временные файлы Xcode"))
+                ToolHeaderCard(symbol: "sparkles", title: T("Очистка мусора"), subtitle: T("Кэши, логи, Корзина, Xcode, а также пустое, битое и забытое"))
                 content.mZone()
             }
             .padding(10)
-            .frame(width: 560, height: 440)
+            .frame(minWidth: 560, maxWidth: 560, minHeight: 360, maxHeight: .infinity)
             .mDialog()
         }
     }
@@ -1990,7 +2093,7 @@ struct CleanOverlay: View {
                     }
                     Spacer(minLength: 8)
                     VStack(alignment: .trailing, spacing: 1) {
-                        Text(fmt(c.size)).font(.callout)
+                        Text(c.size > 0 ? fmt(c.size) : Tf("%@ шт.", "\(c.items.count)")).font(.callout)
                         if c.selectedCount > 0 && !c.allSelected {
                             Text(Tf("выбрано %@", "\(fmt(c.selectedSize))")).font(.caption2).foregroundColor(.accentColor)
                         }
@@ -2011,7 +2114,7 @@ struct CleanOverlay: View {
                             Text(it.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
                             if it.needsAdmin { Image(systemName: "lock").foregroundColor(.secondary) }
                             Spacer()
-                            Text(fmt(it.size)).foregroundColor(.secondary)
+                            Text(it.size > 0 ? fmt(it.size) : "").foregroundColor(.secondary)
                         }
                         .font(.caption)
                         .padding(.vertical, 2).padding(.horizontal, 4)
@@ -4735,7 +4838,8 @@ struct ToolWindowRoot: View {
             if let pr = store.pwRequest, store.pwTool == kind { PasswordOverlay(request: pr, store: store) }
         }
         .environment(\.inToolWindow, true)
-        .frame(width: kind.size.width, height: kind.size.height)
+        .frame(minWidth: kind.size.width, maxWidth: kind.size.width,
+               minHeight: kind == .clean ? 360 : kind.size.height, maxHeight: kind == .clean ? .infinity : kind.size.height)
         .id(store.language)
         .onChange(of: gone) { isGone in
             if isGone { ToolWindows.shared.close(kind) }
@@ -4756,14 +4860,22 @@ final class ToolWindows: NSObject, NSWindowDelegate {
         if let existing = windows[kind] {
             w = existing
         } else {
+            // окно очистки мусора можно растягивать по высоте (ширина фиксирована), размер запоминается
             w = NSWindow(contentRect: NSRect(origin: .zero, size: kind.size),
-                         styleMask: [.titled, .closable, .miniaturizable],
+                         styleMask: kind == .clean ? [.titled, .closable, .miniaturizable, .resizable] : [.titled, .closable, .miniaturizable],
                          backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
             w.contentView = NSHostingView(rootView: ToolWindowRoot(store: store, kind: kind).mToolStyle())
             w.setContentSize(kind.size)
             w.delegate = self
-            w.center()
+            if kind == .clean {
+                w.contentMinSize = NSSize(width: kind.size.width, height: 360)
+                w.contentMaxSize = NSSize(width: kind.size.width, height: 4000)
+                if !w.setFrameUsingName("ToolWindowClean") { w.center() }
+                w.setFrameAutosaveName("ToolWindowClean")
+            } else {
+                w.center()
+            }
             windows[kind] = w
             if !observing {
                 observing = true
@@ -7196,6 +7308,14 @@ struct SettingsView: View {
                                         .font(.caption).foregroundColor(.secondary)
                                 }
                             }
+                            sep()
+                            toggleRow(T("«Анализ аудио и видео» в контекстном меню Finder"), mc.finderAnalyzeOn) { mc.setFinderAnalyze($0) }
+                            Text(T("Правый клик по выбранным аудио- и видеофайлам в Finder показывает пункт «Анализ аудио и видео»: откроется «Анализатор медиафайлов» с этими файлами (дорожки, кодеки, битрейт, громкость, ошибки). По умолчанию выключено. Нужно расширение Finder: его включают в «Системных настройках → Расширения → Расширения Finder», программа попросит об этом при включении, статус виден на вкладке «Разрешения». Расширение не читает и не меняет файлы, а только передаёт «Пуску» пути выбранных файлов; читает их сам «Пуск». ffmpeg при первом анализе скачивается автоматически."))
+                                .font(.caption).foregroundColor(.secondary)
+                            sep()
+                            toggleRow(T("«Теги аудио» в контекстном меню Finder"), mc.finderTagsOn) { mc.setFinderTags($0) }
+                            Text(T("Правый клик по выбранным mp3, FLAC, M4A и OGG в Finder показывает пункт «Теги аудио»: откроется редактор тегов с этими файлами (название, исполнитель, альбом, обложка, кодировка). По умолчанию выключено. Нужно расширение Finder: его включают в «Системных настройках → Расширения → Расширения Finder», программа попросит об этом при включении, статус виден на вкладке «Разрешения». Расширение не читает и не меняет файлы, а только передаёт «Пуску» пути выбранных файлов; теги читает и пишет сам «Пуск»."))
+                                .font(.caption).foregroundColor(.secondary)
                             if #available(macOS 26.0, *) {
                                 sep()
                                 toggleRow(T("Кнопка «Сортировка» на панели Finder"), mc.finderSortOn) { mc.setFinderSort($0) }
@@ -7453,7 +7573,11 @@ struct RootView: View {
     @ObservedObject private var updater = AppUpdater.shared
     @ObservedObject private var cleanDesk = CleanDesktop.shared
     @StateObject private var clipUI = ClipUI()
-    @State private var restOpen = false      // «Передохни» раскрыто: Тетрис / Косынка
+    @AppStorage("tools.openGroup") private var openGroup = ""        // раскрытая папка меню «Инструменты» (одна за раз); «rest» — «Передохни»
+    private var restOpen: Bool {
+        get { openGroup == "rest" }
+        nonmutating set { openGroup = newValue ? "rest" : (openGroup == "rest" ? "" : openGroup) }
+    }
     @StateObject private var files = FileSearch()
     @StateObject private var recents = RecentDocs()
     @AppStorage("recent.limit") private var recentLimit = 100
@@ -7488,10 +7612,14 @@ struct RootView: View {
     /// Все инструменты с описанием функций: общий поиск находит их по названию и по словам
     private var toolEntries: [ToolEntry] {
         [
-            ToolEntry(title: T("Файл менеджер"), symbol: "rectangle.split.2x1", words: "двухпанельный две панели копировать переместить папки файлы sftp ftp ssh удалённый two pane file manager commander") { TPWindowController.shared.show() },
+            ToolEntry(title: T("Файл менеджер"), symbol: "rectangle.split.2x1", words: "сравнить папки сравнение каталогов различия отличия синхронизировать compare folders directories diff sync двухпанельный две панели копировать переместить папки файлы sftp ftp ssh удалённый two pane file manager commander") { TPWindowController.shared.show() },
             ToolEntry(title: T("Очистка мусора"), symbol: "sparkles", words: "кэш кеш мусор остатки удалённых программ журналы корзина освободить место монтаж видео кэш просмотра clean junk cache video montage preview") { store.beginClean() },
             ToolEntry(title: T("Большие и старые файлы"), symbol: "archivebox", words: "большие старые файлы место диск найти крупные давно не открывали big old files") { store.beginBig() },
             ToolEntry(title: T("Дубликаты и похожие фото"), symbol: "square.on.square", words: "дубликаты одинаковые копии похожие фото повторы duplicates similar photos") { store.beginDups() },
+            ToolEntry(title: T("Сравнение папок"), symbol: "rectangle.split.2x1", words: "сравнить папки сравнение каталогов различия отличия одинаковые только слева справа новее синхронизировать копировать compare folders directories diff difference sync") { store.beginCompare() },
+            ToolEntry(title: T("Анализатор медиафайлов"), symbol: "waveform.and.magnifyingglass", words: "анализ медиа файл видео аудио кодек битрейт ffprobe mediainfo информация о файле разрешение частота кадров дорожки громкость lufs пик клиппинг тишина hdr целостность ошибки метаданные analyzer media info codec loudness silence integrity") { store.beginAnalyzer() },
+            ToolEntry(title: T("Теги аудио"), symbol: "music.note.list", words: "теги mp3 flac m4a ogg opus id3 обложка альбом исполнитель название жанр год трек кодировка кракозябры windows-1251 переименовать нумерация редактор тегов tags editor cover artwork artist album title rename") { store.beginTags() },
+            ToolEntry(title: T("QR-коды"), symbol: "qrcode", words: "qr кюар куар код штрихкод генератор создать ссылка текст wifi вайфай пароль сети визитка контакт vcard почта письмо телефон sms смс событие календарь геоточка карта координаты логотип utm метки svg png pdf barcode generator link contact calendar event location") { store.beginQR() },
             ToolEntry(title: T("UnRAR, UnZip, 7z, GZ…"), symbol: "doc.zipper", words: "архив распаковать разархиватор rar zip 7z gz tar unrar unzip extract archive") { store.beginUnrar() },
             ToolEntry(title: T("Обслуживание"), symbol: "wrench.and.screwdriver", words: "обслуживание dns кэш перестроить spotlight launch services права диска maintenance") { store.beginMaint() },
             ToolEntry(title: T("Анализатор диска"), symbol: "chart.pie", words: "диск место занято папки размер анализ disk analyzer space usage") { store.beginDisk() },
@@ -8400,6 +8528,16 @@ struct RootView: View {
         DispatchQueue.main.async { toolsSize = sz }
     }
 
+    /// Папка в меню «Инструменты»: открыта одна за раз, при закрытии меню сворачивается
+    private func toolGroup<C: View>(_ id: String, _ title: String, _ symbol: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ToolRow(title: title, symbol: openGroup == id ? "chevron.down" : symbol) { openGroup = openGroup == id ? "" : id }
+            if openGroup == id {
+                VStack(alignment: .leading, spacing: 2) { content() }.padding(.leading, 22)
+            }
+        }
+    }
+
     private var toolsList: some View {
         VStack(alignment: .leading, spacing: 2) {
             ToolRow(title: T("Передохни"), symbol: restOpen ? "chevron.down" : "gamecontroller") {
@@ -8452,82 +8590,108 @@ struct RootView: View {
                 }
                 .padding(.leading, 22)
             }
-            ToolRow(title: T("Файл менеджер"), symbol: "rectangle.split.2x1") {
-                showTools = false
-                TPWindowController.shared.show()
+            toolGroup("files", T("Файлы и диск"), "folder") {
+                ToolRow(title: T("Файл менеджер"), symbol: "rectangle.split.2x1") {
+                    showTools = false
+                    TPWindowController.shared.show()
+                }
+                ToolRow(title: T("Большие и старые файлы"), symbol: "archivebox") {
+                    showTools = false
+                    store.beginBig()
+                }
+                ToolRow(title: T("Дубликаты и похожие фото"), symbol: "square.on.square") {
+                    showTools = false
+                    store.beginDups()
+                }
+                ToolRow(title: T("Сравнение папок"), symbol: "rectangle.split.2x1") {
+                    showTools = false
+                    store.beginCompare()
+                }
+                ToolRow(title: T("UnRAR, UnZip, 7z, GZ…"), symbol: "doc.zipper") {
+                    showTools = false
+                    store.beginUnrar()
+                }
+                ToolRow(title: T("Анализатор диска"), symbol: "chart.pie") {
+                    showTools = false
+                    store.beginDisk()
+                }
+                ToolRow(title: T("Внешние диски"), symbol: "externaldrive") {
+                    showTools = false
+                    store.beginFormat()
+                }
             }
-            ToolRow(title: T("Очистка мусора"), symbol: "sparkles") {
-                showTools = false
-                store.beginClean()
+            toolGroup("media", T("Медиа"), "play.rectangle") {
+                ToolRow(title: T("Теги аудио"), symbol: "music.note.list") {
+                    showTools = false
+                    store.beginTags()
+                }
+                ToolRow(title: T("Анализатор медиафайлов"), symbol: "waveform.and.magnifyingglass") {
+                    showTools = false
+                    store.beginAnalyzer()
+                }
+                ToolRow(title: T("Загрузка и конвертация"), symbol: "arrow.down.circle") {
+                    showTools = false
+                    DCWindowController.shared.show(store: store)
+                }
+                ToolRow(title: T("Видео монтаж"), symbol: "film.stack") {
+                    showTools = false
+                    MontageLauncher.open()
+                }
             }
-            ToolRow(title: T("Большие и старые файлы"), symbol: "archivebox") {
-                showTools = false
-                store.beginBig()
+            toolGroup("system", T("Система"), "gearshape.2") {
+                ToolRow(title: T("Очистка мусора"), symbol: "sparkles") {
+                    showTools = false
+                    store.beginClean()
+                }
+                ToolRow(title: T("Обслуживание"), symbol: "wrench.and.screwdriver") {
+                    showTools = false
+                    store.beginMaint()
+                }
+                ToolRow(title: T("Диспетчер задач"), symbol: "chart.bar.xaxis") {
+                    showTools = false
+                    TMWindowController.shared.show()
+                }
+                ToolRow(title: T("Сведения о системе"), symbol: "info.circle") {
+                    showTools = false
+                    SysInfoController.shared.show()
+                }
+                ToolRow(title: T("Закрыть все программы"), symbol: "xmark.circle") {
+                    showTools = false
+                    store.beginQuitAll()
+                }
+                ToolRow(title: T("Горячие клавиши"), symbol: "keyboard") {
+                    showTools = false
+                    HotkeysController.shared.show()
+                }
             }
-            ToolRow(title: T("Дубликаты и похожие фото"), symbol: "square.on.square") {
-                showTools = false
-                store.beginDups()
+            toolGroup("net", T("Сеть"), "antenna.radiowaves.left.and.right") {
+                ToolRow(title: T("Сетевые инструменты"), symbol: "network") {
+                    showTools = false
+                    NetToolsController.shared.show()
+                }
+                ToolRow(title: T("Обмен файлами по сети"), symbol: "qrcode") {
+                    showTools = false
+                    ShareController.shared.show()
+                }
             }
-            ToolRow(title: T("UnRAR, UnZip, 7z, GZ…"), symbol: "doc.zipper") {
-                showTools = false
-                store.beginUnrar()
-            }
-            ToolRow(title: T("Обслуживание"), symbol: "wrench.and.screwdriver") {
-                showTools = false
-                store.beginMaint()
-            }
-            ToolRow(title: T("Анализатор диска"), symbol: "chart.pie") {
-                showTools = false
-                store.beginDisk()
-            }
-            ToolRow(title: T("Внешние диски"), symbol: "externaldrive") {
-                showTools = false
-                store.beginFormat()
-            }
-            ToolRow(title: T("Загрузка и конвертация"), symbol: "arrow.down.circle") {
-                showTools = false
-                DCWindowController.shared.show(store: store)
-            }
-            ToolRow(title: T("Видео монтаж"), symbol: "film.stack") {
-                showTools = false
-                MontageLauncher.open()
-            }
-            ToolRow(title: T("Диспетчер задач"), symbol: "chart.bar.xaxis") {
-                showTools = false
-                TMWindowController.shared.show()
-            }
-            ToolRow(title: T("Пипетка и линейка"), symbol: "eyedropper") {
-                showTools = false
-                ScreenToolsController.shared.show()
-            }
-            ToolRow(title: T("Сетевые инструменты"), symbol: "network") {
-                showTools = false
-                NetToolsController.shared.show()
-            }
-            ToolRow(title: T("Обмен файлами по сети"), symbol: "qrcode") {
-                showTools = false
-                ShareController.shared.show()
-            }
-            ToolRow(title: T("Стикеры"), symbol: "note.text") {
-                showTools = false
-                StickersController.shared.show()
-            }
-            ToolRow(title: T("Горячие клавиши"), symbol: "keyboard") {
-                showTools = false
-                HotkeysController.shared.show()
-            }
-            ToolRow(title: T("Сведения о системе"), symbol: "info.circle") {
-                showTools = false
-                SysInfoController.shared.show()
-            }
-            ToolRow(title: T("Закрыть все программы"), symbol: "xmark.circle") {
-                showTools = false
-                store.beginQuitAll()
+            toolGroup("screen", T("Экран и заметки"), "rectangle.on.rectangle") {
+                ToolRow(title: T("Пипетка и линейка"), symbol: "eyedropper") {
+                    showTools = false
+                    ScreenToolsController.shared.show()
+                }
+                ToolRow(title: T("Стикеры"), symbol: "note.text") {
+                    showTools = false
+                    StickersController.shared.show()
+                }
+                ToolRow(title: T("QR-коды"), symbol: "qrcode") {
+                    showTools = false
+                    store.beginQR()
+                }
             }
             .id("toolsBottom")
         }
         .padding(6)
-        .frame(minWidth: 190, alignment: .leading)
+        .frame(width: 280, alignment: .leading)
         .fixedSize()
     }
 
