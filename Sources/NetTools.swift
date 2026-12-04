@@ -510,7 +510,7 @@ struct NetToolsView: View {
 
     private var hostField: some View {
         TextField(T("Адрес или имя"), text: $host)
-            .textFieldStyle(.roundedBorder).frame(minWidth: 220)
+            .textFieldStyle(MFieldStyle()).frame(minWidth: 220)
             .onSubmit { go() }
     }
 
@@ -527,14 +527,14 @@ struct NetToolsView: View {
                 }.labelsHidden().fixedSize().help(T("Сколько запросов отправить"))
             case .ports:
                 hostField
-                TextField(T("Порты"), text: $ports).textFieldStyle(.roundedBorder).frame(width: 190).onSubmit { go() }
+                TextField(T("Порты"), text: $ports).textFieldStyle(MFieldStyle()).frame(width: 190).onSubmit { go() }
             case .conns:
                 Picker("", selection: $lsofMode) {
                     Text(T("Ждут подключений")).tag(0)
                     Text(T("Установленные")).tag(1)
                 }.pickerStyle(.segmented).labelsHidden().fixedSize()
             case .wol:
-                TextField("AA:BB:CC:DD:EE:FF", text: $mac).textFieldStyle(.roundedBorder).frame(width: 220).onSubmit { go() }
+                TextField("AA:BB:CC:DD:EE:FF", text: $mac).textFieldStyle(MFieldStyle()).frame(width: 220).onSubmit { go() }
             case .lan:
                 EmptyView()
             case .dns:
@@ -545,7 +545,7 @@ struct NetToolsView: View {
             }
             if r.running { Button(T("Стоп")) { r.stop() } }
             else if tab != .ip {
-                Button(goTitle) { go() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                Button(goTitle) { go() }.keyboardShortcut(.defaultAction).buttonStyle(MButtonStyle(prominent: true))
             }
             Spacer(minLength: 0)
         }
@@ -777,7 +777,7 @@ final class NetToolsController: NSObject, NSWindowDelegate {
                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
             w.minSize = NSSize(width: 860, height: 520)
-            w.contentView = NSHostingView(rootView: LangRefresh { NetToolsView() })
+            w.contentView = NSHostingView(rootView: LangRefresh { NetToolsView().mToolStyle() })
             w.delegate = self
             if !w.setFrameUsingName("NetToolsWindow") { w.center() }
             w.setFrameAutosaveName("NetToolsWindow")

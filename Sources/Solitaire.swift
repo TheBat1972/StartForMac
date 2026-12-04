@@ -561,9 +561,7 @@ final class SolitaireView: NSView {
     }
 
     private func drawButton(_ r: NSRect, _ title: String) {
-        let path = NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6)
-        NSColor(white: 1, alpha: 0.18).setFill()
-        path.fill()
+        GameUI.button(r, prominent: title == T("Новая игра"))       // оформление как в «Монтаже»
         drawString(title, NSRect(x: r.minX, y: r.minY + 5, width: r.width, height: r.height - 5),
                    size: 13, color: .white, align: .center)
     }

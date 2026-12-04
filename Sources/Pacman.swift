@@ -585,10 +585,7 @@ final class PacmanView: NSView {
         return s
     }()
 
-    private func plate(_ r: NSRect) {
-        NSColor(white: 0, alpha: 0.62).setFill()
-        NSBezierPath(roundedRect: r, xRadius: 8, yRadius: 8).fill()
-    }
+    private func plate(_ r: NSRect) { GameUI.plate(r, radius: 8) }
 
     private func drawString(_ s: String, _ r: NSRect, size: CGFloat, color: NSColor = .white,
                             align: NSTextAlignment = .left, bold: Bool = false) {
@@ -608,8 +605,7 @@ final class PacmanView: NSView {
     }
 
     private func button(_ r: NSRect, _ title: String, enabled: Bool = true) {
-        NSColor(white: 1, alpha: enabled ? 0.2 : 0.08).setFill()
-        NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6).fill()
+        GameUI.button(r, enabled: enabled, prominent: title == T("Новая игра"))     // оформление как в «Монтаже»
         drawString(title, NSRect(x: r.minX, y: r.minY + 7, width: r.width, height: 18), size: 13,
                    color: NSColor(white: 1, alpha: enabled ? 1 : 0.5), align: .center)
     }
@@ -774,8 +770,7 @@ final class PacmanView: NSView {
         }
         if !sub.isEmpty {
             let y = state == .ready ? field.midY + 60 : field.midY
-            NSColor(white: 0, alpha: state == .ready ? 0.35 : 0.6).setFill()
-            NSBezierPath(roundedRect: NSRect(x: field.minX + 20, y: y - 46, width: field.width - 40, height: 84), xRadius: 10, yRadius: 10).fill()
+            GameUI.plate(NSRect(x: field.minX + 20, y: y - 46, width: field.width - 40, height: 84), alpha: state == .ready ? 0.45 : 0.66)
             if !title.isEmpty {
                 drawString(title, NSRect(x: field.minX, y: y - 40, width: field.width, height: 40), size: 30,
                            color: NSColor(calibratedRed: 1, green: 0.88, blue: 0.2, alpha: 1), align: .center, bold: true)

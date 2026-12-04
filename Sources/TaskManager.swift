@@ -735,41 +735,26 @@ struct TMRootView: View {
     @State private var onTop = UserDefaults.standard.bool(forKey: "tm.onTop")
     @State private var menuBar = UserDefaults.standard.bool(forKey: "tm.menubar")
 
-    private func tabButton(_ title: String, _ i: Int) -> some View {
-        Button { tab = i } label: {
-            Text(title)
-                .font(.system(size: 13, weight: tab == i ? .semibold : .regular))
-                .foregroundColor(tab == i ? .accentColor : .secondary)
-                .padding(.horizontal, 10).padding(.vertical, 7)
-                .overlay(Rectangle().fill(tab == i ? Color.accentColor : Color.clear).frame(height: 2), alignment: .bottom)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
     private func toolButton(_ icon: String, _ help: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 13))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundColor(on ? .accentColor : .secondary)
-                .frame(width: 28, height: 26)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MIconButtonStyle(side: 26))
         .help(help)
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                tabButton(T("Процессы"), 0)
-                tabButton(T("Производительность"), 1)
-                tabButton(T("Журнал"), 5)
-                tabButton(T("Подробности"), 4)
-                if TMUsers.count(s.procs) > 1 { tabButton(T("Пользователи"), 6) }
-                tabButton(T("Службы"), 7)
-                tabButton(T("Автозагрузка"), 2)
-                Spacer()
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                // вкладки — переключатель в рамке, как в «Монтаже»
+                let multiUser = TMUsers.count(s.procs) > 1
+                MSegmentTabs(selection: $tab,
+                             titles: [T("Процессы"), T("Производительность"), T("Журнал"), T("Подробности")] + (multiUser ? [T("Пользователи")] : []) + [T("Службы"), T("Автозагрузка")],
+                             tags: [0, 1, 5, 4] + (multiUser ? [6] : []) + [7, 2])
+                Spacer(minLength: 8)
+                MToolGroup {
                 toolButton(onTop ? "pin.fill" : "pin", T("Поверх остальных окон"), onTop) {
                     onTop.toggle()
                     TMWindowController.shared.setOnTop(onTop)
@@ -780,9 +765,8 @@ struct TMRootView: View {
                 }
                 toolButton("bolt.badge.clock", T("Автоматические действия"), TMRules.shared.enabled) { showRules = true }
                     .popover(isPresented: $showRules) { TMRulesView() }
+                }
             }
-            .padding(.horizontal, 8)
-            Divider()
             Group {
                 switch tab {
                 case 0: TMProcessesView(s: s)
@@ -795,8 +779,12 @@ struct TMRootView: View {
                 }
             }
             .id(s.processCount > 0)      // когда пришли первые данные, содержимое пересоздаётся (иначе иногда пусто до смены вкладки)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .mZone()                     // содержимое вкладки — карточка, как зоны «Монтажа»
         }
-        .frame(minWidth: 700, minHeight: 440)
+        .padding(10)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .frame(minWidth: 800, minHeight: 440)
     }
 }
 
@@ -1044,7 +1032,7 @@ struct TMProcessesView: View {
             Divider()
             HStack(spacing: 10) {
                 TextField(T("Поиск процессов"), text: $query)
-                    .textFieldStyle(.roundedBorder).frame(width: 220)
+                    .textFieldStyle(MFieldStyle()).frame(width: 220)
                 Text(T("Правый клик по заголовку — выбор столбцов")).font(.caption).foregroundColor(.secondary)
                 Spacer()
                 Button(T("Снять задачу")) { if let r = selectedRow { s.end(r, force: false) } }
@@ -1177,7 +1165,7 @@ struct TMDetailsView: View {
             Divider()
             HStack(spacing: 10) {
                 TextField(T("Поиск: имя, PID или пользователь"), text: $query)
-                    .textFieldStyle(.roundedBorder).frame(width: 240)
+                    .textFieldStyle(MFieldStyle()).frame(width: 240)
                 Text("\(list.count)").font(.caption).foregroundColor(.secondary)
                 Spacer()
                 if let c = cur {
@@ -1531,7 +1519,7 @@ final class TMWindowController: NSObject, NSWindowDelegate {
                              backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
             w.minSize = NSSize(width: 880, height: 460)
-            w.contentView = NSHostingView(rootView: LangRefresh { TMRootView() })
+            w.contentView = NSHostingView(rootView: LangRefresh { TMRootView().mToolStyle() })
             w.delegate = self
             if !w.setFrameUsingName("TMWindow") { w.center() }
             w.setFrameAutosaveName("TMWindow")

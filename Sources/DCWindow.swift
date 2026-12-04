@@ -171,7 +171,7 @@ final class DCWindowController: NSObject, NSWindowDelegate {
                              backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
             w.minSize = NSSize(width: 1000, height: 660)
-            w.contentView = NSHostingView(rootView: LangRefresh { DCRootView(store: store) })
+            w.contentView = NSHostingView(rootView: LangRefresh { DCRootView(store: store).mToolStyle() })
             w.delegate = self
             if !w.setFrameUsingName("DCWindow") { w.center() }
             w.setFrameAutosaveName("DCWindow")

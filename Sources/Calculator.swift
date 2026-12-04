@@ -333,19 +333,24 @@ struct CalcKeyStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         let pressed = configuration.isPressed
         // цвета как во всём «Пуске»: системный акцент, нейтральный фон, красный для стирания
-        let fill: Color
-        let text: Color
+        // объёмные клавиши, как кнопки «Монтажа»: градиент, тонкий контур, блик сверху, мягкая тень, «вдавливание» при нажатии
+        let top: Color, bottom: Color, text: Color, edge: Color
         switch kind {
-        case .orange: fill = Color.accentColor.opacity(pressed ? 0.75 : 1); text = .white
-        case .mint:   fill = Color.accentColor.opacity(pressed ? 0.32 : 0.15); text = .accentColor
-        case .green:  fill = Color.red.opacity(pressed ? 0.32 : 0.15); text = .red
-        case .digit:  fill = pressed ? Color.primary.opacity(0.20) : Color(NSColor.controlBackgroundColor); text = .primary
+        case .orange: top = Color.accentColor; bottom = Color.accentColor.opacity(0.8); text = .white; edge = Color.black.opacity(0.18)
+        case .mint:   top = Color.accentColor.opacity(0.17); bottom = Color.accentColor.opacity(0.11); text = .accentColor; edge = Color.accentColor.opacity(0.28)
+        case .green:  top = Color.red.opacity(0.17); bottom = Color.red.opacity(0.11); text = .red; edge = Color.red.opacity(0.28)
+        case .digit:  top = MTheme.raisedTop; bottom = MTheme.raisedBottom; text = .primary; edge = MTheme.hairlineStrong
         }
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
         return configuration.label
             .foregroundColor(text)
-            .background(RoundedRectangle(cornerRadius: 10).fill(fill))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.gray.opacity(0.4), lineWidth: 1))
+            .background(shape.fill(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom)))
+            .overlay(shape.fill(Color.primary.opacity(pressed ? 0.12 : 0)))
+            .overlay(shape.strokeBorder(edge, lineWidth: 0.75))
+            .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(kind == .orange ? 0.35 : (kind == .digit ? 0 : 0.25)), .clear], startPoint: .top, endPoint: .center), lineWidth: 0.75).padding(0.75))
+            .shadow(color: pressed ? .clear : MTheme.shadow.opacity(0.7), radius: 0.8, x: 0, y: 0.8)
             .scaleEffect(pressed ? 0.97 : 1)
+            .animation(.easeOut(duration: 0.08), value: pressed)
     }
 }
 
@@ -621,8 +626,14 @@ struct ConverterPane: View {
                             Text(c.title).font(.system(size: 11)).lineLimit(1)
                         }
                         .frame(maxWidth: .infinity, minHeight: 46)
-                        .background(RoundedRectangle(cornerRadius: 9)
-                            .fill(conv.category == c ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.06)))
+                        .foregroundColor(conv.category == c ? .accentColor : .primary)
+                        .background(Group {
+                            if conv.category == c { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.accentColor.opacity(0.14)) }
+                            else { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(LinearGradient(colors: [MTheme.raisedTop, MTheme.raisedBottom], startPoint: .top, endPoint: .bottom)) }
+                        })
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(conv.category == c ? Color.accentColor.opacity(0.4) : MTheme.hairlineStrong, lineWidth: 0.75))
+                        .shadow(color: conv.category == c ? .clear : MTheme.shadow.opacity(0.6), radius: 0.8, x: 0, y: 0.8)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -637,7 +648,7 @@ struct ConverterPane: View {
     private var quickInput: some View {
         VStack(alignment: .leading, spacing: 8) {
             TextField(T("15% от 8400, 5 миль в км, 100 usd в руб"), text: $query)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(MFieldStyle())
                 .onChange(of: query) { quick.update($0) }
             Group {
                 if let item = quick.item {
@@ -657,18 +668,16 @@ struct ConverterPane: View {
         VStack(spacing: 8) {
             HStack(spacing: 10) {
                 TextField("", text: $conv.text)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(MFieldStyle())
                     .font(.system(size: 22, weight: .medium))
                 UnitMenu(selection: $conv.from, ids: conv.category.unitIDs, title: conv.label)
             }
             HStack {
                 Spacer()
                 Button { conv.swap() } label: {
-                    Image(systemName: "arrow.up.arrow.down").font(.system(size: 15, weight: .medium))
-                        .frame(width: 34, height: 26)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.08)))
+                    Image(systemName: "arrow.up.arrow.down").font(.system(size: 13, weight: .medium))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MButtonStyle())
                 Spacer()
             }
             HStack(spacing: 10) {
@@ -679,7 +688,7 @@ struct ConverterPane: View {
                 UnitMenu(selection: $conv.to, ids: conv.category.unitIDs, title: conv.label)
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.07)))
+            .mInset(radius: 10)
             .contentShape(Rectangle())
             .onTapGesture {
                 guard let r = conv.result else { return }
@@ -715,12 +724,8 @@ struct CalcRootView: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            Picker("", selection: $state.tab) {
-                Text(T("Калькулятор")).tag(CalcTab.calculator)
-                Text(T("Конвертер")).tag(CalcTab.converter)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            MSegmentTabs(selection: Binding(get: { state.tab == .calculator ? 0 : 1 }, set: { state.tab = $0 == 0 ? .calculator : .converter }),
+                         titles: [T("Калькулятор"), T("Конвертер")], tags: [0, 1])
             if state.tab == .calculator {
                 CalculatorPad(calc: calc)
                 Spacer(minLength: 0)
@@ -749,7 +754,7 @@ final class CalcWindowController: NSObject, NSWindowDelegate {
                              backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
             let st = state, cl = calc, cv = conv
-            w.contentView = NSHostingView(rootView: LangRefresh { CalcRootView(state: st, calc: cl, conv: cv) })
+            w.contentView = NSHostingView(rootView: LangRefresh { CalcRootView(state: st, calc: cl, conv: cv).mToolStyle() })
             w.delegate = self
             if !w.setFrameUsingName("CalcWindow") { w.center() }
             w.setFrameAutosaveName("CalcWindow")

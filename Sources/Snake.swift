@@ -378,10 +378,7 @@ final class SnakeView: NSView {
         return s
     }()
 
-    private func plate(_ r: NSRect, alpha: CGFloat = 0.62) {
-        NSColor(white: 0, alpha: alpha).setFill()
-        NSBezierPath(roundedRect: r, xRadius: 8, yRadius: 8).fill()
-    }
+    private func plate(_ r: NSRect, alpha: CGFloat = 0.62) { GameUI.plate(r, alpha: alpha, radius: 8) }
 
     private func drawString(_ s: String, _ r: NSRect, size: CGFloat, color: NSColor = .white,
                             align: NSTextAlignment = .left, bold: Bool = false) {
@@ -405,8 +402,7 @@ final class SnakeView: NSView {
     }
 
     private func button(_ r: NSRect, _ title: String, enabled: Bool = true) {
-        NSColor(white: 1, alpha: enabled ? 0.2 : 0.08).setFill()
-        NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6).fill()
+        GameUI.button(r, enabled: enabled, prominent: title == T("Новая игра"))     // оформление как в «Монтаже»
         drawString(title, NSRect(x: r.minX, y: r.minY + 7, width: r.width, height: 18), size: 13,
                    color: NSColor(white: 1, alpha: enabled ? 1 : 0.5), align: .center)
     }
@@ -539,8 +535,9 @@ final class SnakeView: NSView {
             break
         }
         if !title.isEmpty {
-            NSColor(white: 0, alpha: 0.58).setFill()
+            NSColor(white: 0, alpha: 0.4).setFill()
             inner.fill()
+            GameUI.plate(NSRect(x: inner.minX + 24, y: inner.midY - 46, width: inner.width - 48, height: 84))
             drawString(title, NSRect(x: inner.minX, y: inner.midY - 36, width: inner.width, height: 40), size: 30,
                        align: .center, bold: true)
             drawString(sub, NSRect(x: inner.minX, y: inner.midY + 10, width: inner.width, height: 22), size: 15,

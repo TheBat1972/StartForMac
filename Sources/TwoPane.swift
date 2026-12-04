@@ -546,7 +546,7 @@ struct TPRenameView: View {
     private func field(_ label: String, _ text: Binding<String>) -> some View {
         HStack {
             Text(label).frame(width: 140, alignment: .trailing)
-            TextField("", text: text).textFieldStyle(.roundedBorder)
+            TextField("", text: text).textFieldStyle(MFieldStyle())
         }
     }
 
@@ -609,7 +609,7 @@ struct TPRenameView: View {
                 Spacer()
                 Button(T("Отмена"), action: onCancel).keyboardShortcut(.cancelAction)
                 Button(T("Переименовать"), action: onApply)
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(.defaultAction).buttonStyle(MButtonStyle(prominent: true))
                     .disabled(!changed || bad)
             }
         }
@@ -1352,7 +1352,7 @@ final class TPState: ObservableObject {
         })
         sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 560),
                          styleMask: [.titled], backing: .buffered, defer: false)
-        sheet.contentView = NSHostingView(rootView: view)
+        sheet.contentView = NSHostingView(rootView: view.mToolStyle())
         parent.beginSheet(sheet, completionHandler: nil)
     }
 
@@ -1468,7 +1468,10 @@ struct TPRow: View {
         .foregroundColor(hi ? .white : (isMarked ? .accentColor : .primary))
         .padding(.horizontal, 8)
         .frame(height: 22)
-        .background(hi ? Color.accentColor : (isCursor ? Color.gray.opacity(0.3) : (isMarked ? Color.accentColor.opacity(0.12) : Color.clear)))
+        // строка-курсор и отмеченные — скруглённая подложка с отступом от краёв, как строки в «Монтаже»
+        .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
+            .fill(hi ? Color.accentColor : (isCursor ? Color.primary.opacity(0.10) : (isMarked ? Color.accentColor.opacity(0.12) : Color.clear)))
+            .padding(.horizontal, 4))
         .contentShape(Rectangle())
     }
 }
@@ -1612,19 +1615,22 @@ struct TPPaneView: View {
             HStack(spacing: 6) {
                 Button { st.showPlacesMenu(pane: pane, index: index) } label: {
                     HStack(spacing: 2) {
-                        Image(systemName: "externaldrive")
+                        Image(systemName: "externaldrive").font(.system(size: 12, weight: .medium))
                         Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
                     }
+                    .foregroundColor(.secondary)
+                    .frame(width: 34, height: 24)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain).mHover()
                 .help(T("Диски и устройства"))
-                .frame(width: 34)
 
-                Button { st.active = index; pane.goUp() } label: { Image(systemName: "arrow.up") }
+                Button { st.active = index; pane.goUp() } label: { Image(systemName: "arrow.up").font(.system(size: 12, weight: .medium)).foregroundColor(.secondary) }
+                    .buttonStyle(MIconButtonStyle(side: 24))
                     .help(T("Вверх"))
 
                 TextField("", text: $pathText)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(MFieldStyle())
                     .onSubmit {
                         if pane.mtp != nil { pathText = pane.displayPath; st.clearKeyFocus(); return }
                         if st.handleAddress(pathText, pane: pane, index: index) { st.clearKeyFocus(); return }
@@ -1637,17 +1643,19 @@ struct TPPaneView: View {
                     pane.showHidden.toggle()
                     pane.saveSettings()
                     pane.reload()
-                } label: { Image(systemName: pane.showHidden ? "eye" : "eye.slash") }
+                } label: { Image(systemName: pane.showHidden ? "eye" : "eye.slash").font(.system(size: 12, weight: .medium)).foregroundColor(pane.showHidden ? .accentColor : .secondary) }
+                .buttonStyle(MIconButtonStyle(side: 24))
                 .help(T("Скрытые файлы"))
             }
             .padding(6)
-            .background(isActive ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.04))
+
 
             if !pane.offDisk {
+                // поиск — утопленное поле со значком, как поиск по библиотеке в «Монтаже»
                 HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").foregroundColor(.secondary)
+                    Image(systemName: "magnifyingglass").foregroundColor(.secondary).font(.system(size: 11, weight: .medium))
                     TextField(T("Поиск"), text: $query)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.plain)
                         .onSubmit { st.clearKeyFocus() }
                         .onExitCommand { query = ""; st.clearKeyFocus() }
                     if !query.isEmpty {
@@ -1655,7 +1663,9 @@ struct TPPaneView: View {
                             .buttonStyle(.plain).foregroundColor(.secondary)
                     }
                 }
-                .padding(.horizontal, 6).padding(.bottom, 4)
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .mInset()
+                .padding(.horizontal, 6).padding(.bottom, 6)
             }
 
             HStack(spacing: 6) {
@@ -1721,16 +1731,18 @@ struct TPRootView: View {
 
     private func button(_ key: String, _ title: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(key + " " + title).lineLimit(1).frame(maxWidth: .infinity)
+            HStack(spacing: 5) {
+                Text(key).mNum(10, weight: .semibold).foregroundColor(.secondary)
+                Text(title).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
         }
     }
 
     private func paneCard(_ i: Int) -> some View {
+        // активную панель видно по курсору (синяя строка), отдельная рамка не нужна
         TPPaneView(st: st, pane: st.panes[i], search: st.panes[i].search, index: i)
             .mZone()
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.accentColor.opacity(st.active == i ? 0.6 : 0), lineWidth: 1.5)
-                .allowsHitTesting(false))
     }
 
     var body: some View {
@@ -1779,7 +1791,7 @@ final class TPWindowController: NSObject, NSWindowDelegate {
                              backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
             w.minSize = NSSize(width: 820, height: 480)
-            w.contentView = NSHostingView(rootView: LangRefresh { TPRootView(st: st) })
+            w.contentView = NSHostingView(rootView: LangRefresh { TPRootView(st: st).mToolStyle() })
             w.delegate = self
             if !w.setFrameUsingName("TPWindow") { w.center() }
             w.setFrameAutosaveName("TPWindow")

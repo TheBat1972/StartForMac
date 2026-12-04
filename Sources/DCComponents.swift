@@ -626,9 +626,9 @@ extension AudioConverter {
 extension ImageConverter {
     private func preset(_ id: String, _ symbol: String, _ f: ImgFormat, side: Int, q: Int, strip: Bool) -> ConvPreset {
         ConvPreset(id: id, symbol: symbol, title: L("pre.i." + id), hint: L("pre.i." + id + ".hint"),
-                   apply: { [self] in format = f; sizeChoice = side; quality = q; stripMeta = strip },
+                   apply: { [self] in format = f; sizeChoice = side; sizeMode = 0; quality = q; stripMeta = strip },
                    isActive: { [self] in
-                       format == f && sizeChoice == side && stripMeta == strip && (!f.isLossy || quality == q)
+                       format == f && sizeMode == 0 && sizeChoice == side && stripMeta == strip && (!f.isLossy || quality == q)
                    })
     }
 

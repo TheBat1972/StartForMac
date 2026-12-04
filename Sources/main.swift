@@ -1283,8 +1283,7 @@ struct UninstallOverlay: View {
                 content
             }
             .frame(width: 540, height: 520)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color(NSColor.windowBackgroundColor)))
-            .shadow(radius: 20)
+            .mDialog()
         }
     }
 
@@ -1514,6 +1513,11 @@ enum Permissions {
     }
 }
 
+private extension View {
+    /// Пункт окна разрешений — отдельная карточка
+    func pCard() -> some View { self.padding(10).frame(maxWidth: .infinity, alignment: .leading).mZone() }
+}
+
 struct PermissionsOverlay: View {
     @ObservedObject var store: Store
 
@@ -1521,67 +1525,62 @@ struct PermissionsOverlay: View {
         ZStack {
             Color.black.opacity(0.4).contentShape(Rectangle()).onTapGesture { }
             VStack(spacing: 0) {
-                HStack(spacing: 12) {
-                    Image(systemName: "lock.shield").font(.system(size: 28)).foregroundColor(.accentColor)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(T("Разрешения")).font(.headline)
-                        Text(T("Что нужно «StartForMac» для работы")).font(.caption).foregroundColor(.secondary)
-                    }
-                    Spacer()
-                }
-                .padding(14)
-                Divider()
+                ToolHeaderCard(symbol: "lock.shield", title: T("Разрешения"), subtitle: T("Что нужно «StartForMac» для работы"))
+                    .padding([.top, .horizontal], 12)
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        fullDisk
-                        accessibilityRow
+                    VStack(alignment: .leading, spacing: 10) {
+                        fullDisk.pCard()
+                        accessibilityRow.pCard()
                         permissionRow(T("Запись экрана и системного звука"), store.screenRecording,
                                       T("Нужна только для снимков окон (миниатюры в ⌥Tab и при наведении на значок в Dock) и точной копии обоев для новых чистых столов. Звук не записывается, снимки нигде не сохраняются и никуда не передаются. Без разрешения вместо миниатюр показываются значки приложений."),
                                       red: true,
                                       request: { _ = CGRequestScreenCaptureAccess() },
-                                      open: { Permissions.openScreenRecordingPane() })
+                                      open: { Permissions.openScreenRecordingPane() }).pCard()
                         permissionRow(T("Мониторинг ввода"), store.inputMonitoring,
                                       T("Обычно не нужен: клавиши «Пуск» принимает с доступом «Управление устройством и доступ к данным». Выдайте и этот, только если автоматический переключатель раскладки, клавиша Globe (fn) или поиск в ⌥Tab не работают. Нажатия нигде не сохраняются и никуда не передаются."),
                                       red: false,
                                       request: { Permissions.requestInputMonitoring() },
-                                      open: { Permissions.openInputMonitoringPane() })
+                                      open: { Permissions.openInputMonitoringPane() }).pCard()
                         permissionRow(T("Расширение Finder"), store.finderExtension,
                                       T("Нужно для пункта «Создать» в контекстном меню Finder (настройка «Создать» в меню Finder) и для кнопки «Сортировка» на панели Finder. Расширение включается в «Системные настройки → Расширения → Расширения Finder»: поставьте галочку у «StartForMac». Оно работает в песочнице и только сообщает приложению, в какой папке вы щёлкнули; файл создаёт «Пуск». Если статус недоступен, включите настройку и нажмите «Проверить снова»."),
                                       red: false,
                                       request: { FinderNew.shared.requestEnable() },
-                                      open: { FinderNew.openManagement() })
+                                      open: { FinderNew.openManagement() }).pCard()
                         linkInfo("square.stack.3d.up", T("Управление приложениями"),
                                  T("Статус программа прочитать не может. Нужно, чтобы удалять и менять другие программы: полное удаление приложения вместе с ним самим, переименование и перенос. Если macOS спросит или удаление не получается — включите «StartForMac» в списке."),
-                                 "Privacy_AppBundles")
+                                 "Privacy_AppBundles").pCard()
                         linkInfo("power", T("Автоматизация (выключение)"),
                                  T("Статус программа прочитать не может. Нужна только для кнопки «Выключить / Перезагрузить» в меню: «Пуск» просит программу loginwindow показать системное окно выключения. Если macOS спросит разрешение, дайте его; без него кнопка ничего не делает. Если отказали, включите «StartForMac» в разделе «Автоматизация»."),
-                                 "Privacy_Automation")
+                                 "Privacy_Automation").pCard()
                         linkInfo("location", T("Геолокация (сканер Wi-Fi)"),
                                  T("Статус программа прочитать не может. Нужна только для сканера Wi-Fi в «Сетевых инструментах»: без неё macOS прячет названия и каналы сетей. Место не определяется и не сохраняется."),
-                                 "Privacy_LocationServices")
+                                 "Privacy_LocationServices").pCard()
                         linkInfo("network", T("Локальная сеть"),
                                  T("Статус программа прочитать не может. Нужна для «Сетевых инструментов»: ping, проверка портов и поиск устройств в вашей сети."),
-                                 "Privacy_LocalNetwork")
+                                 "Privacy_LocalNetwork").pCard()
                         info("bell", T("Уведомления (таймер и напоминания)"),
-                             T("Статус программа прочитать не может. Нужны только для сигналов таймера и напоминаний; звук прозвучит и без них."))
+                             T("Статус программа прочитать не может. Нужны только для сигналов таймера и напоминаний; звук прозвучит и без них.")).pCard()
                         linkInfo("folder", T("Файлы и папки"),
                                  T("Статус программа прочитать не может. macOS спрашивает доступ к «Рабочему столу», «Документам» и «Загрузкам», когда «Пуск» собирает файлы стола, очищает его или считает мусор. Полный доступ к диску эти вопросы снимает."),
-                                 "Privacy_FilesAndFolders")
+                                 "Privacy_FilesAndFolders").pCard()
                         info("key", T("Права администратора"),
-                             T("Заранее не нужны. Окно с паролем появится само, когда понадобится удалить файлы в /Library."))
+                             T("Заранее не нужны. Окно с паролем появится само, когда понадобится удалить файлы в /Library.")).pCard()
                     }
-                    .padding(14)
+                    .padding(12)
                 }
-                Divider()
                 HStack {
                     Spacer()
-                    Button(T("Закрыть")) { store.showPermissions = false }
+                    Button(T("Закрыть")) { store.showPermissions = false }.buttonStyle(MButtonStyle(prominent: true))
                 }
-                .padding(12)
+                .padding([.bottom, .horizontal], 12)
             }
-            .frame(width: 540, height: 520)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color(NSColor.windowBackgroundColor)))
-            .shadow(radius: 20)
+            .frame(width: 560, height: 560)
+            // окно разрешений — карточка с тонким контуром, бликом и мягкой тенью, как в «Монтаже»
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(NSColor.windowBackgroundColor)))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(MTheme.hairlineStrong, lineWidth: 0.75))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(LinearGradient(colors: [MTheme.highlight, .clear], startPoint: .top, endPoint: .center), lineWidth: 0.75).padding(0.75))
+            .shadow(color: MTheme.shadow, radius: 18, y: 4)
         }
         .onAppear { store.refreshPermissions() }
     }
@@ -1912,8 +1911,7 @@ struct CleanOverlay: View {
             }
             .padding(10)
             .frame(width: 560, height: 440)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color(NSColor.windowBackgroundColor)))
-            .shadow(radius: 20)
+            .mDialog()
         }
     }
 
@@ -2245,7 +2243,13 @@ struct PasswordOverlay: View {
         ZStack {
             Color.black.opacity(0.45).contentShape(Rectangle()).onTapGesture { }
             VStack(spacing: 12) {
-                Image(systemName: "lock.shield.fill").font(.system(size: 30)).foregroundColor(.accentColor)
+                Image(systemName: "lock.shield.fill").font(.system(size: 22, weight: .semibold)).foregroundColor(.white)
+                    .frame(width: 44, height: 44)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(LinearGradient(colors: [Color.accentColor, Color.accentColor.opacity(0.7)], startPoint: .top, endPoint: .bottom)))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(LinearGradient(colors: [Color.white.opacity(0.35), Color.black.opacity(0.14)], startPoint: .top, endPoint: .bottom), lineWidth: 0.75))
+                    .shadow(color: MTheme.shadow, radius: 1.5, x: 0, y: 1)
                 Text(T("Нужен пароль администратора")).font(.headline)
                 Text(Tf("«StartForMac» вносит изменения в систему.\nПользователь: %@", "\(request.user)"))
                     .font(.callout).foregroundColor(.secondary).multilineTextAlignment(.center)
@@ -2254,8 +2258,7 @@ struct PasswordOverlay: View {
                 }
                 // Своё поле ввода: никаких подсказок менеджеров паролей и пароль никогда не виден
                 ZStack {
-                    RoundedRectangle(cornerRadius: 6).fill(Color(NSColor.textBackgroundColor))
-                    RoundedRectangle(cornerRadius: 6).stroke(Color.accentColor, lineWidth: 2)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.clear).mInset(focused: true)   // утопленное поле, как в «Монтаже»
                     if password.isEmpty {
                         Text(T("Пароль")).foregroundColor(.secondary)
                     } else {
@@ -2271,13 +2274,12 @@ struct PasswordOverlay: View {
                 .frame(width: 260, height: 26)
                 HStack {
                     Button(T("Отмена")) { cancel() }
-                    Button(T("Разрешить")) { submit() }.disabled(password.isEmpty)
+                    Button(T("Разрешить")) { submit() }.buttonStyle(MButtonStyle(prominent: true)).disabled(password.isEmpty)
                 }
             }
             .padding(22)
             .frame(width: 340)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color(NSColor.windowBackgroundColor)))
-            .shadow(radius: 20)
+            .mDialog()
         }
         .onAppear {
             InputSourceSwitcher.switchToASCII()
@@ -3403,8 +3405,7 @@ struct DiskPanel: View {
             }
             .padding(20)
             .frame(width: 340)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color(NSColor.windowBackgroundColor)))
-            .shadow(radius: 20)
+            .mDialog()
         }
     }
 
@@ -3586,8 +3587,7 @@ struct DiskPanel: View {
             }
             .padding(20)
             .frame(width: 320)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color(NSColor.windowBackgroundColor)))
-            .shadow(radius: 20)
+            .mDialog()
         }
     }
 }
@@ -3605,7 +3605,7 @@ final class DiskWindowController: NSObject, NSWindowDelegate {
             w.title = T("Анализатор диска")
             w.isReleasedWhenClosed = false
             w.minSize = NSSize(width: 640, height: 440)
-            w.contentView = NSHostingView(rootView: DiskWindowRoot(store: store, model: DiskModel.shared))
+            w.contentView = NSHostingView(rootView: DiskWindowRoot(store: store, model: DiskModel.shared).mToolStyle())
             w.delegate = self
             if !w.setFrameUsingName("DiskAnalyzerWindow") { w.center() }
             w.setFrameAutosaveName("DiskAnalyzerWindow")
@@ -4499,8 +4499,7 @@ struct FormatOverlay: View {
             }
             .padding(10)
             .frame(width: 540, height: 640)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color(NSColor.windowBackgroundColor)))
-            .shadow(radius: 20)
+            .mDialog()
         }
         .onChange(of: model.selectedID) { _ in
             model.speed.reset()
@@ -4599,7 +4598,7 @@ struct FormatOverlay: View {
                     .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Text(T("Имя")).font(.subheadline.bold())
-            TextField("USB", text: $model.label).textFieldStyle(.roundedBorder)
+            TextField("USB", text: $model.label).textFieldStyle(MFieldStyle())
             if let e = model.nameProblem ?? model.sizeProblem {
                 Text(e).font(.caption).foregroundColor(.orange)
             }
@@ -4761,7 +4760,7 @@ final class ToolWindows: NSObject, NSWindowDelegate {
                          styleMask: [.titled, .closable, .miniaturizable],
                          backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
-            w.contentView = NSHostingView(rootView: ToolWindowRoot(store: store, kind: kind))
+            w.contentView = NSHostingView(rootView: ToolWindowRoot(store: store, kind: kind).mToolStyle())
             w.setContentSize(kind.size)
             w.delegate = self
             w.center()
@@ -4893,8 +4892,7 @@ struct QuitAllOverlay: View {
             }
             .padding(10)
             .frame(width: 460, height: 440)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color(NSColor.windowBackgroundColor)))
-            .shadow(radius: 20)
+            .mDialog()
         }
     }
 
@@ -4932,7 +4930,7 @@ struct QuitAllOverlay: View {
                     Text(Tf("Будет закрыто: %@", "\(model.selectedCount)")).font(.callout).foregroundColor(.secondary)
                     Spacer()
                     Button(T("Отмена")) { store.quitAll = nil }
-                    Button(T("Закрыть программы")) { model.run() }.disabled(model.selectedCount == 0)
+                    Button(T("Закрыть программы")) { model.run() }.buttonStyle(MButtonStyle(prominent: true)).disabled(model.selectedCount == 0)
                 }
                 .padding(12)
             }
@@ -4996,8 +4994,7 @@ struct MaintenanceOverlay: View {
             }
             .padding(10)
             .frame(width: 560, height: 440)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color(NSColor.windowBackgroundColor)))
-            .shadow(radius: 20)
+            .mDialog()
         }
     }
 
@@ -5137,8 +5134,7 @@ struct BigFilesOverlay: View {
             }
             .padding(10)
             .frame(width: 560, height: 440)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color(NSColor.windowBackgroundColor)))
-            .shadow(radius: 20)
+            .mDialog()
         }
     }
 
@@ -6463,17 +6459,16 @@ struct FolderEditorOverlay: View {
             VStack(spacing: 12) {
                 Text(draft.id == nil ? T("Новая папка") : T("Переименовать папку")).font(.headline)
                 TextField(T("Название"), text: $title)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(MFieldStyle())
                     .onSubmit { save() }
                 HStack {
                     Button(T("Отмена")) { store.folderDraft = nil }
-                    Button(T("Сохранить")) { save() }.disabled(!valid)
+                    Button(T("Сохранить")) { save() }.buttonStyle(MButtonStyle(prominent: true)).disabled(!valid)
                 }
             }
             .padding(20)
             .frame(width: 320)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color(NSColor.windowBackgroundColor)))
-            .shadow(radius: 20)
+            .mDialog()
         }
     }
 
@@ -6526,13 +6521,12 @@ struct CategoryStyleOverlay: View {
                 }
                 HStack {
                     Button(T("Отмена")) { store.styleEditing = nil }
-                    Button(T("Сохранить")) { store.setCatStyle(name, st); store.styleEditing = nil }
+                    Button(T("Сохранить")) { store.setCatStyle(name, st); store.styleEditing = nil }.buttonStyle(MButtonStyle(prominent: true))
                 }
             }
             .padding(20)
             .frame(width: 320)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color(NSColor.windowBackgroundColor)))
-            .shadow(radius: 20)
+            .mDialog()
         }
     }
 }
@@ -6559,22 +6553,21 @@ struct LinkEditorOverlay: View {
             Color.black.opacity(0.4).contentShape(Rectangle()).onTapGesture { }
             VStack(spacing: 12) {
                 Text(draft.id == nil ? T("Новый сайт") : T("Изменить сайт")).font(.headline)
-                TextField(T("Название"), text: $title).textFieldStyle(.roundedBorder)
+                TextField(T("Название"), text: $title).textFieldStyle(MFieldStyle())
                 TextField(T("Адрес"), text: $url)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(MFieldStyle())
                     .onSubmit { save() }
                 if showError && !valid {
                     Text(T("Некорректный адрес")).font(.caption).foregroundColor(.orange)
                 }
                 HStack {
                     Button(T("Отмена")) { store.linkDraft = nil }
-                    Button(T("Сохранить")) { save() }.disabled(url.isEmpty)
+                    Button(T("Сохранить")) { save() }.buttonStyle(MButtonStyle(prominent: true)).disabled(url.isEmpty)
                 }
             }
             .padding(20)
             .frame(width: 340)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color(NSColor.windowBackgroundColor)))
-            .shadow(radius: 20)
+            .mDialog()
         }
     }
 
@@ -6640,10 +6633,14 @@ struct SettingsView: View {
         Divider().opacity(0.35)
     }
 
+    /// Раздел настроек: заголовок и карточка, как зоны «Монтажа»
     private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.system(size: 12, weight: .semibold)).foregroundColor(.secondary)
-            content()
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.system(size: 12, weight: .semibold)).foregroundColor(.secondary).padding(.leading, 4)
+            VStack(alignment: .leading, spacing: 8) { content() }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .mZone()
         }
         .id("sec:" + title)
     }
@@ -6808,10 +6805,11 @@ struct SettingsView: View {
                             if let v = updater.availableVersion {
                                 VStack(alignment: .leading, spacing: 6) {
                                     HStack {
-                                        Image(systemName: "arrow.down.circle.fill").foregroundColor(.orange)
+                                        Image(systemName: "arrow.down.circle.fill").foregroundColor(.accentColor)
                                         Text(Tf("Доступна новая версия %@ (у вас %@)", v, AppUpdater.currentVersion)).fontWeight(.semibold)
                                         Spacer()
                                         Button(T("Обновить")) { AppUpdater.shared.installAvailable() }
+                                            .buttonStyle(MButtonStyle(prominent: true))
                                             .disabled(updater.busy)
                                     }
                                     if !updater.availableNotes.isEmpty {
@@ -6826,7 +6824,9 @@ struct SettingsView: View {
                                     if updater.busy { Text(updater.status).font(.caption).foregroundColor(.secondary) }
                                 }
                                 .padding(10)
-                                .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.12)))
+                                // мягкая плашка: лёгкий оттенок акцента и тонкая рамка вместо яркого оранжевого
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.accentColor.opacity(0.06)))
+                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.accentColor.opacity(0.22), lineWidth: 0.75))
                             }
                             HStack {
                                 Text(updater.status.isEmpty ? Tf("Версия %@", AppUpdater.currentVersion) : updater.status)
@@ -7290,27 +7290,40 @@ struct SettingsView: View {
     var body: some View {
         ZStack {
             VStack(spacing: 0) {
-                HStack(spacing: 0) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(Tab.allCases) { t in
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(Array(Tab.allCases.enumerated()), id: \.element) { i, t in
+                            let on = tab == t
+                            let tints: [MTint] = [.blue, .purple, .orange, .green, .teal, .red, .sky, .brown, .gray]
                             Button { mc.cancelRecording(); tab = t } label: {
                                 HStack(spacing: 8) {
-                                    Image(systemName: t.symbol).frame(width: 20)
-                                    Text(t.title).lineLimit(2)
+                                    MIconTile(t.symbol, tints[i % tints.count])
+                                    Text(t.title).fontWeight(on ? .semibold : .regular).lineLimit(2)
                                     Spacer(minLength: 0)
                                 }
-                                .padding(.horizontal, 10).padding(.vertical, 8)
-                                .background(RoundedRectangle(cornerRadius: 7).fill(tab == t ? Color.accentColor.opacity(0.22) : Color.clear))
+                                .padding(.horizontal, 8).padding(.vertical, 6)
+                                .background(Group {
+                                    if on {       // выбранная вкладка приподнята, как сегмент в «Монтаже»
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .fill(LinearGradient(colors: [MTheme.raisedTop, MTheme.raisedBottom], startPoint: .top, endPoint: .bottom))
+                                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(MTheme.hairlineStrong, lineWidth: 0.75))
+                                            .shadow(color: MTheme.shadow, radius: 1, x: 0, y: 0.8)
+                                    }
+                                })
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .mHover(7)
                         }
                         Spacer()
                         Button(T("Разрешения…")) { store.showPermissions = true }
                     }
-                    .padding(12)
+                    .padding(10)
                     .frame(width: 210)
-                    Divider()
+                    .frame(maxHeight: .infinity)
+                    .background(MTheme.fieldFill)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(MTheme.hairline, lineWidth: 0.75))
                     VStack(spacing: 0) {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass").foregroundColor(.secondary)
@@ -7322,14 +7335,14 @@ struct SettingsView: View {
                         }
                     }
                     .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.07)))
-                    .padding(.horizontal, 20).padding(.top, 12)
+                    .mInset()
+                    .padding(.horizontal, 10).padding(.top, 2)
                     ZStack(alignment: .top) {
                     ScrollViewReader { proxy in
                         ScrollView {
                             currentTab
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(20)
+                                .padding(.horizontal, 12).padding(.vertical, 14)
                         }
                         // плашка подтверждения появляется внизу списка — прокручиваем к ней, чтобы она была сразу видна
                         .onReceive(nav.$token) { _ in
@@ -7350,15 +7363,15 @@ struct SettingsView: View {
                     }
                     }
                 }
-                Divider()
+                .padding([.top, .horizontal], 10)
                 HStack {
                     Spacer()
                     Button(T("Готово")) { mc.cancelRecording(); SettingsWindowController.shared.close() }
-                        .keyboardShortcut(.defaultAction)
+                        .keyboardShortcut(.defaultAction).buttonStyle(MButtonStyle(prominent: true))
                 }
                 .padding(12)
             }
-            if store.showPermissions { PermissionsOverlay(store: store) }
+            if store.showPermissions { PermissionsOverlay(store: store).mToolStyle() }
         }
         .onAppear { mc.syncSettings() }
     }
@@ -7394,7 +7407,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                              backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
             w.minSize = NSSize(width: 700, height: 480)
-            w.contentView = NSHostingView(rootView: SettingsWindowRoot(store: store, mc: mc, resetPlacement: resetPlacement))
+            w.contentView = NSHostingView(rootView: SettingsWindowRoot(store: store, mc: mc, resetPlacement: resetPlacement).mToolStyle())
             w.delegate = self
             if !w.setFrameUsingName("SettingsWindow") { w.center() }
             w.setFrameAutosaveName("SettingsWindow")
@@ -7483,7 +7496,7 @@ struct RootView: View {
             ToolEntry(title: T("Обслуживание"), symbol: "wrench.and.screwdriver", words: "обслуживание dns кэш перестроить spotlight launch services права диска maintenance") { store.beginMaint() },
             ToolEntry(title: T("Анализатор диска"), symbol: "chart.pie", words: "диск место занято папки размер анализ disk analyzer space usage") { store.beginDisk() },
             ToolEntry(title: T("Внешние диски"), symbol: "externaldrive", words: "флешка внешний диск форматировать стереть извлечь usb external drive format erase") { store.beginFormat() },
-            ToolEntry(title: T("Загрузка и конвертация"), symbol: "arrow.down.circle", words: "скачать видео ютуб youtube mp3 аудио конвертер конвертировать формат изображения предустановки пресеты готовые настройки киндл kindle читалка fb2 epub книга word docx pdf скан распознавание ocr iphone ipad apple tv youtube telegram whatsapp почта сайт gif download convert presets ffmpeg") { DCWindowController.shared.show(store: store) },
+            ToolEntry(title: T("Загрузка и конвертация"), symbol: "arrow.down.circle", words: "скачать видео ютуб youtube mp3 аудио конвертер конвертировать формат изображения предустановки пресеты готовые настройки киндл kindle читалка fb2 epub книга обложка книги cover точный размер вписать растянуть заполнить ширина высота word docx pdf скан распознавание ocr iphone ipad apple tv youtube telegram whatsapp почта сайт gif download convert presets ffmpeg") { DCWindowController.shared.show(store: store) },
             ToolEntry(title: T("Видео монтаж"), symbol: "film.stack", words: "монтаж видео редактор звёздные войны графические вставки подложка рваная бумага лента маркер плашка наклонный титр бегущая строка вдаль перспектива склеить склейка нарезка дорожки таймлайн переходы вспышка наложение растворение титры текст звук музыка громкость обрезать разрезать картинка в картинке стабилизация стоп-кадр плавная скорость замедление ускорение шумодав компрессор громкость LUFS solo mute вход выход отметки копировать свойства stabilization freeze frame speed ramp noise reduction compressor loudness дакинг приглушение музыки под голос диктор панорама баланс запись голоса озвучка микрофон ducking pan voice over record microphone предсборка просмотра прогресс сборки кеш скорость сборки аппаратное чтение preview pre-build progress build speed цветокоррекция цветокор колёса цвета тени средние света кривые lut cube таблица цвета осциллограф вектороскоп приборы вторичная коррекция выбор цвета небо кожа трава маска виньетка градиент secondary correction hsl key mask vignette gradient color grading colour wheels lift gamma gain curves waveform vectorscope scopes кеинг хромакей вырезание фона зелёный экран пипетка экспорт chroma key green screen keying свойства файла информация о файле кодек битрейт частота кадров разрешение исходник file properties media info codec bitrate frame rate окна монтажа одно два четыре окна отдельные окна панелей раздельные окна несколько мониторов второй монитор библиотека просмотр свойства монтажный стол separate windows panels multiple monitors second display dual screen detach panels video editor montage timeline tracks transitions titles cut trim merge") { MontageLauncher.open() },
             ToolEntry(title: T("Диспетчер задач"), symbol: "chart.bar.xaxis", words: "процессы завершить программу нагрузка процессор память cpu ram task manager activity monitor") { TMWindowController.shared.show() },
             ToolEntry(title: T("Пипетка и линейка"), symbol: "eyedropper", words: "цвет пипетка линейка транспортир угол пиксели hex rgb color picker ruler protractor") { ScreenToolsController.shared.show() },
@@ -7754,10 +7767,7 @@ struct RootView: View {
                     }
                 }
                 .padding(.horizontal, 8).padding(.vertical, 5)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color(NSColor.textBackgroundColor)))
-                .overlay(RoundedRectangle(cornerRadius: 6)
-                    .stroke(searchFocused ? Color.accentColor.opacity(0.8) : Color.gray.opacity(0.35),
-                            lineWidth: searchFocused ? 2 : 1))
+                .mInset(focused: searchFocused)          // оформление как в «Монтаже» (на пробу)
                 .padding([.top, .horizontal], 14)
                 HStack {
                     Text(searching ? T("Результаты поиска") : T(store.currentSelection))
@@ -7998,13 +8008,13 @@ struct RootView: View {
             }
         }
         .overlay {
-            if let m = store.uninstall { UninstallOverlay(model: m, store: store) }
-            if let q = store.quitAll { QuitAllOverlay(model: q, store: store) }
-            if let d = store.folderDraft { FolderEditorOverlay(draft: d, store: store).id(d.key) }
-            if let n = store.styleEditing { CategoryStyleOverlay(name: n, store: store).id(n) }
-            if let d = store.linkDraft { LinkEditorOverlay(draft: d, store: store).id(d.key) }
-            if let pr = store.pwRequest, store.pwTool == nil { PasswordOverlay(request: pr, store: store) }
-            if store.showPermissions { PermissionsOverlay(store: store) }
+            if let m = store.uninstall { UninstallOverlay(model: m, store: store).mToolStyle() }
+            if let q = store.quitAll { QuitAllOverlay(model: q, store: store).mToolStyle() }
+            if let d = store.folderDraft { FolderEditorOverlay(draft: d, store: store).mToolStyle().id(d.key) }
+            if let n = store.styleEditing { CategoryStyleOverlay(name: n, store: store).mToolStyle().id(n) }
+            if let d = store.linkDraft { LinkEditorOverlay(draft: d, store: store).mToolStyle().id(d.key) }
+            if let pr = store.pwRequest, store.pwTool == nil { PasswordOverlay(request: pr, store: store).mToolStyle() }
+            if store.showPermissions { PermissionsOverlay(store: store).mToolStyle() }
         }
         .overlay(alignment: .bottom) { dropBanner }
         .onExitCommand { close() }
@@ -8376,10 +8386,13 @@ struct RootView: View {
         }
         }
         .frame(width: toolsSize.width, height: min(toolsSize.height, maxHeight))
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color(NSColor.windowBackgroundColor)))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.12), lineWidth: 1))
-        .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
+        // меню «Инструменты» — карточка с тонким контуром, бликом и мягкой тенью, как в «Монтаже» (на пробу)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(NSColor.windowBackgroundColor)))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(MTheme.hairlineStrong, lineWidth: 0.75))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(LinearGradient(colors: [MTheme.highlight, .clear], startPoint: .top, endPoint: .center), lineWidth: 0.75).padding(0.75))
+        .shadow(color: MTheme.shadow, radius: 8, y: 2)
+        .shadow(color: MTheme.shadow.opacity(0.5), radius: 0.6, y: 0.5)
     }
 
     private func setToolsSize(_ sz: CGSize) {
@@ -8520,7 +8533,7 @@ struct RootView: View {
 
     private var nameField: some View {
         TextField(T("Название"), text: $draft)
-            .textFieldStyle(.roundedBorder)
+            .textFieldStyle(MFieldStyle())
             .focused($nameFocused)
             .onSubmit { commitEdit() }
             .onChange(of: nameFocused) { focused in if !focused { commitEdit() } }
@@ -8541,9 +8554,17 @@ struct RootView: View {
                 if name != recentCategory { Text("\(store.count(in: name))").font(.caption).foregroundColor(.secondary) }
             }
             .padding(.horizontal, 8).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 7)
-                .fill(isDropTarget ? Color.accentColor.opacity(0.4)
-                      : (isSelected ? Color.accentColor.opacity(0.25) : Color.clear)))
+            // выбранная категория — приподнятая плашка, как сегмент в «Монтаже», но полупрозрачная: на прозрачном фоне окна не слепит
+            .background(Group {
+                if isDropTarget { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.accentColor.opacity(0.4)) }
+                else if isSelected {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(LinearGradient(colors: [MTheme.raisedTop, MTheme.raisedBottom], startPoint: .top, endPoint: .bottom))
+                        .opacity(0.58)
+                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(MTheme.hairlineStrong, lineWidth: 0.75))
+                        .shadow(color: MTheme.shadow, radius: 1, x: 0, y: 0.8)
+                }
+            })
             .overlay(RoundedRectangle(cornerRadius: 7)
                 .stroke(Color.accentColor, lineWidth: isDropTarget ? 2 : 0))
             .hoverHighlight(7)
@@ -8691,6 +8712,11 @@ struct RootView: View {
 
 // MARK: - Окно и приложение
 
+/// Окно «Пуска» принимает щелчок сразу, даже когда оно не в фокусе: первое нажатие на кнопку срабатывает, а не уходит на активацию окна
+final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 final class PopupWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
@@ -8750,7 +8776,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(forName: .languageChanged, object: nil, queue: .main) { [weak self] _ in
             self?.setupMenu()
         }
-        let host = NSHostingView(rootView: RootView(store: store, close: { [weak self] in self?.hide() },
+        let host = FirstMouseHostingView(rootView: RootView(store: store, close: { [weak self] in self?.hide() },
                                               resetPlacement: { [weak self] in self?.resetPlacement() }))
         window = PopupWindow(contentRect: NSRect(origin: .zero, size: defaultWindowSize),
                              styleMask: [.borderless, .resizable], backing: .buffered, defer: false)

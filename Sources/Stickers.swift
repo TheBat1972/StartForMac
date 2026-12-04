@@ -1246,7 +1246,7 @@ final class StickersController: NSObject, NSWindowDelegate {
                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
             w.minSize = NSSize(width: 400, height: 380)
-            w.contentView = NSHostingView(rootView: LangRefresh { StickersListView() })
+            w.contentView = NSHostingView(rootView: LangRefresh { StickersListView().mToolStyle() })
             w.delegate = self
             if !w.setFrameUsingName("StickersWindow") { w.center() }
             w.setFrameAutosaveName("StickersWindow")

@@ -1,5 +1,29 @@
 # Что нового / What's new
 
+### Версия 21.0
+
+**Добавлено**
+
+- «Косынка» и «Дурак»: новая колода — карты в два раза чётче, с одинаковыми скруглёнными углами и аккуратной рамкой; рубашки с теми же углами.
+- Конвертер, «Текст и документы»: при сохранении в FB2 и EPUB можно добавить обложку — «Из названия» (цветная обложка с названием книги) или «Картинка» (своя, для всех файлов в очереди); картинка сама подгоняется под формат обложки. Если файл уже FB2 или EPUB и сохраняется в тот же формат, в нём заменяется обложка (старая убирается), текст не трогается. Галочка «Растягивать» растягивает картинку на всю обложку.
+- Конвертер, «Картинки»: «Точный размер» — картинка вгоняется ровно в ширину × высоту: «Растянуть», «Вписать» (с полями) или «Заполнить» (лишнее обрезается); маленькие картинки при этом увеличиваются.
+- Окна инструментов оформлены как «Монтаж»: объёмные кнопки (тонкий контур, блик, мягкая тень, подсветка под указателем, «вдавливание» при нажатии), главные кнопки выделены цветом, поля ввода утоплены с мягкой внутренней тенью, значок в шапке с бликом и тенью. Конвертер, очистка мусора, большие файлы, дубликаты, обслуживание, анализатор диска, форматирование дисков, удаление и закрытие программ, сетевые инструменты, обмен файлами, пипетка и линейка, горячие клавиши, сведения о системе, стикеры, UnRAR, калькулятор, таймеры, выбор иконки. В том же стиле диспетчер задач: вкладки — переключатель в рамке, кнопки справа — группа значков, содержимое вкладки — карточка. Так же оформлены файловый менеджер (активная панель видна только по курсору, без рамки; кнопки панелей — значки, поиск — утопленное поле, строки со скруглённой подсветкой, кнопки F2–F8 объёмные), калькулятор (объёмные клавиши, вкладки и категории конвертера в новом стиле), таймер, секундомер и напоминания (вкладки в рамке, утопленное табло, круги в карточке), буфер обмена (выбранная строка приподнята, номера — маленькие клавиши, кнопки-значки) и окно разрешений (шапка со значком, каждое разрешение — карточка); всплывающие окна (пароль администратора, подтверждения инструментов, редакторы папок, ссылок и значков категорий, подсказка горячих клавиш) — карточки с тонким контуром, бликом и мягкой тенью, главная кнопка выделена цветом и настройки «Пуска» (вкладки слева с цветными значками, разделы — карточки, плашка нового обновления мягкого цвета). В главном окне «Пуска» на пробу: поле поиска и меню «Инструменты» в том же стиле, выбранная категория — полупрозрачная приподнятая плашка. В играх (Arcan, Pac-Man, Snake, пасьянс) кнопки объёмные, «Новая игра» выделена цветом, счёт и надписи поверх поля — стеклянные плашки с тонким контуром и бликом.
+
+**Исправлено**
+
+- Исправлено срабатывание кнопок в окне «Пуска» с первого нажатия.
+### Version 21.0
+
+**Added**
+
+- Solitaire and Durak: a new deck — cards twice as sharp, with identical rounded corners and a neat border; the backs have the same corners.
+- Converter, “Text & Documents”: FB2 and EPUB can now get a cover — “From title” (a coloured cover with the book title) or “Picture” (your own, for every file in the queue); the picture is fitted to the cover shape automatically. An FB2 or EPUB saved to the same format just gets its cover replaced (the old one is removed) while the text is left alone. The “Stretch” checkbox stretches the picture over the whole cover.
+- Converter, “Pictures”: “Exact size” — the picture is made exactly width × height: “Stretch”, “Fit” (with margins) or “Fill” (edges cropped); small pictures are enlarged.
+- Tool windows now look like Montage: raised buttons (thin outline, highlight, soft shadow, hover highlight, press-in), main buttons in the accent colour, inset text fields with a soft inner shadow, and a header icon with a highlight and shadow. Converter, junk cleaning, large files, duplicates, maintenance, disk analyzer, disk formatting, uninstalling and quitting apps, network tools, file sharing, colour picker and ruler, hotkeys, system info, stickers, UnRAR, calculator, timers, icon picker. Task Manager gets the same look: tabs as a framed switch, the buttons on the right as an icon group, the tab content as a card. The file manager (the active pane is shown only by its cursor, without a frame; pane buttons as icons, an inset search field, rounded row highlights, raised F2–F8 buttons), the calculator (raised keys, new-style tabs and converter categories), the timer, stopwatch and reminders (framed tabs, an inset display, laps in a card), the clipboard (raised selected row, numbers as little keys, icon buttons) and the permissions window (header with an icon, each permission as a card); pop-up windows (administrator password, tool confirmations, folder, link and category icon editors, the hotkey hint) are cards with a thin outline, highlight and soft shadow, with the main button in the accent colour and Start settings (tabs on the left with coloured icons, sections as cards, a softer new-update banner) got the same look. In the main Start window, as a trial: the search field and the Tools menu in the same style, the selected category as a translucent raised plate. In the games (Arcan, Pac-Man, Snake, Solitaire) buttons are raised, “New game” is in the accent colour, and the score and messages over the field are glass plates with a thin outline and highlight.
+
+**Fixed**
+
+- Fixed buttons in the Start window not always working on the first click.
 ### Версия 20.0
 
 **Добавлено**

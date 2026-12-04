@@ -417,7 +417,7 @@ final class TimerHub: ObservableObject {
         let hub = self
         let close: () -> Void = { [weak p] in p?.close() }
         let host = NSHostingController(rootView: LangRefresh {
-            TimerPanelView(hub: hub, onClose: close, onCloseAll: { close(); hub.closeAll() }, fixedHeight: Self.popoverHeight)
+            TimerPanelView(hub: hub, onClose: close, onCloseAll: { close(); hub.closeAll() }, fixedHeight: Self.popoverHeight).mToolStyle()
         })
         host.view.frame = NSRect(x: 0, y: 0, width: 400, height: Self.popoverHeight)
         p.contentViewController = host
@@ -453,13 +453,8 @@ struct TimerPanelView: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack(spacing: 8) {
-                Picker("", selection: $tab) {
-                    Text(T("Таймер")).tag(0)
-                    Text(T("Секундомер")).tag(1)
-                    Text(T("Напоминания")).tag(2)
-                }
-                .pickerStyle(.segmented).labelsHidden()
-                .frame(maxWidth: .infinity)
+                MSegmentTabs(selection: $tab, titles: [T("Таймер"), T("Секундомер"), T("Напоминания")], tags: [0, 1, 2])
+                Spacer(minLength: 0)
                 if let close = onClose {
                     Button(action: close) {
                         Image(systemName: "xmark.circle.fill").font(.system(size: 16)).foregroundColor(.secondary)
@@ -533,6 +528,8 @@ struct TimerPanelView: View {
             Text(TimerHub.format(active ? hub.timerLeft : (Double(customMin.replacingOccurrences(of: ",", with: ".")) ?? 0) * 60))
                 .font(.system(size: 44, weight: .light, design: .monospaced))
                 .foregroundColor(hub.timerFinished ? .red : (hub.timerPausedLeft != nil ? .secondary : .primary))
+                .frame(maxWidth: .infinity).padding(.vertical, 6)
+                .mInset(radius: 10)                    // табло — утопленное, как поля «Монтажа»
             if active {
                 if hub.timerFinished {
                     Text(T("Время вышло")).foregroundColor(.red)
@@ -540,7 +537,7 @@ struct TimerPanelView: View {
                 HStack {
                     if !hub.timerFinished {
                         if hub.timerRunning { Button(T("Пауза")) { hub.pauseTimer() } }
-                        else { Button(T("Продолжить")) { hub.resumeTimer() } }
+                        else { Button(T("Продолжить")) { hub.resumeTimer() }.buttonStyle(MButtonStyle(prominent: true)) }
                     }
                     if !hub.timerFinished || onCloseAll == nil { Button(T("Сбросить")) { hub.resetTimer() } }
                 }
@@ -552,9 +549,10 @@ struct TimerPanelView: View {
                     }
                 }
                 HStack {
-                    TextField(T("Минут"), text: $customMin).textFieldStyle(.roundedBorder).frame(width: 90)
+                    TextField(T("Минут"), text: $customMin).textFieldStyle(MFieldStyle()).frame(width: 90)
                         .onSubmit { startCustom() }
                     Button(T("Старт")) { startCustom() }
+                        .buttonStyle(MButtonStyle(prominent: true))
                         .disabled((Double(customMin.replacingOccurrences(of: ",", with: ".")) ?? 0) <= 0)
                 }
             }
@@ -570,31 +568,39 @@ struct TimerPanelView: View {
         VStack(spacing: 12) {
             Text(TimerHub.format(hub.swElapsed, tenths: true))
                 .font(.system(size: 44, weight: .light, design: .monospaced))
-            HStack {
+                .frame(maxWidth: .infinity).padding(.vertical, 6)
+                .mInset(radius: 10)                    // табло — утопленное, как поля «Монтажа»
+            HStack(spacing: 8) {
                 Button(hub.swRunning ? T("Стоп") : T("Старт")) { hub.toggleStopwatch() }
+                    .buttonStyle(MButtonStyle(prominent: !hub.swRunning))
                 Button(T("Круг")) { hub.lap() }.disabled(!hub.swRunning)
                 Button(T("Сбросить")) { hub.resetStopwatch() }.disabled(hub.swElapsed == 0)
             }
             if !hub.laps.isEmpty {
                 ScrollView {
-                    VStack(spacing: 2) {
+                    VStack(spacing: 0) {
                         ForEach(Array(hub.laps.enumerated()), id: \.offset) { i, t in
                             HStack {
-                                Text("\(hub.laps.count - i)").foregroundColor(.secondary)
+                                Text(T("Круг") + " \(hub.laps.count - i)").mNum(12).foregroundColor(.secondary)
                                 Spacer()
-                                Text(TimerHub.format(t, tenths: true)).font(.system(.body, design: .monospaced))
+                                Text(TimerHub.format(t, tenths: true)).font(.system(size: 13, design: .monospaced))
                             }
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(i % 2 == 0 ? Color.primary.opacity(0.035) : .clear))
+                            .mHover(5)
                         }
                     }
+                    .padding(4)
                 }
                 .frame(maxHeight: 110)
+                .mZone()                                // круги — в карточке
             }
         }
     }
 
     private var reminders: some View {
         VStack(alignment: .leading, spacing: 10) {
-            TextField(T("О чём напомнить"), text: $text).textFieldStyle(.roundedBorder)
+            TextField(T("О чём напомнить"), text: $text).textFieldStyle(MFieldStyle())
                 .onSubmit { add() }
             HStack {
                 DatePicker("", selection: $when, displayedComponents: [.date, .hourAndMinute]).labelsHidden()
@@ -692,6 +698,7 @@ struct TimersOverlay: View {
             ZStack(alignment: .topTrailing) {
                 Color.clear.contentShape(Rectangle()).onTapGesture { close() }
                 TimerPanelView(hub: hub, onClose: close)
+                    .mToolStyle()
                     .background(VisualEffect())
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .shadow(radius: 12)

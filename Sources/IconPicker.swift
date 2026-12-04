@@ -152,7 +152,7 @@ final class IconPickerController: NSObject, NSWindowDelegate {
         let view = IconPickerView(name: name, icon: icon, hasCustom: hasCustom, apply: apply, reset: reset, store: store,
                                   pickFile: { [weak self] in self?.pickFile(apply: apply) },
                                   close: { [weak self] in DispatchQueue.main.async { self?.window?.close() } })
-        w.contentView = NSHostingView(rootView: LangRefresh { view })
+        w.contentView = NSHostingView(rootView: LangRefresh { view.mToolStyle() })
         w.center()
         w.delegate = self
         window = w

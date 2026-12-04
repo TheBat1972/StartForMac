@@ -118,7 +118,7 @@ struct ScreenToolsView: View {
                 Label(T("Выбрать цвет на экране"), systemImage: "eyedropper").frame(maxWidth: .infinity)
             }
             .controlSize(.large)
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(MButtonStyle(prominent: true))
             if !m.history.isEmpty {
                 HStack {
                     Text(T("Последние цвета")).font(.caption).foregroundColor(.secondary)
@@ -191,7 +191,7 @@ final class ScreenToolsController: NSObject, NSWindowDelegate {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 440),
                              styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
-            w.contentView = NSHostingView(rootView: LangRefresh { ScreenToolsView() })
+            w.contentView = NSHostingView(rootView: LangRefresh { ScreenToolsView().mToolStyle() })
             w.delegate = self
             if !w.setFrameUsingName("ScreenToolsWindow") { w.center() }
             w.setFrameAutosaveName("ScreenToolsWindow")

@@ -38,6 +38,12 @@ final class ImageConverter: ObservableObject {
     /// Длинная сторона в пикселях; 0 — как в оригинале, -1 — своё значение из customSide
     @Published var sizeChoice: Int { didSet { UserDefaults.standard.set(sizeChoice, forKey: "img.size") } }
     @Published var customSide: String { didSet { UserDefaults.standard.set(customSide, forKey: "img.customSide") } }
+    /// 0 — по длинной стороне (только уменьшение), 1 — точный размер «ширина × высота»
+    @Published var sizeMode: Int { didSet { UserDefaults.standard.set(sizeMode, forKey: "img.sizeMode") } }
+    @Published var exactW: String { didSet { UserDefaults.standard.set(exactW, forKey: "img.exactW") } }
+    @Published var exactH: String { didSet { UserDefaults.standard.set(exactH, forKey: "img.exactH") } }
+    /// Как вогнать в точный размер: 0 — растянуть, 1 — вписать целиком (поля), 2 — заполнить (лишнее обрезается)
+    @Published var fitMode: Int { didSet { UserDefaults.standard.set(fitMode, forKey: "img.fitMode") } }
     /// Убирать из файла геопозицию, модель камеры и прочие метаданные (по умолчанию — да)
     @Published var stripMeta: Bool { didSet { UserDefaults.standard.set(stripMeta, forKey: "img.strip") } }
 
@@ -53,6 +59,18 @@ final class ImageConverter: ObservableObject {
         sizeChoice = (ImageConverter.sizes + [-1]).contains(s) ? s : 0
         customSide = d.string(forKey: "img.customSide") ?? "1500"
         stripMeta = d.object(forKey: "img.strip") as? Bool ?? true
+        sizeMode = d.integer(forKey: "img.sizeMode") == 1 ? 1 : 0
+        exactW = d.string(forKey: "img.exactW") ?? "1920"
+        exactH = d.string(forKey: "img.exactH") ?? "1080"
+        let fm = d.integer(forKey: "img.fitMode")
+        fitMode = (0...2).contains(fm) ? fm : 1
+    }
+
+    /// Точный размер или nil (режим «по длинной стороне» или размер не введён)
+    var exactSize: (w: Int, h: Int)? {
+        guard sizeMode == 1, let w = Int(exactW.trimmingCharacters(in: .whitespaces)), let h = Int(exactH.trimmingCharacters(in: .whitespaces)),
+              w > 0, h > 0, w <= 20000, h <= 20000 else { return nil }
+        return (w, h)
     }
 
     var hasWaiting: Bool { jobs.contains { $0.state == .waiting } }
@@ -105,10 +123,10 @@ final class ImageConverter: ObservableObject {
         }
         jobs[i].state = .running(-1)
         let job = jobs[i]
-        let fmt = format, q = quality, side = maxSide, strip = stripMeta
+        let fmt = format, q = quality, side = maxSide, strip = stripMeta, exact = exactSize, fit = fitMode
         let dir = defaultOutputDir(for: job.input)
         DispatchQueue.global(qos: .userInitiated).async {
-            let r = Self.convert(job.input, format: fmt, quality: q, maxSide: side, strip: strip, dir: dir)
+            let r = Self.convert(job.input, format: fmt, quality: q, maxSide: side, strip: strip, dir: dir, exact: exact, fit: fit)
             DispatchQueue.main.async {
                 if let k = self.jobs.firstIndex(where: { $0.id == job.id }) {
                     switch r {
@@ -124,7 +142,8 @@ final class ImageConverter: ObservableObject {
     struct ImgError: Error { let message: String }
 
     /// Читает картинку, при необходимости уменьшает (с учётом поворота из EXIF) и записывает в выбранном формате
-    static func convert(_ input: URL, format: ImgFormat, quality: Int, maxSide: Int, strip: Bool, dir: URL) -> Result<URL, ImgError> {
+    static func convert(_ input: URL, format: ImgFormat, quality: Int, maxSide: Int, strip: Bool, dir: URL,
+                        exact: (w: Int, h: Int)? = nil, fit: Int = 1) -> Result<URL, ImgError> {
         guard let src = CGImageSourceCreateWithURL(input as CFURL, nil), CGImageSourceGetCount(src) > 0,
               let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] else {
             return .failure(ImgError(message: L("img.errOpen")))
@@ -133,12 +152,12 @@ final class ImageConverter: ObservableObject {
         let h = (props[kCGImagePropertyPixelHeight] as? Int) ?? 0
         let longest = max(w, h)
         // не увеличиваем: если нужная сторона больше исходной, размер остаётся прежним
-        let target = (maxSide > 0 && maxSide < longest) ? maxSide : longest
+        let target = exact != nil ? longest : ((maxSide > 0 && maxSide < longest) ? maxSide : longest)
         let opts: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: max(target, 1)]
-        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else {
+        guard var cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else {
             return .failure(ImgError(message: L("img.errOpen")))
         }
         // формат результата: «Как есть» оставляет JPEG, PNG, HEIC и TIFF, остальное (WebP, GIF, BMP…) станет PNG
@@ -149,6 +168,27 @@ final class ImageConverter: ObservableObject {
             else if t?.conforms(to: .heic) == true { out = .heic }
             else if t?.conforms(to: .tiff) == true { out = .tiff }
             else { out = .png }
+        }
+        // точный размер: картинка вгоняется в ширину × высоту (здесь можно и увеличивать)
+        if let e = exact {
+            let alpha = out == .png || out == .tiff || out == .heic
+            guard let ctx = CGContext(data: nil, width: e.w, height: e.h, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: alpha ? CGImageAlphaInfo.premultipliedLast.rawValue : CGImageAlphaInfo.noneSkipLast.rawValue) else {
+                return .failure(ImgError(message: L("img.errWrite")))
+            }
+            ctx.interpolationQuality = .high
+            let W = CGFloat(e.w), H = CGFloat(e.h), iw = CGFloat(cg.width), ih = CGFloat(cg.height)
+            if out != .png && out != .tiff { ctx.setFillColor(NSColor.white.cgColor); ctx.fill(CGRect(x: 0, y: 0, width: W, height: H)) }   // поля: у PNG и TIFF прозрачные
+            let rect: CGRect
+            switch fit {
+            case 0: rect = CGRect(x: 0, y: 0, width: W, height: H)                              // растянуть
+            case 2: let k = max(W / iw, H / ih); rect = CGRect(x: (W - iw * k) / 2, y: (H - ih * k) / 2, width: iw * k, height: ih * k)   // заполнить
+            default: let k = min(W / iw, H / ih); rect = CGRect(x: (W - iw * k) / 2, y: (H - ih * k) / 2, width: iw * k, height: ih * k)  // вписать
+            }
+            ctx.draw(cg, in: rect)
+            guard let r = ctx.makeImage() else { return .failure(ImgError(message: L("img.errWrite"))) }
+            cg = r
         }
         let uti: UTType, ext: String
         switch out {
@@ -218,6 +258,31 @@ struct ImagesView: View {
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
                 }
                 OptionRow(L("img.size")) {
+                    Picker("", selection: $c.sizeMode) {
+                        Text(L("img.byLongSide")).tag(0)
+                        Text(L("img.exact")).tag(1)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                }
+                if c.sizeMode == 1 {
+                OptionRow("") {
+                    HStack(spacing: 6) {
+                        TextField("", text: $c.exactW).frame(width: 64)
+                        Text("×").foregroundColor(.secondary)
+                        TextField("", text: $c.exactH).frame(width: 64)
+                        Text("px").foregroundColor(.secondary)
+                        Picker("", selection: $c.fitMode) {
+                            Text(L("img.fitStretch")).tag(0)
+                            Text(L("img.fitFit")).tag(1)
+                            Text(L("img.fitFill")).tag(2)
+                        }
+                        .pickerStyle(.segmented).labelsHidden().fixedSize()
+                        .padding(.leading, 8)
+                    }
+                }
+                OptionRow("") { HintText(L("img.exactHint")) }
+                } else {
+                OptionRow("") {
                     HStack(spacing: 8) {
                         Picker("", selection: $c.sizeChoice) {
                             Text(L("img.original")).tag(0)
@@ -232,6 +297,7 @@ struct ImagesView: View {
                     }
                 }
                 OptionRow("") { HintText(L("img.sizeHint")) }
+                }
                 OptionRow(L("common.quality")) {
                     if c.format == .png || c.format == .tiff {
                         Text(L("img.lossless")).foregroundColor(.secondary)
@@ -272,7 +338,7 @@ struct ImagesView: View {
                     Button(L("common.stop")) { c.stop() }
                 } else {
                     Button(L("common.convert")) { c.start() }
-                        .keyboardShortcut(.defaultAction)
+                        .keyboardShortcut(.defaultAction).buttonStyle(MButtonStyle(prominent: true))
                         .disabled(!c.hasWaiting)
                 }
             }

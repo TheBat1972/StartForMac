@@ -252,6 +252,40 @@ struct MSegmentIcons: View {
     }
 }
 
+/// Вкладки текстом в стиле «Монтажа»: выбранная приподнята над утопленной подложкой
+struct MSegmentTabs: View {
+    @Binding var selection: Int
+    let titles: [String]
+    let tags: [Int]
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(zip(titles, tags)), id: \.1) { title, tag in
+                let on = selection == tag
+                Button { withAnimation(.easeOut(duration: 0.15)) { selection = tag } } label: {
+                    Text(title)
+                        .font(.system(size: 12, weight: on ? .semibold : .regular))
+                        .foregroundColor(on ? .primary : .secondary)
+                        .lineLimit(1).fixedSize()
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(Group {
+                            if on {
+                                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                    .fill(LinearGradient(colors: [MTheme.raisedTop, MTheme.raisedBottom], startPoint: .top, endPoint: .bottom))
+                                    .overlay(RoundedRectangle(cornerRadius: 5.5, style: .continuous).strokeBorder(MTheme.hairlineStrong, lineWidth: 0.75))
+                                    .shadow(color: MTheme.shadow, radius: 1, x: 0, y: 0.8)
+                            }
+                        })
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 7.5, style: .continuous).fill(MTheme.fieldFill))
+        .overlay(RoundedRectangle(cornerRadius: 7.5, style: .continuous).strokeBorder(MTheme.hairline, lineWidth: 0.75))
+    }
+}
+
 /// Группа кнопок на общей подложке: родственные действия видны одним блоком
 struct MToolGroup<Content: View>: View {
     @ViewBuilder var content: Content
@@ -289,6 +323,9 @@ struct ToolHeaderCard: View {
                 .frame(width: 38, height: 38)
                 .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .fill(LinearGradient(colors: [Color.accentColor, Color.accentColor.opacity(0.7)], startPoint: .top, endPoint: .bottom)))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(LinearGradient(colors: [Color.white.opacity(0.35), Color.black.opacity(0.14)], startPoint: .top, endPoint: .bottom), lineWidth: 0.75))
+                .shadow(color: MTheme.shadow, radius: 1.5, x: 0, y: 1)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.headline)
                 if !subtitle.isEmpty { Text(subtitle).font(.caption).foregroundColor(.secondary).lineLimit(2) }
@@ -387,6 +424,27 @@ func mBookmarkLanes(_ marks: [MMark], pps: Double, labels: Bool) -> (lanes: [UUI
 }
 
 
+extension View {
+    /// Оформление окна инструмента, как в «Монтаже»: обычные кнопки — объёмные (MButtonStyle), поля ввода — утопленные (MFieldStyle).
+    /// Кнопки и поля со своим стилем (.plain, .borderless, значки) не меняются
+    func mToolStyle() -> some View { self.buttonStyle(MButtonStyle()).textFieldStyle(MFieldStyle()) }
+}
+
+extension View {
+    /// Всплывающее окно поверх «Пуска» или инструмента (пароль, подтверждение, редактор): карточка с тонким контуром, бликом и мягкой тенью
+    func mDialog(radius: CGFloat = 12) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return self
+            .background(shape.fill(Color(nsColor: .windowBackgroundColor)))
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(MTheme.hairlineStrong, lineWidth: 0.75).allowsHitTesting(false))
+            .overlay(shape.strokeBorder(LinearGradient(colors: [MTheme.highlight, .clear], startPoint: .top, endPoint: .center), lineWidth: 0.75)
+                        .padding(0.75).allowsHitTesting(false))
+            .shadow(color: MTheme.shadow, radius: 18, x: 0, y: 4)
+            .shadow(color: MTheme.shadow.opacity(0.5), radius: 0.8, x: 0, y: 0.5)
+    }
+}
+
 /// Поле ввода «Монтажа»: утопленное, с мягкой внутренней тенью и акцентным контуром при фокусе
 struct MFieldStyle: TextFieldStyle {
     func _body(configuration: TextField<_Label>) -> some View { MFieldBody(field: configuration) }
@@ -399,5 +457,62 @@ private struct MFieldBody<F: View>: View {
         field.textFieldStyle(.plain).focused($focus)
             .padding(.horizontal, 7).padding(.vertical, 4)
             .mInset(focused: focus)
+    }
+}
+
+
+// MARK: - Игры (рисуются AppKit на тёмном поле)
+
+/// Кнопки и плашки игр в стиле «Монтажа», но для тёмного поля: объёмная кнопка с бликом, контуром и тенью; стеклянная плашка.
+/// Виды игр перевёрнуты (isFlipped = true): верх — меньший y
+enum GameUI {
+    private static func topLine(_ r: NSRect, inset: CGFloat, alpha: CGFloat) {
+        NSColor(white: 1, alpha: alpha).setFill()
+        NSRect(x: r.minX + inset, y: r.minY + 1, width: max(0, r.width - inset * 2), height: 1).fill()
+    }
+
+    /// Кнопка: градиент сверху вниз, тонкий контур, блик сверху, мягкая тень; prominent — цвета акцента
+    static func button(_ r: NSRect, enabled: Bool = true, prominent: Bool = false) {
+        let path = NSBezierPath(roundedRect: r, xRadius: 7, yRadius: 7)
+        NSGraphicsContext.saveGraphicsState()
+        let sh = NSShadow()
+        sh.shadowColor = NSColor(white: 0, alpha: enabled ? 0.45 : 0.2)
+        sh.shadowBlurRadius = 2
+        sh.shadowOffset = NSSize(width: 0, height: -1)
+        sh.set()
+        NSColor(white: 0, alpha: 0.35).setFill()
+        path.fill()
+        NSGraphicsContext.restoreGraphicsState()
+        let top: NSColor, bottom: NSColor
+        if prominent {
+            top = NSColor.controlAccentColor; bottom = NSColor.controlAccentColor.withAlphaComponent(0.78)
+        } else {
+            top = NSColor(white: 1, alpha: enabled ? 0.28 : 0.10); bottom = NSColor(white: 1, alpha: enabled ? 0.15 : 0.06)
+        }
+        NSGradient(starting: top, ending: bottom)?.draw(in: path, angle: 90)       // в перевёрнутом виде 90° — сверху вниз
+        NSColor(white: 1, alpha: enabled ? 0.22 : 0.10).setStroke()
+        let edge = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: 6.5, yRadius: 6.5)
+        edge.lineWidth = 0.75
+        edge.stroke()
+        if enabled { topLine(r, inset: 6, alpha: prominent ? 0.35 : 0.28) }
+    }
+
+    /// Стеклянная плашка (счёт, надписи поверх поля): тёмная полупрозрачная карточка с тонким светлым контуром, бликом и тенью
+    static func plate(_ r: NSRect, alpha: CGFloat = 0.62, radius: CGFloat = 10) {
+        let path = NSBezierPath(roundedRect: r, xRadius: radius, yRadius: radius)
+        NSGraphicsContext.saveGraphicsState()
+        let sh = NSShadow()
+        sh.shadowColor = NSColor(white: 0, alpha: 0.5)
+        sh.shadowBlurRadius = 6
+        sh.shadowOffset = NSSize(width: 0, height: -2)
+        sh.set()
+        NSColor(white: 0.04, alpha: alpha).setFill()
+        path.fill()
+        NSGraphicsContext.restoreGraphicsState()
+        NSColor(white: 1, alpha: 0.14).setStroke()
+        let edge = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5)
+        edge.lineWidth = 0.75
+        edge.stroke()
+        topLine(r, inset: radius, alpha: 0.16)
     }
 }

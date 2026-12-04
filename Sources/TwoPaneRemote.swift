@@ -199,7 +199,7 @@ extension TPState {
             self?.connectRemote(pane, s, password: pw, index: index)
         })
         sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 440), styleMask: [.titled], backing: .buffered, defer: false)
-        sheet.contentView = NSHostingView(rootView: view)
+        sheet.contentView = NSHostingView(rootView: view.mToolStyle())
         parent.beginSheet(sheet, completionHandler: nil)
     }
 
@@ -566,26 +566,26 @@ struct RemoteManagerView: View {
                 .frame(width: 210)
                 Divider()
                 VStack(alignment: .leading, spacing: 10) {
-                    row(T("Название"), TextField("", text: $model.draft.name).textFieldStyle(.roundedBorder))
+                    row(T("Название"), TextField("", text: $model.draft.name).textFieldStyle(MFieldStyle()))
                     row(T("Протокол"), Picker("", selection: protoBinding) {
                         ForEach(RemoteProto.allCases) { Text($0.title).tag($0) }
                     }.pickerStyle(.segmented).labelsHidden())
-                    row(T("Адрес"), TextField("example.com", text: $model.draft.host).textFieldStyle(.roundedBorder))
-                    row(T("Порт"), TextField("", value: $model.draft.port, formatter: NumberFormatter()).textFieldStyle(.roundedBorder).frame(width: 90))
-                    row(T("Пользователь"), TextField(model.draft.proto.isHTTP ? "" : T("пусто — анонимно"), text: $model.draft.user).textFieldStyle(.roundedBorder))
+                    row(T("Адрес"), TextField("example.com", text: $model.draft.host).textFieldStyle(MFieldStyle()))
+                    row(T("Порт"), TextField("", value: $model.draft.port, formatter: NumberFormatter()).textFieldStyle(MFieldStyle()).frame(width: 90))
+                    row(T("Пользователь"), TextField(model.draft.proto.isHTTP ? "" : T("пусто — анонимно"), text: $model.draft.user).textFieldStyle(MFieldStyle()))
                     row(T("Пароль"), HStack(spacing: 6) {
                         Group {
                             if showPassword { TextField("", text: $model.password) } else { SecureField("", text: $model.password) }
                         }
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(MFieldStyle())
                         Button { showPassword.toggle() } label: { Image(systemName: showPassword ? "eye.slash" : "eye") }
                             .buttonStyle(.borderless)
                             .help(showPassword ? T("Скрыть пароль") : T("Показать пароль"))
                     })
-                    row(T("Папка"), TextField("/", text: $model.draft.path).textFieldStyle(.roundedBorder))
+                    row(T("Папка"), TextField("/", text: $model.draft.path).textFieldStyle(MFieldStyle()))
                     if model.draft.proto == .sftp {
                         row(T("Файл ключа"), HStack {
-                            TextField(T("не нужен, если вход по паролю"), text: $model.draft.keyPath).textFieldStyle(.roundedBorder)
+                            TextField(T("не нужен, если вход по паролю"), text: $model.draft.keyPath).textFieldStyle(MFieldStyle())
                             Button(T("Выбрать…")) { model.chooseKey() }
                         })
                     }
@@ -610,7 +610,7 @@ struct RemoteManagerView: View {
                 Button(T("Сохранить")) { model.save() }
                 Button(T("Подключиться")) {
                     if let s = model.save() { onConnect(s, model.password) }
-                }.keyboardShortcut(.defaultAction)
+                }.keyboardShortcut(.defaultAction).buttonStyle(MButtonStyle(prominent: true))
             }
             .padding(10)
         }

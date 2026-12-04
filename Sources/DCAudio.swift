@@ -299,7 +299,7 @@ struct AudioView: View {
                     Button(L("common.stop")) { c.stop() }
                 } else {
                     Button(L("common.convert")) { c.start() }
-                        .keyboardShortcut(.defaultAction)
+                        .keyboardShortcut(.defaultAction).buttonStyle(MButtonStyle(prominent: true))
                         .disabled(!c.hasWaiting || tm.tools == nil)
                 }
             }

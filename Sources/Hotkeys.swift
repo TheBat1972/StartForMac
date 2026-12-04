@@ -845,6 +845,10 @@ final class ShortcutsOverlay {
         .frame(width: 520, height: 600)
         .background(VisualEffect())
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        // тонкий контур и блик, как у карточек «Монтажа»
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(MTheme.hairlineStrong, lineWidth: 0.75).allowsHitTesting(false))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(LinearGradient(colors: [MTheme.highlight, .clear], startPoint: .top, endPoint: .center), lineWidth: 0.75).padding(0.75).allowsHitTesting(false))
+        .mToolStyle()
         let host = NSHostingView(rootView: view)
         host.frame = NSRect(x: 0, y: 0, width: 520, height: 600)
         let p = ShortcutsPanel(contentRect: host.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -1235,7 +1239,7 @@ final class HotkeysController: NSObject, NSWindowDelegate {
                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
             w.minSize = NSSize(width: 560, height: 420)
-            w.contentView = NSHostingView(rootView: LangRefresh { HotkeysView() })
+            w.contentView = NSHostingView(rootView: LangRefresh { HotkeysView().mToolStyle() })
             w.delegate = self
             // имя новое: прежнее сохранённое положение и размер не мешают новому размеру по умолчанию
             if !w.setFrameUsingName("HotkeysWindow2") { w.center() }

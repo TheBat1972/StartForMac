@@ -387,7 +387,7 @@ struct PackView: View {
             }
             if pack.format.rich {
                 row(T("Пароль")) {
-                    SecureField(T("Необязательно"), text: $pack.password).textFieldStyle(.roundedBorder).frame(width: 200)
+                    SecureField(T("Необязательно"), text: $pack.password).textFieldStyle(MFieldStyle()).frame(width: 200)
                         .focused($pwFocus)
                         .onChange(of: pwFocus) { f in if f { InputSourceSwitcher.switchToASCII() } else { InputSourceSwitcher.restore() } }
                         .onDisappear { InputSourceSwitcher.restore() }
@@ -406,7 +406,7 @@ struct PackView: View {
                         }
                         .labelsHidden().fixedSize()
                         if pack.volumeMB == 0 {
-                            TextField("100", text: $pack.customMB).textFieldStyle(.roundedBorder).frame(width: 70)
+                            TextField("100", text: $pack.customMB).textFieldStyle(MFieldStyle()).frame(width: 70)
                             Text(T("МБ"))
                         }
                     }
@@ -427,7 +427,7 @@ struct PackView: View {
                 }
             }
             row(T("Имя архива")) {
-                TextField(pack.autoName, text: $pack.name).textFieldStyle(.roundedBorder).frame(width: 220)
+                TextField(pack.autoName, text: $pack.name).textFieldStyle(MFieldStyle()).frame(width: 220)
                 Text("." + pack.format.ext).foregroundColor(.secondary)
             }
             row(T("Куда")) {
@@ -468,7 +468,7 @@ struct PackView: View {
                     Button { if let e = engine.engine { pack.start(exe: e) } else { engine.ensureEngine() } } label: {
                         Label(T("Упаковать"), systemImage: "shippingbox.fill")
                     }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(MButtonStyle(prominent: true))
                         .keyboardShortcut(.defaultAction)
                         .disabled(pack.items.isEmpty || engine.engine == nil
                                   || (pack.volumes && pack.format.rich && pack.volumeValue == nil) || zipBadPassword)

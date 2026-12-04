@@ -467,10 +467,7 @@ final class ArcanView: NSView {
         return s
     }()
 
-    private func plate(_ r: NSRect) {
-        NSColor(white: 0, alpha: 0.62).setFill()
-        NSBezierPath(roundedRect: r, xRadius: 8, yRadius: 8).fill()
-    }
+    private func plate(_ r: NSRect) { GameUI.plate(r, radius: 8) }
 
     private func drawString(_ s: String, _ r: NSRect, size: CGFloat, color: NSColor = .white,
                             align: NSTextAlignment = .left, bold: Bool = false) {
@@ -492,8 +489,7 @@ final class ArcanView: NSView {
     private func R(_ r: CGRect) -> NSRect { return NSRect(x: origin.x + r.minX, y: origin.y + r.minY, width: r.width, height: r.height) }
 
     private func button(_ r: NSRect, _ title: String, enabled: Bool = true) {
-        NSColor(white: 1, alpha: enabled ? 0.2 : 0.08).setFill()
-        NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6).fill()
+        GameUI.button(r, enabled: enabled, prominent: title == T("Новая игра"))     // оформление как в «Монтаже»
         drawString(title, NSRect(x: r.minX, y: r.minY + 7, width: r.width, height: 18), size: 13,
                    color: NSColor(white: 1, alpha: enabled ? 1 : 0.5), align: .center)
     }
@@ -604,6 +600,8 @@ final class ArcanView: NSView {
                 field.fill()
             }
             let y = state == .ready ? field.midY + 60 : field.midY
+            GameUI.plate(NSRect(x: field.minX + 30, y: y - (title.isEmpty ? 12 : 46), width: field.width - 60, height: title.isEmpty ? 50 : 84),
+                         alpha: state == .ready ? 0.45 : 0.62)
             if !title.isEmpty {
                 drawString(title, NSRect(x: field.minX, y: y - 36, width: field.width, height: 40), size: 30, align: .center, bold: true)
             }

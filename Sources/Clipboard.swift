@@ -346,10 +346,10 @@ struct ClipListView: View {
         let list = history.ordered
         VStack(spacing: 0) {
             HStack {
-                Text(T("Буфер обмена")).font(.system(size: 13, weight: .semibold))
+                MZoneTitle(title: T("Буфер обмена"), symbol: "doc.on.clipboard")
                 Spacer()
                 Button(T("Очистить")) { history.clearUnpinned() }
-                    .buttonStyle(.plain).font(.caption).foregroundColor(.secondary)
+                    .buttonStyle(MButtonStyle()).controlSize(.small)
                     .disabled(!list.contains { !$0.pinned })
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
@@ -373,27 +373,43 @@ struct ClipListView: View {
                 .padding(.horizontal, 12).padding(.vertical, 6)
         }
         .frame(width: 340)
+        // карточка, как зоны «Монтажа»: тонкий контур и блик сверху (фон и скругление задаёт окно)
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(MTheme.hairlineStrong, lineWidth: 0.75).allowsHitTesting(false))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(LinearGradient(colors: [MTheme.highlight, .clear], startPoint: .top, endPoint: .center), lineWidth: 0.75).padding(0.75).allowsHitTesting(false))
     }
 
     private func row(_ i: Int, _ item: ClipItem) -> some View {
         let selected = pasteMode && ui.selected == i
         return HStack(spacing: 8) {
+            // номер для быстрой вставки — маленькая «клавиша»
             Text(i < 10 ? digits[i] : "")
-                .font(.system(size: 11, design: .monospaced)).foregroundColor(.secondary).frame(width: 12)
+                .mNum(10, weight: .semibold).foregroundColor(.secondary)
+                .frame(width: 16, height: 16)
+                .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(i < 10 ? MTheme.fieldFill : Color.clear))
+                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(i < 10 ? MTheme.hairline : Color.clear, lineWidth: 0.75))
             content(item)
             Spacer(minLength: 4)
             Button { history.togglePin(item.id) } label: {
-                Image(systemName: item.pinned ? "pin.fill" : "pin")
+                Image(systemName: item.pinned ? "pin.fill" : "pin").font(.system(size: 11, weight: .medium))
                     .foregroundColor(item.pinned ? .accentColor : .secondary)
             }
-            .buttonStyle(.plain).help(item.pinned ? T("Открепить") : T("Закрепить"))
+            .buttonStyle(MIconButtonStyle(side: 20)).help(item.pinned ? T("Открепить") : T("Закрепить"))
             Button { history.remove(item.id) } label: {
-                Image(systemName: "xmark").foregroundColor(.secondary)
+                Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundColor(.secondary)
             }
-            .buttonStyle(.plain).help(T("Убрать из истории"))
+            .buttonStyle(MIconButtonStyle(side: 20)).help(T("Убрать из истории"))
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 7).fill(selected ? Color.accentColor.opacity(0.22) : Color.clear))
+        // выбранная строка — приподнятая плашка, как сегмент в «Монтаже»
+        .background(Group {
+            if selected {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(LinearGradient(colors: [MTheme.raisedTop, MTheme.raisedBottom], startPoint: .top, endPoint: .bottom))
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(MTheme.hairlineStrong, lineWidth: 0.75))
+                    .shadow(color: MTheme.shadow, radius: 1, x: 0, y: 0.8)
+            }
+        })
+        .mHover(7)
         .contentShape(Rectangle())
         .onTapGesture { onPick(item) }
         .onHover { if $0 { ui.selected = i } }

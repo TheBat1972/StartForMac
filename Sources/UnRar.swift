@@ -435,7 +435,7 @@ struct UnRarPanel: View {
     private var actions: some View {
         HStack(spacing: 8) {
             Button { model.choose() } label: { Label(T("Добавить архивы…"), systemImage: "plus") }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(MButtonStyle(prominent: true))
             if model.jobs.contains(where: { $0.state == .done || $0.state == .failed }) {
                 Button(T("Убрать завершённые")) { model.clearFinished() }
             }
@@ -543,7 +543,7 @@ struct UnJobRow: View {
             if job.state == .needPassword {
                 HStack {
                     SecureField(T("Пароль"), text: $job.password)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(MFieldStyle())
                         .focused($pwFocus)
                         .onChange(of: pwFocus) { f in if f { InputSourceSwitcher.switchToASCII() } else { InputSourceSwitcher.restore() } }
                         .onDisappear { InputSourceSwitcher.restore() }
@@ -576,7 +576,7 @@ final class UnRarWindowController: NSObject, NSWindowDelegate {
             w.title = T("UnRAR, UnZip, 7z, GZ…")
             w.isReleasedWhenClosed = false
             w.minSize = NSSize(width: 600, height: 460)
-            w.contentView = NSHostingView(rootView: UnRarWindowRoot(store: store, model: UnRarModel.shared))
+            w.contentView = NSHostingView(rootView: UnRarWindowRoot(store: store, model: UnRarModel.shared).mToolStyle())
             w.delegate = self
             if !w.setFrameUsingName("UnRarWindow") { w.center() }
             w.setFrameAutosaveName("UnRarWindow")

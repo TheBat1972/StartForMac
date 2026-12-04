@@ -258,7 +258,7 @@ struct DownloadView: View {
             VStack(alignment: .leading, spacing: 9) {
                 OptionRow(L("yt.link")) {
                     TextField(L("yt.linkPlaceholder"), text: $d.urlText)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(MFieldStyle())
                     Button(L("yt.paste")) { d.pasteFromClipboard() }
                 }
                 OptionRow(L("common.quality")) {
@@ -367,7 +367,7 @@ struct DownloadView: View {
                     Button(L("common.cancel")) { d.cancel() }
                 } else {
                     Button(L("yt.download")) { d.start() }
-                        .keyboardShortcut(.defaultAction)
+                        .keyboardShortcut(.defaultAction).buttonStyle(MButtonStyle(prominent: true))
                         .disabled(d.trimmedURL.isEmpty || tm.ytDlpPath == nil)
                 }
             }

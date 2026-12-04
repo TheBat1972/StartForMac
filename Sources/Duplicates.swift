@@ -707,8 +707,7 @@ struct DupPanel: View {
             }
             .padding(20)
             .frame(width: 340)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color(NSColor.windowBackgroundColor)))
-            .shadow(radius: 20)
+            .mDialog()
         }
     }
 }
@@ -736,7 +735,7 @@ struct DupFoldersSheet: View {
             HStack {
                 Button(T("Включить все")) { model.resetExclusions() }.disabled(model.excluded.isEmpty)
                 Spacer()
-                Button(T("Готово"), action: close).keyboardShortcut(.defaultAction)
+                Button(T("Готово"), action: close).keyboardShortcut(.defaultAction).buttonStyle(MButtonStyle(prominent: true))
             }
         }
         .padding(16)
@@ -794,7 +793,7 @@ final class DupWindowController: NSObject, NSWindowDelegate {
             w.title = T("Дубликаты и похожие фото")
             w.isReleasedWhenClosed = false
             w.minSize = NSSize(width: 660, height: 460)
-            w.contentView = NSHostingView(rootView: DupWindowRoot(store: store, model: DupModel.shared))
+            w.contentView = NSHostingView(rootView: DupWindowRoot(store: store, model: DupModel.shared).mToolStyle())
             w.delegate = self
             if !w.setFrameUsingName("DuplicatesWindow") { w.center() }
             w.setFrameAutosaveName("DuplicatesWindow")

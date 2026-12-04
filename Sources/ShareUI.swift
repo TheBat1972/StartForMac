@@ -189,7 +189,7 @@ final class ShareController: NSObject, NSWindowDelegate {
                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
             w.minSize = NSSize(width: 480, height: 560)
-            w.contentView = NSHostingView(rootView: LangRefresh { ShareView() })
+            w.contentView = NSHostingView(rootView: LangRefresh { ShareView().mToolStyle() })
             w.delegate = self
             if !w.setFrameUsingName("ShareWindow") { w.center() }
             w.setFrameAutosaveName("ShareWindow")
@@ -287,7 +287,7 @@ struct ShareView: View {
                 Button(m.running ? T("Выключить") : T("Включить")) {
                     if m.running { m.stop() } else { m.start() }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(MButtonStyle(prominent: true))
                 .keyboardShortcut(.defaultAction)
                 .disabled(!m.running && m.folder.isEmpty)
                 if m.running {

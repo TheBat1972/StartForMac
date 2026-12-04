@@ -123,7 +123,7 @@ struct SysInfoView: View {
                     copied = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(MButtonStyle(prominent: true))
                 .disabled(m.rows.isEmpty)
                 Button(T("Обновить")) { m.reload() }
                 if copied { Text(T("Скопировано")).font(.caption).foregroundColor(.green) }
@@ -146,7 +146,7 @@ final class SysInfoController: NSObject, NSWindowDelegate {
                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
             w.minSize = NSSize(width: 460, height: 360)
-            w.contentView = NSHostingView(rootView: LangRefresh { SysInfoView() })
+            w.contentView = NSHostingView(rootView: LangRefresh { SysInfoView().mToolStyle() })
             w.delegate = self
             if !w.setFrameUsingName("SysInfoWindow") { w.center() }
             w.setFrameAutosaveName("SysInfoWindow")

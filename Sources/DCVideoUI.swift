@@ -73,9 +73,9 @@ struct VideoView: View {
                     if c.size == .custom && c.format != .gif {
                         OptionRow("") {
                             HStack(spacing: 6) {
-                                TextField("1920", text: $c.resizeW).textFieldStyle(.roundedBorder).frame(width: 70)
+                                TextField("1920", text: $c.resizeW).textFieldStyle(MFieldStyle()).frame(width: 70)
                                 Text("×")
-                                TextField("1080", text: $c.resizeH).textFieldStyle(.roundedBorder).frame(width: 70)
+                                TextField("1080", text: $c.resizeH).textFieldStyle(MFieldStyle()).frame(width: 70)
                                 Text("px").foregroundColor(.secondary)
                             }
                         }
@@ -122,7 +122,7 @@ struct VideoView: View {
                     Button(L("common.stop")) { c.stop() }
                 } else {
                     Button(L("common.convert")) { c.start() }
-                        .keyboardShortcut(.defaultAction)
+                        .keyboardShortcut(.defaultAction).buttonStyle(MButtonStyle(prominent: true))
                         .disabled(!c.hasWaiting || tm.tools == nil)
                 }
             }
@@ -312,7 +312,7 @@ struct EditorView: View {
                     VideoConverter.shared.setEdit(jobID, edit)
                     dismiss()
                 }
-                .keyboardShortcut(.defaultAction)
+                .keyboardShortcut(.defaultAction).buttonStyle(MButtonStyle(prominent: true))
             }
         }
         .padding(18)

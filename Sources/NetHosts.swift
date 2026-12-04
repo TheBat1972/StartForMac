@@ -84,7 +84,7 @@ struct HostsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                TextField(T("Поиск по файлу"), text: $filter).textFieldStyle(.roundedBorder).frame(maxWidth: 260)
+                TextField(T("Поиск по файлу"), text: $filter).textFieldStyle(MFieldStyle()).frame(maxWidth: 260)
                 Button(T("Обновить")) { m.reload() }
                 Button(T("Показать в Finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: "/etc/hosts")]) }
                 Button(T("Копировать")) { copyToPasteboard(m.lines.map { $0.text }.joined(separator: "\n")) }

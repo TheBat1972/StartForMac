@@ -5,6 +5,7 @@ import SwiftUI
 import AppKit
 import PDFKit
 import Vision
+import CoreImage
 import UniformTypeIdentifiers
 
 // MARK: - Форматы
@@ -151,7 +152,7 @@ enum TextEngine {
 
     // MARK: запись
 
-    static func export(_ a: NSAttributedString, as fmt: TextFormat, to url: URL, title: String) throws {
+    static func export(_ a: NSAttributedString, as fmt: TextFormat, to url: URL, title: String, cover: Data? = nil) throws {
         let full = NSRange(location: 0, length: a.length)
         switch fmt {
         case .txt:
@@ -172,9 +173,9 @@ enum TextEngine {
         case .pdf:
             try writePDF(a, to: url)
         case .fb2:
-            try fb2(blocks(a), title: title).write(to: url, atomically: true, encoding: .utf8)
+            try fb2(blocks(a), title: title, cover: cover).write(to: url, atomically: true, encoding: .utf8)
         case .epub:
-            try writeEPUB(blocks(a), title: title, to: url)
+            try writeEPUB(blocks(a), title: title, cover: cover, to: url)
         }
     }
 
@@ -505,7 +506,178 @@ enum TextEngine {
         return s
     }
 
-    static func fb2(_ blocks: [TBlock], title: String) -> String {
+    // MARK: обложка
+
+    /// Обложка из картинки: всегда 1200 × 1800 (книжная 2 : 3, как ждут читалки и Kindle). Картинка почти такой формы растягивается
+    /// на всю обложку с подрезкой краёв; другая (альбомная, квадратная) вписывается целиком, а фон — она же, увеличенная и размытая
+    static func coverJPEG(from path: String, stretch: Bool = false) -> Data? {
+        guard let img = NSImage(contentsOfFile: path), let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil), cg.width > 0, cg.height > 0 else { return nil }
+        let W = 1200, H = 1800
+        let full = CGRect(x: 0, y: 0, width: W, height: H)
+        guard let ctx = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .high
+        ctx.setFillColor(NSColor.white.cgColor); ctx.fill(full)          // прозрачное — на белом
+        let a = CGFloat(cg.width) / CGFloat(cg.height), target = CGFloat(W) / CGFloat(H)
+        func fill() -> CGRect {          // на всю обложку, лишнее за краями
+            let k = max(CGFloat(W) / CGFloat(cg.width), CGFloat(H) / CGFloat(cg.height))
+            let w = CGFloat(cg.width) * k, h = CGFloat(cg.height) * k
+            return CGRect(x: (CGFloat(W) - w) / 2, y: (CGFloat(H) - h) / 2, width: w, height: h)
+        }
+        if stretch {
+            ctx.draw(cg, in: full)          // «Растягивать»: на всю обложку, пропорции картинки меняются
+        } else if abs(a / target - 1) < 0.12 {
+            ctx.draw(cg, in: fill())
+        } else {
+            // фон: та же картинка на всю обложку, размытая и чуть затемнённая
+            let ci = CIImage(cgImage: cg)
+            let blurred = ci.clampedToExtent().applyingGaussianBlur(sigma: Double(max(cg.width, cg.height)) / 40).cropped(to: ci.extent)
+            if let bg = CIContext().createCGImage(blurred, from: ci.extent) { ctx.draw(bg, in: fill()) }
+            ctx.setFillColor(NSColor.black.withAlphaComponent(0.25).cgColor); ctx.fill(full)
+            let k = min(CGFloat(W) / CGFloat(cg.width), CGFloat(H) / CGFloat(cg.height))
+            let w = CGFloat(cg.width) * k, h = CGFloat(cg.height) * k
+            ctx.draw(cg, in: CGRect(x: (CGFloat(W) - w) / 2, y: (CGFloat(H) - h) / 2, width: w, height: h))
+        }
+        guard let out = ctx.makeImage() else { return nil }
+        return NSBitmapImageRep(cgImage: out).representation(using: .jpeg, properties: [.compressionFactor: 0.88])
+    }
+
+    // MARK: замена обложки в готовой книге (FB2 → FB2, EPUB → EPUB)
+
+    /// Название книги из самого файла (FB2 — book-title, EPUB — dc:title); nil — не нашлось
+    static func bookTitle(_ url: URL, _ fmt: TextFormat) -> String? {
+        if fmt == .fb2, let d = try? Data(contentsOf: url), let g = groups(#"<book-title>([\s\S]*?)</book-title>"#, in: decode(d)) {
+            return unescapeXML(g[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if fmt == .epub, let opf = try? epubOPF(url), let g = groups(#"<dc:title[^>]*>([\s\S]*?)</dc:title>"#, in: opf.text) {
+            return unescapeXML(g[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return nil
+    }
+    private static func unescapeXML(_ s: String) -> String {
+        s.replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"").replacingOccurrences(of: "&apos;", with: "'").replacingOccurrences(of: "&amp;", with: "&")
+    }
+    /// Текст content.opf из EPUB (без распаковки всей книги)
+    private static func epubOPF(_ url: URL) throws -> (path: String, text: String) {
+        let fm = FileManager.default
+        let work = fm.temporaryDirectory.appendingPathComponent("txtopf-" + UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: work) }
+        guard runTool("/usr/bin/unzip", ["-qq", "-o", url.path, "META-INF/container.xml", "-d", work.path]) == 0,
+              let c = try? Data(contentsOf: work.appendingPathComponent("META-INF/container.xml")),
+              let p = groups(#"full-path="([^"]+)""#, in: decode(c))?[1],
+              runTool("/usr/bin/unzip", ["-qq", "-o", url.path, p, "-d", work.path]) == 0,
+              let o = try? Data(contentsOf: work.appendingPathComponent(p)) else { throw TextError(L("txt.badEpub")) }
+        return (p, decode(o))
+    }
+
+    /// Ставит новую обложку в копию книги out; старая обложка (если была) убирается. Текст книги не трогается
+    static func replaceCover(_ input: URL, _ fmt: TextFormat, cover: Data, to out: URL) throws {
+        let fm = FileManager.default
+        if fmt == .fb2 {
+            guard let d = try? Data(contentsOf: input) else { throw TextError(L("txt.unsupported")) }
+            var s = decode(d)
+            // префикс ссылок xlink, как он объявлен в книге (обычно l: или xlink:)
+            var px = groups(#"xmlns:([A-Za-z0-9_]+)="http://www\.w3\.org/1999/xlink""#, in: s)?[1]
+            if px == nil, let r = s.range(of: "<FictionBook") { s.insert(contentsOf: " xmlns:l=\"http://www.w3.org/1999/xlink\"", at: r.upperBound); px = "l" }
+            // старая обложка и её картинка
+            if let g = groups(#"<coverpage>([\s\S]*?)</coverpage>"#, in: s) {
+                if let id = groups(##"href="#([^"]+)""##, in: g[1])?[1] {
+                    let esc = NSRegularExpression.escapedPattern(for: id)
+                    s = s.replacingOccurrences(of: #"<binary[^>]*id=""# + esc + #""[^>]*>[\s\S]*?</binary>\s*"#, with: "", options: .regularExpression)
+                }
+                s = s.replacingOccurrences(of: #"<coverpage>[\s\S]*?</coverpage>"#, with: "", options: .regularExpression)
+            }
+            let id = "cover-\(UUID().uuidString.prefix(8)).jpg"
+            let cp = "<coverpage><image \(px!):href=\"#\(id)\"/></coverpage>"
+            if let r = s.range(of: "</book-title>") { s.insert(contentsOf: cp, at: r.upperBound) }
+            else if let r = s.range(of: "</title-info>") { s.insert(contentsOf: cp, at: r.lowerBound) }
+            else { throw TextError(L("txt.unsupported")) }
+            guard let end = s.range(of: "</FictionBook>", options: .backwards) else { throw TextError(L("txt.unsupported")) }
+            s.insert(contentsOf: "<binary id=\"\(id)\" content-type=\"image/jpeg\">" + cover.base64EncodedString(options: [.lineLength76Characters]) + "</binary>\n", at: end.lowerBound)
+            try s.write(to: out, atomically: true, encoding: .utf8)
+            return
+        }
+        // EPUB: распаковать, поправить content.opf, собрать заново (mimetype первым и без сжатия)
+        let work = fm.temporaryDirectory.appendingPathComponent("txtcover-" + UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: work) }
+        guard runTool("/usr/bin/unzip", ["-qq", "-o", input.path, "-d", work.path]) == 0,
+              let c = try? Data(contentsOf: work.appendingPathComponent("META-INF/container.xml")),
+              let opfPath = groups(#"full-path="([^"]+)""#, in: decode(c))?[1],
+              let od = try? Data(contentsOf: work.appendingPathComponent(opfPath)) else { throw TextError(L("txt.badEpub")) }
+        var opf = decode(od)
+        let base = work.appendingPathComponent(opfPath).deletingLastPathComponent()
+        let items = allMatches(#"<item\b[^>]*>"#, in: opf)
+        func attr(_ tag: String, _ a: String) -> String? { groups("\\s" + a + #"="([^"]*)""#, in: tag)?[1] }
+        // существующая картинка обложки: properties="cover-image" (EPUB 3) или <meta name="cover" content="id"> (EPUB 2)
+        var coverTag = items.first { (attr($0, "properties") ?? "").split(separator: " ").contains("cover-image") }
+        if coverTag == nil, let cid = groups(#"<meta\b[^>]*name="cover"[^>]*content="([^"]+)""#, in: opf)?[1] ?? groups(#"<meta\b[^>]*content="([^"]+)"[^>]*name="cover""#, in: opf)?[1] {
+            coverTag = items.first { attr($0, "id") == cid }
+        }
+        if let tag = coverTag, let href = attr(tag, "href") {
+            // старый файл обложки заменяется новым на том же месте
+            try cover.write(to: base.appendingPathComponent(href.removingPercentEncoding ?? href))
+            var nt = tag.replacingOccurrences(of: #"media-type="[^"]*""#, with: "media-type=\"image/jpeg\"", options: .regularExpression)
+            if attr(nt, "properties") == nil { nt = nt.replacingOccurrences(of: "<item ", with: "<item properties=\"cover-image\" ") }
+            opf = opf.replacingOccurrences(of: tag, with: nt)
+        } else {
+            try cover.write(to: base.appendingPathComponent("cover-sfm.jpg"))
+            let t = escapeXML(bookTitle(input, .epub) ?? "")
+            try """
+            <?xml version="1.0" encoding="utf-8"?>
+            <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>\(t)</title>
+            <style>html,body{margin:0;padding:0;height:100%;text-align:center}img{max-width:100%;max-height:100%}</style></head>
+            <body epub:type="cover"><img src="cover-sfm.jpg" alt="\(t)"/></body></html>
+            """.write(to: base.appendingPathComponent("cover-sfm.xhtml"), atomically: true, encoding: .utf8)
+            guard let mEnd = opf.range(of: "</manifest>"), let sp = opf.range(of: #"<spine\b[^>]*>"#, options: .regularExpression) else { throw TextError(L("txt.badEpub")) }
+            opf.insert(contentsOf: "<itemref idref=\"cover-sfm\" linear=\"yes\"/>", at: sp.upperBound)
+            opf.insert(contentsOf: "<item id=\"cover-sfm-image\" href=\"cover-sfm.jpg\" media-type=\"image/jpeg\" properties=\"cover-image\"/><item id=\"cover-sfm\" href=\"cover-sfm.xhtml\" media-type=\"application/xhtml+xml\"/>", at: opf.range(of: "</manifest>")!.lowerBound)
+            _ = mEnd
+            if let md = opf.range(of: "</metadata>") { opf.insert(contentsOf: "<meta name=\"cover\" content=\"cover-sfm-image\"/>", at: md.lowerBound) }
+        }
+        try opf.write(to: work.appendingPathComponent(opfPath), atomically: true, encoding: .utf8)
+        try? fm.removeItem(at: out)
+        let rest = ((try? fm.contentsOfDirectory(atPath: work.path)) ?? []).filter { $0 != "mimetype" }
+        guard runTool("/usr/bin/zip", ["-X", "-0", out.path, "mimetype"], cwd: work) == 0,
+              runTool("/usr/bin/zip", ["-X", "-9", "-r", out.path] + rest, cwd: work) == 0 else { throw TextError(L("txt.zipFail")) }
+    }
+
+    /// Обложка из названия: цветной фон (цвет зависит от названия) и название крупно посередине
+    static func titleCover(_ title: String) -> Data? {
+        let W = 1200, H = 1800
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: W, pixelsHigh: H, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                         isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let gctx = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = gctx
+        var hsh: UInt32 = 5381
+        for u in title.unicodeScalars { hsh = hsh &* 33 &+ u.value }
+        let hue = CGFloat(hsh % 360) / 360
+        let full = NSRect(x: 0, y: 0, width: W, height: H)
+        NSGradient(starting: NSColor(hue: hue, saturation: 0.5, brightness: 0.5, alpha: 1),
+                   ending: NSColor(hue: hue, saturation: 0.65, brightness: 0.2, alpha: 1))?.draw(in: full, angle: -90)
+        let fr = NSBezierPath(rect: full.insetBy(dx: 60, dy: 60)); fr.lineWidth = 4
+        NSColor.white.withAlphaComponent(0.35).setStroke(); fr.stroke()
+        let para = NSMutableParagraphStyle(); para.alignment = .center; para.lineBreakMode = .byWordWrapping
+        let box = full.insetBy(dx: 140, dy: 320)
+        let text = title.trimmingCharacters(in: .whitespaces).isEmpty ? "—" : title
+        var size: CGFloat = 130
+        var attrs: [NSAttributedString.Key: Any] = [:]
+        var r = NSRect.zero
+        repeat {
+            attrs = [.font: NSFont(name: "Georgia-Bold", size: size) ?? NSFont.boldSystemFont(ofSize: size), .foregroundColor: NSColor.white, .paragraphStyle: para]
+            r = (text as NSString).boundingRect(with: NSSize(width: box.width, height: 10000), options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: attrs)
+            size -= 6
+        } while r.height > box.height && size > 36
+        (text as NSString).draw(with: NSRect(x: box.minX, y: box.midY - r.height / 2, width: box.width, height: r.height),
+                                options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: attrs)
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.9])
+    }
+
+    static func fb2(_ blocks: [TBlock], title: String, cover: Data? = nil) -> String {
         var body = ""
         for b in blocks {
             switch b.level {
@@ -517,10 +689,10 @@ enum TextEngine {
         let t = escapeXML(title)
         return """
         <?xml version="1.0" encoding="utf-8"?>
-        <FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
-        <description><title-info><genre>prose</genre><author><nickname>-</nickname></author><book-title>\(t)</book-title><lang>ru</lang></title-info></description>
+        <FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+        <description><title-info><genre>prose</genre><author><nickname>-</nickname></author><book-title>\(t)</book-title>\(cover == nil ? "" : "<coverpage><image l:href=\"#cover.jpg\"/></coverpage>")<lang>ru</lang></title-info></description>
         <body><title><p>\(t)</p></title><section>
-        \(body)</section></body>
+        \(body)</section></body>\(cover.map { "\n<binary id=\"cover.jpg\" content-type=\"image/jpeg\">" + $0.base64EncodedString(options: [.lineLength76Characters]) + "</binary>" } ?? "")
         </FictionBook>
         """
     }
@@ -584,7 +756,7 @@ enum TextEngine {
         return s
     }
 
-    static func writeEPUB(_ blocks: [TBlock], title: String, to out: URL) throws {
+    static func writeEPUB(_ blocks: [TBlock], title: String, cover: Data? = nil, to out: URL) throws {
         let fm = FileManager.default
         let work = fm.temporaryDirectory.appendingPathComponent("txtconv-" + UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: work.appendingPathComponent("META-INF"), withIntermediateDirectories: true)
@@ -601,15 +773,24 @@ enum TextEngine {
         try """
         <?xml version="1.0" encoding="utf-8"?>
         <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid">
-        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="bookid">urn:uuid:\(UUID().uuidString)</dc:identifier><dc:title>\(t)</dc:title><dc:language>ru</dc:language><meta property="dcterms:modified">\(stamp)</meta></metadata>
-        <manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c1" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest>
-        <spine><itemref idref="c1"/></spine>
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="bookid">urn:uuid:\(UUID().uuidString)</dc:identifier><dc:title>\(t)</dc:title><dc:language>ru</dc:language><meta property="dcterms:modified">\(stamp)</meta>\(cover == nil ? "" : "<meta name=\"cover\" content=\"cover-image\"/>")</metadata>
+        <manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>\(cover == nil ? "" : "<item id=\"cover-image\" href=\"cover.jpg\" media-type=\"image/jpeg\" properties=\"cover-image\"/><item id=\"cover\" href=\"cover.xhtml\" media-type=\"application/xhtml+xml\"/>")<item id="c1" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest>
+        <spine>\(cover == nil ? "" : "<itemref idref=\"cover\" linear=\"yes\"/>")<itemref idref="c1"/></spine>
         </package>
         """.write(to: work.appendingPathComponent("OEBPS/content.opf"), atomically: true, encoding: .utf8)
         try """
         <?xml version="1.0" encoding="utf-8"?>
         <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>\(t)</title></head><body><nav epub:type="toc"><ol><li><a href="chapter.xhtml">\(t)</a></li></ol></nav></body></html>
         """.write(to: work.appendingPathComponent("OEBPS/nav.xhtml"), atomically: true, encoding: .utf8)
+        if let cv = cover {
+            try cv.write(to: work.appendingPathComponent("OEBPS/cover.jpg"))
+            try """
+            <?xml version="1.0" encoding="utf-8"?>
+            <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>\(t)</title>
+            <style>html,body{margin:0;padding:0;height:100%;text-align:center}img{max-width:100%;max-height:100%}</style></head>
+            <body epub:type="cover"><img src="cover.jpg" alt="\(t)"/></body></html>
+            """.write(to: work.appendingPathComponent("OEBPS/cover.xhtml"), atomically: true, encoding: .utf8)
+        }
 
         var body = ""
         for b in blocks {
@@ -649,6 +830,10 @@ final class TextConverter: ObservableObject {
     @Published private(set) var isRunning = false
     @Published var format: TextFormat { didSet { UserDefaults.standard.set(format.rawValue, forKey: "txt.format") } }
     @Published var ocr: Bool { didSet { UserDefaults.standard.set(ocr, forKey: "txt.ocr") } }
+    /// Обложка для FB2 и EPUB: 0 — без обложки, 1 — из названия, 2 — своя картинка
+    @Published var coverMode: Int { didSet { UserDefaults.standard.set(coverMode, forKey: "txt.coverMode") } }
+    @Published var coverPath: String? { didSet { UserDefaults.standard.set(coverPath, forKey: "txt.coverPath") } }
+    @Published var coverStretch: Bool { didSet { UserDefaults.standard.set(coverStretch, forKey: "txt.coverStretch") } }
     @Published var outputDir: URL? {
         didSet {
             if let p = outputDir?.path { UserDefaults.standard.set(p, forKey: "txt.outDir") }
@@ -665,6 +850,9 @@ final class TextConverter: ObservableObject {
         let d = UserDefaults.standard
         format = TextFormat(rawValue: d.string(forKey: "txt.format") ?? "") ?? .docx
         ocr = d.object(forKey: "txt.ocr") as? Bool ?? true
+        coverMode = d.integer(forKey: "txt.coverMode")
+        coverPath = d.string(forKey: "txt.coverPath")
+        coverStretch = d.bool(forKey: "txt.coverStretch")
         outputDir = nil; d.removeObject(forKey: "txt.outDir")
     }
 
@@ -734,6 +922,23 @@ final class TextConverter: ObservableObject {
         let id = job.id
 
         if TextFormat.from(job.input) == fmt {
+            // книга в тот же формат с выбранной обложкой — замена обложки: текст остаётся как есть
+            if (fmt == .fb2 || fmt == .epub) && coverMode != 0 {
+                let mode = coverMode, cpath = coverPath, stretch = coverStretch
+                let base = job.input.deletingPathExtension().lastPathComponent
+                let output = Self.uniqueURL(dir: dir, base: base, ext: fmt.ext)
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let st: JobState
+                    let title = TextEngine.bookTitle(job.input, fmt) ?? base
+                    let cover = mode == 1 ? TextEngine.titleCover(title.isEmpty ? base : title) : cpath.flatMap { TextEngine.coverJPEG(from: $0, stretch: stretch) }
+                    if let cv = cover {
+                        do { try TextEngine.replaceCover(job.input, fmt, cover: cv, to: output); st = .done(output: output, size: fileSize(output)) }
+                        catch { try? FileManager.default.removeItem(at: output); st = .failed(error.localizedDescription) }
+                    } else { st = .failed(L("txt.coverNoPicture")) }
+                    DispatchQueue.main.async { if case .done = st { self.convertedInRun += 1 }; self.finish(id, st) }
+                }
+                return
+            }
             finish(id, .failed(L("txt.sameFormat")))
             return
         }
@@ -762,7 +967,12 @@ final class TextConverter: ObservableObject {
             currentTemp = temp
             do {
                 let a = try TextEngine.attributed(from: src)
-                try TextEngine.export(a, as: fmt, to: temp, title: base)
+                var cover: Data?
+                if fmt == .fb2 || fmt == .epub {
+                    if coverMode == 1 { cover = TextEngine.titleCover(base) }
+                    else if coverMode == 2, let p = coverPath { cover = TextEngine.coverJPEG(from: p, stretch: coverStretch) }
+                }
+                try TextEngine.export(a, as: fmt, to: temp, title: base, cover: cover)
                 try FileManager.default.moveItem(at: temp, to: output)
                 state = .done(output: output, size: fileSize(output))
                 convertedInRun += 1
@@ -792,6 +1002,14 @@ struct TextView: View {
     @ObservedObject var c = TextConverter.shared
     @State private var targeted = false
 
+    private func chooseCover() {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [.image]
+        p.allowsMultipleSelection = false
+        p.message = L("txt.coverChoose")
+        if p.runModal() == .OK, let u = p.url { c.coverPath = u.path }
+    }
+
     var body: some View {
         SectionPage {
             VStack(alignment: .leading, spacing: 9) {
@@ -803,6 +1021,28 @@ struct TextView: View {
                     .pickerStyle(.menu).labelsHidden().fixedSize()
                 }
                 OptionRow("") { HintText(L("txt.hint")) }
+                if c.format == .fb2 || c.format == .epub {
+                    OptionRow(L("txt.cover")) {
+                        HStack(spacing: 8) {
+                            Picker("", selection: $c.coverMode) {
+                                Text(L("txt.coverNone")).tag(0)
+                                Text(L("txt.coverTitle")).tag(1)
+                                Text(L("txt.coverPicture")).tag(2)
+                            }
+                            .pickerStyle(.segmented).labelsHidden().fixedSize()
+                            if c.coverMode == 2 {
+                                Button(L("common.choose") + "…") { chooseCover() }
+                                if let p = c.coverPath {
+                                    Text((p as NSString).lastPathComponent).lineLimit(1).truncationMode(.middle).foregroundColor(.secondary)
+                                        .frame(maxWidth: 200, alignment: .leading)
+                                }
+                                Toggle(L("txt.coverStretch"), isOn: $c.coverStretch).toggleStyle(.checkbox).fixedSize()
+                                    .help(L("txt.coverStretchHelp"))
+                            }
+                        }
+                    }
+                    OptionRow("") { HintText(L("txt.coverHint")) }
+                }
                 OptionRow("OCR") {
                     Toggle(L("txt.ocr"), isOn: $c.ocr)
                 }
@@ -835,7 +1075,7 @@ struct TextView: View {
                     Button(L("common.stop")) { c.stop() }
                 } else {
                     Button(L("common.convert")) { c.start() }
-                        .keyboardShortcut(.defaultAction)
+                        .keyboardShortcut(.defaultAction).buttonStyle(MButtonStyle(prominent: true))
                         .disabled(!c.hasWaiting)
                 }
             }
