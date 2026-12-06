@@ -1,4 +1,4 @@
-// Рисует две иконки и собирает AppIcon.iconset («Пуск»: четыре плитки) и MontageIcon.iconset («Монтаж»: рамка кадра, «воспроизвести» и ножницы)
+// Рисует три иконки и собирает AppIcon.iconset («Пуск»: четыре плитки) и MontageIcon.iconset («Монтаж»: рамка кадра, «воспроизвести» и ножницы)
 // Использование: make_icon <папка-вывода>
 import Cocoa
 
@@ -88,12 +88,62 @@ func renderMontage(_ size: Int) -> Data {
     return rep.representation(using: .png, properties: [:])!
 }
 
+/// Иконка «Рисунка»: белая плашка, тёплый контурный значок — карандаш и волнистая линия
+func renderDrawing(_ size: Int) -> Data {
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size,
+                               bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                               colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    let k = CGFloat(size) / 1024
+    NSGraphicsContext.current!.cgContext.scaleBy(x: k, y: k)
+
+    let body = NSBezierPath(roundedRect: NSRect(x: 100, y: 100, width: 824, height: 824), xRadius: 185, yRadius: 185)
+    NSGradient(colors: [NSColor(white: 0.93, alpha: 1), NSColor(white: 1.0, alpha: 1)])!.draw(in: body, angle: 90)
+
+    let cg = NSGraphicsContext.current!.cgContext
+    let path = CGMutablePath()
+    // карандаш: остриё внизу слева, ластик вверху справа
+    let d = CGPoint(x: 0.7071, y: 0.7071), n = CGPoint(x: -0.7071, y: 0.7071)
+    func pt(_ base: CGPoint, _ along: CGFloat, _ side: CGFloat) -> CGPoint {
+        CGPoint(x: base.x + d.x * along + n.x * side, y: base.y + d.y * along + n.y * side)
+    }
+    let tip = CGPoint(x: 290, y: 330)
+    path.move(to: tip)
+    path.addLine(to: pt(tip, 120, 68))
+    path.addLine(to: pt(tip, 560, 68))
+    path.addLine(to: pt(tip, 560, -68))
+    path.addLine(to: pt(tip, 120, -68))
+    path.closeSubpath()
+    path.move(to: pt(tip, 120, 68)); path.addLine(to: pt(tip, 120, -68))
+    path.move(to: pt(tip, 470, 68)); path.addLine(to: pt(tip, 470, -68))
+    // волнистая линия под карандашом
+    path.move(to: CGPoint(x: 450, y: 255))
+    path.addCurve(to: CGPoint(x: 625, y: 255), control1: CGPoint(x: 495, y: 345), control2: CGPoint(x: 580, y: 165))
+    path.addCurve(to: CGPoint(x: 800, y: 255), control1: CGPoint(x: 670, y: 345), control2: CGPoint(x: 755, y: 165))
+
+    cg.saveGState()
+    cg.setLineWidth(46); cg.setLineCap(.round); cg.setLineJoin(.round)
+    cg.addPath(path)
+    cg.replacePathWithStrokedPath()
+    cg.clip()
+    let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                          colors: [CGColor(red: 0.93, green: 0.22, blue: 0.40, alpha: 1),
+                                   CGColor(red: 1.00, green: 0.72, blue: 0.22, alpha: 1)] as CFArray,
+                          locations: [0, 1])!
+    cg.drawLinearGradient(grad, start: CGPoint(x: 0, y: 200), end: CGPoint(x: 0, y: 830), options: [])
+    cg.restoreGState()
+
+    NSGraphicsContext.restoreGraphicsState()
+    return rep.representation(using: .png, properties: [:])!
+}
+
 let out = URL(fileURLWithPath: CommandLine.arguments[1])
 let files: [(String, Int)] = [
     ("icon_16x16", 16), ("icon_16x16@2x", 32), ("icon_32x32", 32), ("icon_32x32@2x", 64),
     ("icon_128x128", 128), ("icon_128x128@2x", 256), ("icon_256x256", 256), ("icon_256x256@2x", 512),
     ("icon_512x512", 512), ("icon_512x512@2x", 1024)]
-for (folder, draw) in [("AppIcon.iconset", renderStart), ("MontageIcon.iconset", renderMontage)] {
+for (folder, draw) in [("AppIcon.iconset", renderStart), ("MontageIcon.iconset", renderMontage), ("DrawingIcon.iconset", renderDrawing)] {
     let set = out.appendingPathComponent(folder)
     try FileManager.default.createDirectory(at: set, withIntermediateDirectories: true)
     for (name, px) in files {

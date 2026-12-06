@@ -54,6 +54,7 @@ enum SettingsIndex {
             e("interface", "Запуск", "Запускать при входе в систему", "автозапуск автозагрузка вход login startup autostart"),
             e("interface", "Запуск", "Значок в верхней панели", "строка меню трей menu bar tray status"),
             e("interface", "Видео монтаж", "Значок «Монтаж» в «Программах»", "монтаж видео значок программы приложения установить скопировать launchpad медиа категория обновление убрать install montage icon applications copy media video editor"),
+            e("interface", "Рисунок", "Значок «Рисунок» в «Программах»", "рисунок рисовалка паинт paint значок программы приложения установить скопировать launchpad графика фото категория обновление убрать install drawing icon applications copy graphics image editor"),
             e("interface", "Окно «Пуска»", "Вернуть размер и положение окна по умолчанию…", "размер положение окно сбросить size position reset"),
             e("interface", "Окно «Пуска»", "Закрепить в Dock первым (справа от Finder)…", "dock закрепить первым pin"),
             e("interface", "Конвертер валют в поиске", "Конвертер валют в поиске", "валюта курс доллар евро рубль usd rub eur currency exchange"),

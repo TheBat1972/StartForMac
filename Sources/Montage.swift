@@ -35,7 +35,17 @@ enum MFonts {
 enum MTransition: String, Codable, CaseIterable, Identifiable {
     case none, dissolve, dip, flash, slide, slideLeft, slideTop, slideBottom, push, pushLeft, pushTop, pushBottom
     case wipeRight, wipeLeft, wipeDown, wipeUp, diagonal, iris, barnH, barnV, blinds, radial, mosaic
+    case filmDissolve, lightLeak, rgbSplit, blur, spiral, glitch, lumaDark, lumaLight
+    case zoom, whipPan, liquid, shatter, pageTurn, mask
     var id: String { rawValue }
+    /// Группы меню «Тип перехода»
+    static var groups: [(title: String, items: [MTransition])] {
+        [(T("Растворение и свет"), [.dissolve, .filmDissolve, .dip, .flash, .lightLeak]),
+         (T("Шторки и формы"), [.wipeRight, .wipeLeft, .wipeDown, .wipeUp, .diagonal, .iris, .barnH, .barnV, .blinds, .radial, .spiral, .pageTurn]),
+         (T("Движение"), [.slide, .slideLeft, .slideTop, .slideBottom, .push, .pushLeft, .pushTop, .pushBottom, .whipPan, .zoom]),
+         (T("По яркости и узору"), [.lumaDark, .lumaLight, .mask, .mosaic, .shatter, .glitch]),
+         (T("Эффекты"), [.blur, .rgbSplit, .liquid])]
+    }
     var title: String {
         switch self {
         case .none: return T("Без перехода")
@@ -61,6 +71,20 @@ enum MTransition: String, Codable, CaseIterable, Identifiable {
         case .blinds: return T("Жалюзи")
         case .radial: return T("Часовая стрелка")
         case .mosaic: return T("Мозаика")
+        case .filmDissolve: return T("Плёночное растворение")
+        case .lightLeak: return T("Световая засветка")
+        case .rgbSplit: return T("Цветовое разделение (RGB)")
+        case .blur: return T("Через размытие")
+        case .spiral: return T("Вращение (спираль)")
+        case .glitch: return T("Цифровой сбой")
+        case .lumaDark: return T("По яркости: тёмное первым")
+        case .lumaLight: return T("По яркости: светлое первым")
+        case .zoom: return T("Приближение")
+        case .whipPan: return T("Резкая панорама")
+        case .liquid: return T("Жидкий переход")
+        case .shatter: return T("Осколки")
+        case .pageTurn: return T("Перелистывание")
+        case .mask: return T("По маске (картинка)")
         }
     }
     /// Переходы-маски: новый клип открывается по форме. Возвращает (расстояние 0…1 от места, где открытие начинается, мягкость края)
@@ -77,13 +101,19 @@ enum MTransition: String, Codable, CaseIterable, Identifiable {
         case .blinds: return ("mod(X,W/8)/(W/8)", "0.08")
         case .radial: return ("(atan2(X-W/2,H/2-Y)+PI)/(2*PI)", "0.04")
         case .mosaic: return ("abs(mod(sin(floor(X/(W/16))*12.9898+floor(Y/(H/9))*78.233)*43758.5453,1))", "0.02")
+        case .spiral: return ("((atan2(X-W/2,H/2-Y)+PI)/(2*PI)+hypot(X-W/2,Y-H/2)/hypot(W/2,H/2))/2", "0.06")
+        case .glitch: return ("abs(mod(sin(floor(Y/(H/36))*12.9898)*43758.5453,1))", "0.02")
+        case .lumaDark: return ("lum(X,Y)/255", "0.1")
+        case .lumaLight: return ("1-lum(X,Y)/255", "0.1")
+        case .shatter: return ("(0.65*abs(mod(sin((floor(X/(W/10))*7+floor(Y/(H/6))*13+gt(X/(W/10)-floor(X/(W/10)),Y/(H/6)-floor(Y/(H/6)))*5)*12.9898)*43758.5453,1))+0.35*hypot(X-W/2,Y-H/2)/hypot(W/2,H/2))", "0.02")
+        case .pageTurn: return ("((W-X)/W+(H-Y)/H)/2", "0.02")
         default: return nil
         }
     }
     /// Откуда выезжает новый клип: (1, 0) — справа, (−1, 0) — слева, (0, −1) — сверху, (0, 1) — снизу; nil — не выезд
     var side: (dx: Int, dy: Int)? {
         switch self {
-        case .slide, .push: return (1, 0)
+        case .slide, .push, .whipPan: return (1, 0)
         case .slideLeft, .pushLeft: return (-1, 0)
         case .slideTop, .pushTop: return (0, -1)
         case .slideBottom, .pushBottom: return (0, 1)
@@ -91,7 +121,7 @@ enum MTransition: String, Codable, CaseIterable, Identifiable {
         }
     }
     /// «Сдвиг»: новый клип выталкивает всё, что под ним
-    var pushes: Bool { self == .push || self == .pushLeft || self == .pushTop || self == .pushBottom }
+    var pushes: Bool { self == .push || self == .whipPan || self == .pushLeft || self == .pushTop || self == .pushBottom }
 }
 
 /// Режимы наложения слоя на всё, что лежит под ним (имя режима у фильтра blend в ffmpeg)
@@ -271,10 +301,34 @@ struct MColorAdj: Codable, Equatable {
     var grain: Double = 0          // плёночное зерно, 0 … 1
     var glow: Double = 0           // свечение светов, 0 … 1
     var halation: Double = 0       // красно-оранжевое свечение вокруг светов (плёночное гало), 0 … 1
+    // деформация
+    var bulge: Double = 0          // выпуклость (+) и сжатие (−) в центре, −1 … 1
+    var fisheye: Double = 0        // рыбий глаз, 0 … 1
+    var twirl: Double = 0          // закручивание, −1 … 1
+    var ripple: Double = 0         // рябь от центра, 0 … 1
+    var wave: Double = 0           // волна, 0 … 1
+    var keyH: Double = 0           // перспектива по горизонтали (трапеция), −1 … 1
+    var keyV: Double = 0           // перспектива по вертикали, −1 … 1
+    var kaleido: Double = 0        // калейдоскоп: число секторов от 3 до 12, 0 — выключен
+    var mirrorMode = 0             // зеркало половины кадра: 1 левая, 2 правая, 3 верхняя, 4 нижняя
+    var polar = false              // полярные координаты
+    // свет и вспышки
+    var bloom: Double = 0          // мягкое рассеивание света, 0 … 1
+    var anamorphic: Double = 0     // анаморфные горизонтальные блики, 0 … 1
+    var rays: Double = 0           // лучи света, 0 … 1
+    var flare: Double = 0          // блики объектива, 0 … 1
+    var neon: Double = 0           // неоновое свечение контуров, 0 … 1
+    var flash: Double = 0          // вспышки экспозиции, 0 … 1
+    var flashEvery: Double = 1     // интервал между вспышками, с
+    var strobe: Double = 0         // стробоскоп (мигание), 0 … 1
+    // стиль
+    var look = 0                   // номер стиля (MLook), 0 — без стиля
+    var lookAmount: Double = 1     // сила стиля, 0 … 1
 
     init() {}
     enum CodingKeys: String, CodingKey {
         case brightness, contrast, saturation, gamma, hue, warmth, sharpness, blur, mosaic, lift, mid, gain, curves, lut, exposure, blackPoint, whitePoint, tint, secondary, denoiseS, denoiseT, deflicker, lensK1, lensK2, grain, glow, halation
+        case bulge, fisheye, twirl, ripple, wave, keyH, keyV, kaleido, mirrorMode, polar, bloom, anamorphic, rays, flare, neon, flash, flashEvery, strobe, look, lookAmount
     }
     /// Прежние проекты без новых полей читаются как «без изменений»
     init(from d: Decoder) throws {
@@ -306,15 +360,45 @@ struct MColorAdj: Codable, Equatable {
         grain = try c.decodeIfPresent(Double.self, forKey: .grain) ?? 0
         glow = try c.decodeIfPresent(Double.self, forKey: .glow) ?? 0
         halation = try c.decodeIfPresent(Double.self, forKey: .halation) ?? 0
+        bulge = try c.decodeIfPresent(Double.self, forKey: .bulge) ?? 0
+        fisheye = try c.decodeIfPresent(Double.self, forKey: .fisheye) ?? 0
+        twirl = try c.decodeIfPresent(Double.self, forKey: .twirl) ?? 0
+        ripple = try c.decodeIfPresent(Double.self, forKey: .ripple) ?? 0
+        wave = try c.decodeIfPresent(Double.self, forKey: .wave) ?? 0
+        keyH = try c.decodeIfPresent(Double.self, forKey: .keyH) ?? 0
+        keyV = try c.decodeIfPresent(Double.self, forKey: .keyV) ?? 0
+        kaleido = try c.decodeIfPresent(Double.self, forKey: .kaleido) ?? 0
+        mirrorMode = try c.decodeIfPresent(Int.self, forKey: .mirrorMode) ?? 0
+        polar = try c.decodeIfPresent(Bool.self, forKey: .polar) ?? false
+        bloom = try c.decodeIfPresent(Double.self, forKey: .bloom) ?? 0
+        anamorphic = try c.decodeIfPresent(Double.self, forKey: .anamorphic) ?? 0
+        rays = try c.decodeIfPresent(Double.self, forKey: .rays) ?? 0
+        flare = try c.decodeIfPresent(Double.self, forKey: .flare) ?? 0
+        neon = try c.decodeIfPresent(Double.self, forKey: .neon) ?? 0
+        flash = try c.decodeIfPresent(Double.self, forKey: .flash) ?? 0
+        flashEvery = try c.decodeIfPresent(Double.self, forKey: .flashEvery) ?? 1
+        strobe = try c.decodeIfPresent(Double.self, forKey: .strobe) ?? 0
+        look = try c.decodeIfPresent(Int.self, forKey: .look) ?? 0
+        lookAmount = try c.decodeIfPresent(Double.self, forKey: .lookAmount) ?? 1
     }
+    var hasGeo: Bool {
+        abs(bulge) > 0.01 || fisheye > 0.01 || abs(twirl) > 0.01 || ripple > 0.01 || wave > 0.01 || abs(keyH) > 0.005 || abs(keyV) > 0.005 || kaleido > 0.01 || mirrorMode != 0 || polar
+    }
+    var hasLight: Bool { bloom > 0.01 || anamorphic > 0.01 || rays > 0.01 || flare > 0.01 || neon > 0.01 }
+    var hasTiming: Bool { flash > 0.01 || strobe > 0.01 }
+    var hasLook: Bool { look != 0 && lookAmount > 0.01 }
     /// Шум, объектив и плёнка: этих настроек автоподбор и подбор по образцу не трогают
     var hasFx: Bool {
         denoiseS > 0.01 || denoiseT > 0.01 || deflicker > 0.01 || abs(lensK1) > 0.005 || abs(lensK2) > 0.005 || grain > 0.01 || glow > 0.01 || halation > 0.01
+            || hasGeo || hasLight || hasTiming || hasLook
     }
     mutating func keepFx(from o: MColorAdj?) {
         guard let o = o else { return }
         denoiseS = o.denoiseS; denoiseT = o.denoiseT; deflicker = o.deflicker; lensK1 = o.lensK1; lensK2 = o.lensK2
         grain = o.grain; glow = o.glow; halation = o.halation; mosaic = o.mosaic
+        bulge = o.bulge; fisheye = o.fisheye; twirl = o.twirl; ripple = o.ripple; wave = o.wave; keyH = o.keyH; keyV = o.keyV
+        kaleido = o.kaleido; mirrorMode = o.mirrorMode; polar = o.polar; bloom = o.bloom; anamorphic = o.anamorphic; rays = o.rays
+        flare = o.flare; neon = o.neon; flash = o.flash; flashEvery = o.flashEvery; strobe = o.strobe; look = o.look; lookAmount = o.lookAmount
         secondary = o.secondary; lut = o.lut
     }
     var isActive: Bool {
@@ -593,6 +677,8 @@ struct MClip: Identifiable, Codable, Equatable {
     var fadeOut: Double = 0
     var transition: MTransition = .none
     var transitionDur: Double? = nil   // длительность перехода, с (nil — 0,6)
+    var transitionMask: String? = nil  // картинка-маска для перехода «По маске»
+    var transitionMaskLight: Bool? = nil   // у маски первым открывается светлое (иначе тёмное)
     var scale: Double = 1
     var pos: Int = 4
     var text: String = ""
@@ -974,6 +1060,7 @@ enum MontageRender {
         var srcIn: Double
         var srcSpan: Double
         var maskIndex = -1      // вход с кадрами маски по человеку и предмету
+        var tmaskIndex = -1     // вход с картинкой-маской перехода
     }
 
     /// Клип, поверх которого идёт переход: на той же дорожке, а если там никого нет — на другой дорожке видео или картинка,
@@ -1018,7 +1105,7 @@ enum MontageRender {
             f.append("deflicker=size=\(3 + Int((k.deflicker * 30).rounded())):mode=am")      // среднее по нескольким кадрам: чем больше, тем ровнее
         }
         if video, k.denoiseS > 0.01 || k.denoiseT > 0.01 {
-            f.append("hqdn3d=luma_spatial=\(n(k.denoiseS * 12)):chroma_spatial=\(n(k.denoiseS * 9)):luma_tmp=\(n(k.denoiseT * 18)):chroma_tmp=\(n(k.denoiseT * 13.5))")
+            f.append("hqdn3d=luma_spatial=\(n(k.denoiseS * 40)):chroma_spatial=\(n(k.denoiseS * 30)):luma_tmp=\(n(k.denoiseT * 60)):chroma_tmp=\(n(k.denoiseT * 45))")
         }
         return f
     }
@@ -1152,6 +1239,10 @@ enum MontageRender {
                     inputs += ["-framerate", "\(am.fps)", "-start_number", "\(k)", "-t", n(v.srcSpan + 0.5), "-i", am.dir + "/m%05d.png"]
                     v.maskIndex = inputCount; inputCount += 1
                 }
+            }
+            if !soundOnly, c.isVisual, c.transition == .mask, let mp = c.transitionMask, FileManager.default.fileExists(atPath: mp) {
+                inputs += ["-loop", "1", "-framerate", "\(fps)", "-t", n(ce - cs + 0.2), "-i", mp]
+                v.tmaskIndex = inputCount; inputCount += 1
             }
             vcs.append(v)
         }
@@ -1369,6 +1460,11 @@ enum MontageRender {
                 var cuts: [(at: Int, make: (String, String) -> [String])] = []     // места, где цепочка клипа разветвляется (маски)
                 if c.hdr && t.hasToneMapping { filters.append(toneMap) }
                 if let k = c.color, k.hasFx { filters += MontageRender.sourceFx(k, video: c.kind == .video, n: n) }
+                if let k = c.color, k.hasGeo {          // деформация: ветка с картами переноса пикселей (быстрый remap)
+                    let gk = k, gtag = "\(step)gm"
+                    cuts.append((filters.count, { inL, outL in MFx.geometryLines(gk, tag: gtag, inL: inL, outL: outL, n: n) }))
+                    filters.append("null")
+                }
                 if let am = c.activeMask, v.maskIndex >= 0 {
                     // маска по человеку и предмету: сразу после чтения (и HDR), до отзеркаливания, обрезки и размера — на «родном» кадре
                     let mi = v.maskIndex, st = step, sp = n(c.speed), fpsS = fps
@@ -1491,30 +1587,45 @@ enum MontageRender {
                     if !script.isEmpty { filters.insert("sendcmd=c='\(script)'", at: cmdAt) }
                 }
                 // свечение, гало и зерно: после цвета, до вторичной коррекции; свечение ветвит цепочку, поэтому идёт через «разрез»
-                if let k = c.color, k.glow > 0.01 || k.halation > 0.01 {
+                if let k = c.color, k.glow > 0.01 || k.halation > 0.01 || k.hasLight {
                     let kw = Double(W) / 1920
-                    var br: [(name: String, chain: String, opacity: Double)] = []
+                    var br: [(name: String, chain: String, opacity: Double, low: Int)] = []
                     if k.glow > 0.01 {
-                        br.append(("g", "format=gbrap,curves=all='0/0 0.5/0 1/1',gblur=sigma=\(n((8 + k.glow * 24) * kw)):steps=2", min(1, k.glow)))
+                        br.append(("g", "format=gbrap,curves=all='0/0 0.5/0 1/1',gblur=sigma=\(n((8 + k.glow * 24) * kw / 2)):steps=2", min(1, k.glow), 2))
                     }
                     if k.halation > 0.01 {
-                        br.append(("h", "format=gbrap,curves=all='0/0 0.68/0 1/1',colorchannelmixer=rr=0.7:rg=0.7:rb=0.7:gr=0.2:gg=0.2:gb=0.2:br=0:bg=0:bb=0,gblur=sigma=\(n((14 + k.halation * 30) * kw)):steps=2", min(1, k.halation)))
+                        br.append(("h", "format=gbrap,curves=all='0/0 0.68/0 1/1',colorchannelmixer=rr=0.7:rg=0.7:rb=0.7:gr=0.2:gg=0.2:gb=0.2:br=0:bg=0:bb=0,gblur=sigma=\(n((14 + k.halation * 30) * kw / 2)):steps=2", min(1, k.halation), 2))
                     }
+                    br += MFx.lightBranches(k, kw: kw, n: n)
                     let tag = "\(step)fx", branches = br
                     cuts.append((filters.count, { inL, outL in
-                        var lines = ["[\(inL)]format=gbrap,split=\(branches.count + 1)[\(tag)x]" + branches.map { "[\(tag)\($0.name)0]" }.joined()]
+                        let lows = branches.filter { $0.low > 0 }.count
+                        var lines = ["[\(inL)]format=gbrap,split=\(branches.count + 1 + lows)[\(tag)x]" + branches.map { "[\(tag)\($0.name)0]" }.joined() + branches.filter { $0.low > 0 }.map { "[\(tag)\($0.name)r]" }.joined()]
                         var curL = "\(tag)x"
                         for (i, b) in branches.enumerated() {
-                            lines.append("[\(tag)\(b.name)0]\(b.chain)[\(tag)\(b.name)1]")
+                            if b.low > 0 {
+                                // ветка считается на уменьшенном кадре и возвращается к размеру кадра (scale2ref — безопасно для нечётных размеров)
+                                lines.append("[\(tag)\(b.name)0]scale=iw/\(b.low):ih/\(b.low),\(b.chain)[\(tag)\(b.name)s]")
+                                lines.append("[\(tag)\(b.name)s][\(tag)\(b.name)r]scale2ref=flags=bilinear[\(tag)\(b.name)1][\(tag)\(b.name)q]")
+                                lines.append("[\(tag)\(b.name)q]nullsink")
+                            } else {
+                                lines.append("[\(tag)\(b.name)0]\(b.chain)[\(tag)\(b.name)1]")
+                            }
                             let o = i == branches.count - 1 ? outL : "\(tag)m\(i)"
-                            lines.append("[\(curL)][\(tag)\(b.name)1]blend=all_mode=screen:all_opacity=\(n(b.opacity)):c3_expr=A[\(o)]")
+                            lines.append("[\(curL)][\(tag)\(b.name)1]blend=all_mode=screen:all_opacity=\(n(b.opacity)):c3_expr=A:shortest=1[\(o)]")
                             curL = o
                         }
                         return lines
                     }))
                     filters.append("null")                                 // чтобы следующий «разрез» не оказался на том же месте
                 }
+                if let k = c.color, k.hasLook {
+                    let lk = k, kw = Double(W) / 1920, tag = "\(step)lk", med = t.filters.contains(" median ")
+                    cuts.append((filters.count, { inL, outL in MFx.lookLines(lk, tag: tag, inL: inL, outL: outL, kw: kw, n: n, hasMedian: med) }))
+                    filters.append("null")
+                }
                 if let k = c.color, k.grain > 0.01 { filters.append("noise=alls=\(n(k.grain * 35)):allf=t+u") }
+                if let k = c.color, k.hasTiming { filters += MFx.timing(k, n: n) }
                 // вторичная коррекция (по цвету и/или области): после основной цветокоррекции, до вырезания фона и размера
                 for (si, sec) in (c.color?.secondary ?? []).enumerated() where sec.isActive {
                     let wFile = sec.useColor ? MontageRender.secondaryLUT(sec, weight: true) : nil
@@ -1657,7 +1768,7 @@ enum MontageRender {
                 }
 
                 var enS = v.s, enE = v.e
-                var slideIn: (s: Double, d: Double, dx: Int, dy: Int, push: Bool)?   // выезд (или сдвиг) в начале клипа
+                var slideIn: (s: Double, d: Double, dx: Int, dy: Int, push: Bool, whip: Bool)?   // выезд (или сдвиг) в начале клипа
                 var extra: [String] = []          // дополнительные слои (вспышка)
                 let startsHere = c.start >= a - 0.0001
                 // прозрачность клипа: после размера и обрезки, до появления и затухания (они множат её дальше)
@@ -1679,7 +1790,7 @@ enum MontageRender {
                     case .dissolve:
                         filters.append("fade=t=in:st=0:d=\(n(d)):alpha=1")
                     case .dip:
-                        // чёрный слой поверх всего кадра: затемнение перед началом клипа и выход из чёрного
+                        // чёрный слой поверх всего кадра: затемнение перед началом клипа и выход из него
                         let bs = max(0, v.s - d / 2)
                         let up = v.s - bs
                         var chain = "color=c=black:s=\(W)x\(H):r=\(fps):d=\(n(up + d / 2)),format=yuva420p"
@@ -1692,9 +1803,70 @@ enum MontageRender {
                         let sB = v.s
                         extra.append("color=c=white:s=\(W)x\(H):r=\(fps):d=\(n(d)),format=yuva420p,fade=t=in:st=0:d=\(n(d / 2)):alpha=1,fade=t=out:st=\(n(d / 2)):d=\(n(d / 2)):alpha=1,setpts=PTS+\(n(sB))/TB")
                         extra.append("\(n(sB)),\(n(sB + d))")
+                    case .filmDissolve, .lightLeak:
+                        // растворение и поверх него мягкая засветка: тёплая плёночная или яркая оранжевая
+                        filters.append("fade=t=in:st=0:d=\(n(d)):alpha=1")
+                        let leak = tin.type == .lightLeak
+                        let sB = v.s
+                        extra.append("color=c=\(leak ? "0xFF8A2B" : "0xFFF1D6"):s=\(W)x\(H):r=\(fps):d=\(n(d)),format=yuva420p,fade=t=in:st=0:d=\(n(d * (leak ? 0.4 : 0.5))):alpha=1,fade=t=out:st=\(n(d * (leak ? 0.4 : 0.5))):d=\(n(d * (leak ? 0.6 : 0.5))):alpha=1,lutyuv=a='val*\(leak ? "0.8" : "0.35")',setpts=PTS+\(n(sB))/TB")
+                        extra.append("\(n(sB)),\(n(sB + d))")
+                    case .rgbSplit:
+                        filters.append("fade=t=in:st=0:d=\(n(d)):alpha=1")
+                        filters.append("rgbashift=rh=-\(max(4, W / 90)):bh=\(max(4, W / 90)):gv=\(max(2, H / 180)):enable='lt(t,\(n(d * 0.6)))'")
+                    case .blur:
+                        filters.append("fade=t=in:st=0:d=\(n(d)):alpha=1")
+                        filters.append("gblur=sigma=\(max(8, W / 100)):enable='lt(t,\(n(d / 3)))'")
+                        filters.append("gblur=sigma=\(max(3, W / 250)):enable='between(t,\(n(d / 3)),\(n(d * 2 / 3)))'")
+                    case .zoom:
+                        // новый клип приближается из увеличенного состояния до своего размера и проявляется
+                        let z = "(1+0.6*(1-min(1,t/\(n(d)))))"
+                        let st = step
+                        filters.append("fade=t=in:st=0:d=\(n(d)):alpha=1")
+                        cuts.append((filters.count, { i, o in
+                            ["[\(i)]split[zo\(st)][zz\(st)]",
+                             "[zz\(st)]scale=w='trunc(iw*\(z)/2)*2':h='trunc(ih*\(z)/2)*2':eval=frame[zs\(st)]",
+                             "[zo\(st)]format=rgba,colorchannelmixer=aa=0[zc\(st)]",
+                             "[zc\(st)][zs\(st)]overlay=x='(main_w-overlay_w)/2':y='(main_h-overlay_h)/2':format=auto,format=yuva420p[\(o)]"]
+                        }))
+                    case .liquid:
+                        let amp = max(12, W / 16), k = n(d)
+                        let p = "(1-min(1,T/\(k)))"
+                        let dx = "\(amp)*\(p)*sin(Y/\(max(10, H / 12))+T*10)", dy = "\(amp)*\(p)*sin(X/\(max(10, W / 14))+T*8)"
+                        filters.append("format=rgba")
+                        filters.append("geq=r='r(X+\(dx),Y+\(dy))':g='g(X+\(dx),Y+\(dy))':b='b(X+\(dx),Y+\(dy))':a='alpha(X+\(dx),Y+\(dy))':enable='lt(t,\(k))'")
+                        filters += ["format=yuva420p", "fade=t=in:st=0:d=\(n(d)):alpha=1"]
+                    case .mask:
+                        filters.append("fade=t=in:st=0:d=\(n(min(d, 0.3))):alpha=1")
+                        if v.tmaskIndex >= 0 {
+                            let mi = v.tmaskIndex, st = step, light = c.transitionMaskLight == true
+                            let pr = "(min(1,T/\(n(d))))"
+                            let pe = "(\(pr)*\(pr)*(3-2*\(pr)))"
+                            let lum = light ? "(1-lum(X,Y)/255)" : "(lum(X,Y)/255)"
+                            cuts.append((filters.count, { i, o in
+                                ["[\(i)]split=3[tm1_\(st)][tm2_\(st)][tm3_\(st)]",
+                                 "[tm2_\(st)]alphaextract[tma\(st)]",
+                                 "[\(mi):v]format=gray[tmk\(st)]",
+                                 "[tmk\(st)][tm3_\(st)]scale2ref[tmr\(st)][tmn\(st)]",
+                                 "[tmn\(st)]nullsink",
+                                 "[tmr\(st)]format=gray,geq=lum='clip((\(pe)*1.1-\(lum))/0.1,0,1)*255'[tmm\(st)]",
+                                 "[tmm\(st)][tma\(st)]blend=all_mode=multiply:eof_action=pass[tmx\(st)]",
+                                 "[tm1_\(st)][tmx\(st)]alphamerge,format=yuva420p[\(o)]"]
+                            }))
+                        }
+                    case .pageTurn:
+                        // новый клип открывается от нижнего правого угла, перед линией сгиба — тень страницы
+                        if let mf = tin.type.maskField {
+                            let pr = "(min(1,T/\(n(d))))"
+                            let pe = "((\(pr))*(\(pr))*(3-2*(\(pr))))"
+                            filters.append("geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='alpha(X,Y)*clip((\(pe)*(1+\(mf.soft))-(\(mf.dist)))/\(mf.soft),0,1)':enable='lt(t,\(n(d)))'")
+                            let sB = v.s
+                            let fold = "(\(pe)*1.02)"
+                            extra.append("color=c=black:s=\(W)x\(H):r=\(fps):d=\(n(d)),format=yuva420p,geq=lum=0:cb=128:cr=128:a='255*0.5*gt(\(mf.dist),\(fold))*clip(1-((\(mf.dist))-\(fold))/0.12,0,1)',setpts=PTS+\(n(sB))/TB")
+                            extra.append("\(n(sB)),\(n(sB + d))")
+                        }
                     case .none:
                         break
-                    case .wipeRight, .wipeLeft, .wipeDown, .wipeUp, .diagonal, .iris, .barnH, .barnV, .blinds, .radial, .mosaic:
+                    case .wipeRight, .wipeLeft, .wipeDown, .wipeUp, .diagonal, .iris, .barnH, .barnV, .blinds, .radial, .mosaic, .spiral, .glitch, .lumaDark, .lumaLight, .shatter:
                         // новый клип открывается по форме: прозрачность умножается на маску, которая растёт за время перехода
                         if let mf = tin.type.maskField {
                             let pr = "(min(1,T/\(n(d))))"
@@ -1703,7 +1875,8 @@ enum MontageRender {
                         }
                     default:
                         // выезд и сдвиг: работает и для клипа, уменьшенного или поставленного в кадре «картинкой в картинке»
-                        if let sd = tin.type.side { slideIn = (v.s, d, sd.dx, sd.dy, tin.type.pushes) }
+                        if let sd = tin.type.side { slideIn = (v.s, d, sd.dx, sd.dy, tin.type.pushes, tin.type == .whipPan) }
+                        if tin.type == .whipPan { filters.append("gblur=sigma=\(max(10, W / 60)):sigmaV=0:enable='lt(t,\(n(d)))'") }
                     }
                 }
                 if let tout = transitionOut(c, among: project.clips) {
@@ -1712,6 +1885,17 @@ enum MontageRender {
                     switch tout.type {
                     case .dip:
                         filters.append("fade=t=out:st=\(n(max(0, tout.next.start - v.cs))):d=\(n(d / 2)):alpha=1")
+                    case .liquid:
+                        let b0 = max(0, tout.next.start - v.cs)
+                        let amp = max(12, W / 16), q = "min(1,max(0,(T-\(n(b0)))/\(n(d))))"
+                        let dx = "\(amp)*\(q)*sin(Y/\(max(10, H / 12))+T*10)", dy = "\(amp)*\(q)*sin(X/\(max(10, W / 14))+T*8)"
+                        filters.append("format=rgba")
+                        filters.append("geq=r='r(X+\(dx),Y+\(dy))':g='g(X+\(dx),Y+\(dy))':b='b(X+\(dx),Y+\(dy))':a='alpha(X+\(dx),Y+\(dy))':enable='gte(t,\(n(b0)))'")
+                        filters.append("format=yuva420p")
+                    case .blur:
+                        let b0 = max(0, tout.next.start - v.cs)
+                        filters.append("gblur=sigma=\(max(3, W / 250)):enable='between(t,\(n(b0 + d / 3)),\(n(b0 + d * 2 / 3)))'")
+                        filters.append("gblur=sigma=\(max(8, W / 100)):enable='gte(t,\(n(b0 + d * 2 / 3)))'")
                     case .flash:
                         enE = min(enE, bs + d / 2)
                     default:
@@ -1751,8 +1935,13 @@ enum MontageRender {
                 }
                 if let si = slideIn {
                     let s0 = n(si.s), d0 = n(si.d)
+                    // резкая панорама: движение с двойным сглаживанием — быстро в середине
+                    let pw = "clip((t-\(s0))/\(d0),0,1)"
+                    let e1 = "(\(pw)*\(pw)*(3-2*\(pw)))"
+                    let prog = si.whip ? "(\(e1)*\(e1)*(3-2*\(e1)))" : pw
                     func move(_ cur: String, _ from: String) -> String {
-                        "if(lt(t,\(s0)),\(from),if(lt(t,\(s0)+\(d0)),\(from)+((\(cur))-(\(from)))*(t-\(s0))/\(d0),\(cur)))"
+                        if si.whip { return "if(lt(t,\(s0)),\(from),if(lt(t,\(s0)+\(d0)),\(from)+((\(cur))-(\(from)))*\(prog),\(cur)))" }
+                        return "if(lt(t,\(s0)),\(from),if(lt(t,\(s0)+\(d0)),\(from)+((\(cur))-(\(from)))*(t-\(s0))/\(d0),\(cur)))"
                     }
                     if si.dx != 0 { x = move(x, si.dx > 0 ? "\(W)" : "-\(W)") }
                     if si.dy != 0 { y = move(y, si.dy > 0 ? "\(H)" : "-\(H)") }
@@ -1762,7 +1951,9 @@ enum MontageRender {
                         let k = "\(step)"
                         parts.append("[\(cur)]split[pa\(k)][pb\(k)]")
                         parts.append("color=c=black:s=\(W)x\(H):r=\(fps):d=\(n(D)),format=yuv420p[pk\(k)]")
-                        parts.append("[pk\(k)][pb\(k)]overlay=x='\(ex)*clip((t-\(s0))/\(d0),0,1)':y='\(ey)*clip((t-\(s0))/\(d0),0,1)':eof_action=pass[ps\(k)]")
+                        let bl = si.whip ? "gblur=sigma=\(max(10, W / 60)):sigmaV=0:enable='between(t,\(s0),\(n(si.s + si.d)))'," : ""
+                        parts.append("[pb\(k)]\(bl)null[pbb\(k)]")
+                        parts.append("[pk\(k)][pbb\(k)]overlay=x='\(ex)*\(prog)':y='\(ey)*\(prog)':eof_action=pass[ps\(k)]")
                         parts.append("[pa\(k)][ps\(k)]overlay=eof_action=pass:enable='between(t,\(s0),\(n(si.s + si.d)))'[pm\(k)]")
                         cur = "pm\(k)"
                     }
@@ -2013,12 +2204,22 @@ enum MontageRender {
         p.arguments = plan.args
         let pipe = Pipe()
         p.standardOutput = pipe
-        p.standardError = FileHandle.nullDevice
+        // ошибки ffmpeg пишутся в файл: если кадр не собрался, там видно почему (при успехе файл убирается)
+        let logURL = ToolsManager.supportDir.appendingPathComponent("montage-frame-error.log")
+        FileManager.default.createFile(atPath: logURL.path, contents: nil)
+        let logHandle = try? FileHandle(forWritingTo: logURL)
+        p.standardError = logHandle ?? FileHandle.nullDevice
         p.standardInput = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return nil }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
-        return p.terminationStatus == 0 ? NSImage(data: data) : nil
+        let ok = p.terminationStatus == 0
+        if let h = logHandle {
+            if !ok { h.write(Data(("\n--- команда ---\n" + plan.args.joined(separator: " ") + "\n").utf8)) }
+            try? h.close()
+            if ok { try? FileManager.default.removeItem(at: logURL) }
+        }
+        return ok ? NSImage(data: data) : nil
     }
 }
 
@@ -2027,7 +2228,7 @@ enum MontageRender {
 final class MontageModel: ObservableObject {
     static let shared = MontageModel()
 
-    @Published var project = MProject() { didSet { syncTracks(); keyCache = nil; projectChanged() } }
+    @Published var project = MProject() { didSet { menuRev &+= 1; syncTracks(); keyCache = nil; projectChanged() } }
 
     func syncTracks() {
         MTracks.video = min(max(project.vTracks ?? 3, 1), MTracks.maxEach)
@@ -2128,8 +2329,11 @@ final class MontageModel: ObservableObject {
         let f = Double(max(1, project.fps))
         return "\(projectKey)@\(Int((time * f).rounded()))" as NSString
     }
+    /// Меняется при правке проекта, выборе и буфере: нужен «замороженным» меню на время проигрывания
+    var menuRev = 0
     @Published var selection: UUID? {
         didSet {
+            menuRev &+= 1
             UserDefaults.standard.set(selection?.uuidString, forKey: "mt.sel")
             if selection != nil { activeTrack = nil }
             if let s = selection { sourcePath = nil; mediaSel = nil; mediaMulti.removeAll(); extra.remove(s) } else { extra.removeAll() }
@@ -4552,7 +4756,7 @@ final class MontageModel: ObservableObject {
     // MARK: копировать / вырезать / вставить
 
     /// Буфер монтажа: клипы вместе со связками, положение — как было
-    @Published private(set) var clipboard: [MClip] = [] { didSet { clipboardVideoCount = MTracks.video } }
+    @Published private(set) var clipboard: [MClip] = [] { didSet { menuRev &+= 1; clipboardVideoCount = MTracks.video } }
     /// Сколько было видеодорожек, когда клипы попали в буфер (номера звуковых дорожек считаются от этого)
     private var clipboardVideoCount = 3
     /// Выделение, сделанное «Выделить всё», «… правее» или копированием правее: вставка после него идёт на указатель

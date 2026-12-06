@@ -13,6 +13,7 @@ import UniformTypeIdentifiers
 
 // Запущено как отдельное приложение «Монтаж» (вложенный пакет внутри «Пуска») — открывается только монтаж
 if MontageLauncher.isStandalone { MontageStandalone.run() }
+if DrawingLauncher.isStandalone { DrawingStandalone.run() }
 
 let allCategory = "Все приложения"
 /// Вкладка быстрого доступа к сайтам (служебное имя, как у категорий)
@@ -813,9 +814,12 @@ final class Store: ObservableObject, @unchecked Sendable {
                 }
             }
             let left = failed.filter { fm.fileExists(atPath: $0.url.path) }.map { $0.url.path }
+            var reasons: [String: String] = [:]
+            for p in left { reasons[p] = Junk.failReason(URL(fileURLWithPath: p), changedEmpty: emptyDirs.contains(p)) }
             DispatchQueue.main.async {
                 m.freed = freed
                 m.removedCount = removed
+                m.failedReason = reasons
                 m.failed = left
                 m.stage = .done
             }
@@ -838,6 +842,7 @@ final class Store: ObservableObject, @unchecked Sendable {
     func beginQR() { QRWindowController.shared.show(store: self) }
     func beginTags(_ urls: [URL] = []) { ATWindowController.shared.show(store: self, urls: urls) }
     func beginAnalyzer(_ urls: [URL] = []) { MAWindowController.shared.show(store: self, urls: urls) }
+    func beginDrawing(_ urls: [URL] = []) { DrawingLauncher.open(urls) }
     func beginCompare() { CmpWindowController.shared.show(left: CmpModel.shared.left, right: CmpModel.shared.right) }
     func beginUnrar() { UnRarWindowController.shared.show(store: self) }
 
@@ -1711,6 +1716,7 @@ final class CleanModel: ObservableObject {
     @Published var freed: Int64 = 0
     @Published var removedCount = 0
     @Published var failed: [String] = []
+    @Published var failedReason: [String: String] = [:]
     var selectedItems: [JunkItem] { categories.flatMap { $0.items.filter { $0.selected } } }
     var selectedSize: Int64 { categories.reduce(0) { $0 + $1.selectedSize } }
     var totalSize: Int64 { categories.reduce(0) { $0 + $1.size } }
@@ -1929,6 +1935,21 @@ enum Junk {
         if !blocked { return true }
         out += kids
         return false
+    }
+
+    /// Почему объект не удалился: говорим конкретную причину, а не «возможно, нужен полный доступ»
+    static func failReason(_ u: URL, changedEmpty: Bool) -> String {
+        let fm = FileManager.default
+        if changedEmpty, !wholly(u, fm) { return T("в папке появились файлы, её не тронули") }
+        var st = stat()
+        if lstat(u.path, &st) == 0 {
+            if st.st_flags & UInt32(SF_IMMUTABLE | SF_RESTRICTED) != 0 { return T("защищено системой") }
+            if st.st_flags & UInt32(UF_IMMUTABLE) != 0 { return T("файл заблокирован (снимите «Защитить» в свойствах)") }
+        }
+        if !fm.isDeletableFile(atPath: u.path) {
+            return FullDiskAccess.isGranted ? T("нет прав на удаление, нужен пароль администратора") : T("нет прав: возможно, нужен «Полный доступ к диску»")
+        }
+        return T("занято программой или защищено системой")
     }
 
     /// Проверка перед удалением: папка всё ещё пустая
@@ -2159,14 +2180,14 @@ struct CleanOverlay: View {
             Text(Tf("Освобождено: %@", "\(fmt(model.freed))")).font(.title3.bold())
             Text(Tf("Удалено объектов: %@", "\(model.removedCount)")).font(.callout).foregroundColor(.secondary)
             if !model.failed.isEmpty {
-                Text(Tf("Не удалось удалить (%@): файлы используются, защищены системой или нужен «Полный доступ к диску»:", "\(model.failed.count)"))
+                Text(Tf("Не удалось удалить (%@). Причина указана рядом с каждым объектом:", "\(model.failed.count)"))
                     .font(.caption).foregroundColor(.secondary)
                     .multilineTextAlignment(.center).padding(.horizontal, 24)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(model.failed, id: \.self) { p in
-                            Text(p.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-                                .font(.caption).lineLimit(1).truncationMode(.middle)
+                            Text(p.replacingOccurrences(of: NSHomeDirectory(), with: "~") + " — " + (model.failedReason[p] ?? ""))
+                                .font(.caption).lineLimit(2).truncationMode(.middle)
                         }
                     }
                     .padding(.horizontal, 24)
@@ -5472,13 +5493,14 @@ extension View {
 struct ToolRow: View {
     let title: String
     let symbol: String
+    var open = false                 // раскрытая папка: заголовок выделен
     let action: () -> Void
     @State private var hover = false
 
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: symbol).frame(width: 18).foregroundColor(.accentColor)
-            Text(title)
+            Text(title).fontWeight(open ? .bold : .regular)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
@@ -6801,6 +6823,7 @@ struct SettingsView: View {
     @State private var clipRemember = ClipboardHistory.remember
     @State private var updateAuto = AppUpdater.auto
     @State private var montageIcon = MontageInstall.isInstalled
+    @State private var drawingIcon = DrawingInstall.isInstalled
     @ObservedObject private var updater = AppUpdater.shared
 
     private func toggleRow(_ title: String, _ on: Bool, disabled: Bool = false, _ set: @escaping (Bool) -> Void) -> some View {
@@ -6970,6 +6993,22 @@ struct SettingsView: View {
                                 }
                             }
                             Text(T("Копия «Монтажа» кладётся в «Программы»: он появляется в «Медиа», Launchpad и поиске, «Видео монтаж» запускает её, а при обновлении «Пуска» она обновляется сама. Выключили — копия уходит в Корзину, и всё работает как раньше. Настройки и проекты не затрагиваются."))
+                                .font(.caption).foregroundColor(.secondary)
+                        }
+                        sep()
+                        section(T("Рисунок")) {
+                            toggleRow(T("Значок «Рисунок» в «Программах»"), drawingIcon) { on in
+                                drawingIcon = on
+                                DrawingInstall.setEnabled(on) { err in
+                                    drawingIcon = DrawingInstall.isInstalled
+                                    if let err = err {
+                                        let al = NSAlert(); al.alertStyle = .warning
+                                        al.messageText = T("Не получилось"); al.informativeText = err
+                                        al.runModal()
+                                    }
+                                }
+                            }
+                            Text(T("Копия «Рисунка» кладётся в «Программы»: он появляется в «Графике и фото», Launchpad и поиске со своим значком, а «Рисунок» в меню «Инструменты» запускает её. При обновлении «Пуска» копия обновляется сама. Выключили — копия уходит в Корзину, и «Рисунок» снова открывается окном внутри «Пуска». Рисунок и настройки запоминаются при закрытии и не затрагиваются."))
                                 .font(.caption).foregroundColor(.secondary)
                         }
                         sep()
@@ -7418,7 +7457,8 @@ struct SettingsView: View {
                             Button { mc.cancelRecording(); tab = t } label: {
                                 HStack(spacing: 8) {
                                     MIconTile(t.symbol, tints[i % tints.count])
-                                    Text(t.title).fontWeight(on ? .semibold : .regular).lineLimit(2)
+                                    Text(t.title).fontWeight(.semibold).lineLimit(2).hidden()      // место под жирный вариант: от выбора пункт не меняет ширину и перенос строки
+                                        .overlay(Text(t.title).fontWeight(on ? .semibold : .regular).lineLimit(2), alignment: .leading)
                                     Spacer(minLength: 0)
                                 }
                                 .padding(.horizontal, 8).padding(.vertical, 6)
@@ -7576,7 +7616,7 @@ struct RootView: View {
     @AppStorage("tools.openGroup") private var openGroup = ""        // раскрытая папка меню «Инструменты» (одна за раз); «rest» — «Передохни»
     private var restOpen: Bool {
         get { openGroup == "rest" }
-        nonmutating set { openGroup = newValue ? "rest" : (openGroup == "rest" ? "" : openGroup) }
+        nonmutating set { openGroup = newValue ? "rest" : "" }
     }
     @StateObject private var files = FileSearch()
     @StateObject private var recents = RecentDocs()
@@ -7619,6 +7659,7 @@ struct RootView: View {
             ToolEntry(title: T("Сравнение папок"), symbol: "rectangle.split.2x1", words: "сравнить папки сравнение каталогов различия отличия одинаковые только слева справа новее синхронизировать копировать compare folders directories diff difference sync") { store.beginCompare() },
             ToolEntry(title: T("Анализатор медиафайлов"), symbol: "waveform.and.magnifyingglass", words: "анализ медиа файл видео аудио кодек битрейт ffprobe mediainfo информация о файле разрешение частота кадров дорожки громкость lufs пик клиппинг тишина hdr целостность ошибки метаданные analyzer media info codec loudness silence integrity") { store.beginAnalyzer() },
             ToolEntry(title: T("Теги аудио"), symbol: "music.note.list", words: "теги mp3 flac m4a ogg opus id3 обложка альбом исполнитель название жанр год трек кодировка кракозябры windows-1251 переименовать нумерация редактор тегов tags editor cover artwork artist album title rename") { store.beginTags() },
+            ToolEntry(title: T("Рисунок"), symbol: "paintbrush", words: "рисунок рисовалка рисование паинт пэйнт paint ms paint графика редактор картинок растровый кисть карандаш ластик заливка фигуры линия стрелка овал прямоугольник звезда текст пипетка выбор цвета палитра выделение обрезать повернуть отразить размер холста масштаб инвертировать png jpg bmp gif tiff скриншот пометки drawing sketch painting brush pencil eraser fill shapes picker crop rotate flip resize canvas zoom invert image editor bitmap") { store.beginDrawing() },
             ToolEntry(title: T("QR-коды"), symbol: "qrcode", words: "qr кюар куар код штрихкод генератор создать ссылка текст wifi вайфай пароль сети визитка контакт vcard почта письмо телефон sms смс событие календарь геоточка карта координаты логотип utm метки svg png pdf barcode generator link contact calendar event location") { store.beginQR() },
             ToolEntry(title: T("UnRAR, UnZip, 7z, GZ…"), symbol: "doc.zipper", words: "архив распаковать разархиватор rar zip 7z gz tar unrar unzip extract archive") { store.beginUnrar() },
             ToolEntry(title: T("Обслуживание"), symbol: "wrench.and.screwdriver", words: "обслуживание dns кэш перестроить spotlight launch services права диска maintenance") { store.beginMaint() },
@@ -8105,7 +8146,7 @@ struct RootView: View {
             if showTools {
                 GeometryReader { geo in
                     ZStack(alignment: .bottomLeading) {
-                        Color.clear.contentShape(Rectangle()).onTapGesture { showTools = false; restOpen = false }
+                        Color.clear.contentShape(Rectangle()).onTapGesture { showTools = false }
                         // меню над кнопкой «Инструменты»: левый край на уровне рамки быстрых вызовов (отступ 12 от края колонки шириной 236);
                         // высота по числу пунктов, но не выше окна «Пуска» (небольшой отступ сверху), дальше прокрутка
                         toolsMenu(maxHeight: max(120, geo.size.height - 82 - 8))
@@ -8154,7 +8195,7 @@ struct RootView: View {
                 let h = e.window?.contentView?.bounds.height ?? 0
                 let pt = CGPoint(x: e.locationInWindow.x, y: h - e.locationInWindow.y)
                 if !toolsBox.r.contains(pt) && !toolsBtnBox.r.contains(pt) {
-                    DispatchQueue.main.async { showTools = false; restOpen = false }
+                    DispatchQueue.main.async { showTools = false }
                 }
                 return e
             }
@@ -8531,64 +8572,64 @@ struct RootView: View {
     /// Папка в меню «Инструменты»: открыта одна за раз, при закрытии меню сворачивается
     private func toolGroup<C: View>(_ id: String, _ title: String, _ symbol: String, @ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            ToolRow(title: title, symbol: openGroup == id ? "chevron.down" : symbol) { openGroup = openGroup == id ? "" : id }
-            if openGroup == id {
-                VStack(alignment: .leading, spacing: 2) { content() }.padding(.leading, 22)
-            }
+            ToolRow(title: title, symbol: openGroup == id ? "chevron.down" : symbol, open: openGroup == id) { openGroup = openGroup == id ? "" : id }
+            if openGroup == id { groupBox { content() } }
         }
+    }
+
+    /// Тело раскрытой папки: свой фон, отступ и тонкая линия слева, чтобы пункты не сливались с заголовками
+    private func groupBox<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 2) { content() }
+            .padding(.leading, 18).padding(.trailing, 3).padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(Rectangle().fill(Color.accentColor.opacity(0.4)).frame(width: 0.5).padding(.vertical, 8).padding(.leading, 9), alignment: .leading)
+            .padding(.top, 1).padding(.bottom, 4)
     }
 
     private var toolsList: some View {
         VStack(alignment: .leading, spacing: 2) {
-            ToolRow(title: T("Передохни"), symbol: restOpen ? "chevron.down" : "gamecontroller") {
+            ToolRow(title: T("Передохни"), symbol: restOpen ? "chevron.down" : "gamecontroller", open: restOpen) {
                 restOpen.toggle()
             }
             if restOpen {
+                groupBox {
                 ToolRow(title: T("Тетрис"), symbol: "square.grid.3x3.fill") {
-                    showTools = false; restOpen = false
+                    showTools = false
                     RestWindowController.shared.show()
                 }
-                .padding(.leading, 22)
                 ToolRow(title: T("Косынка"), symbol: "suit.spade.fill") {
-                    showTools = false; restOpen = false
+                    showTools = false
                     SolitaireWindowController.shared.show()
                 }
-                .padding(.leading, 22)
                 ToolRow(title: T("Дурак"), symbol: "suit.club.fill") {
-                    showTools = false; restOpen = false
+                    showTools = false
                     DurakWindowController.shared.show()
                 }
-                .padding(.leading, 22)
                 ToolRow(title: "JezzBall", symbol: "rectangle.split.2x2") {
-                    showTools = false; restOpen = false
+                    showTools = false
                     JezzWindowController.shared.show()
                 }
-                .padding(.leading, 22)
                 ToolRow(title: "Lode Runner", symbol: "figure.run") {
-                    showTools = false; restOpen = false
+                    showTools = false
                     LodeWindowController.shared.show()
                 }
-                .padding(.leading, 22)
                 ToolRow(title: "Snake", symbol: "scribble.variable") {
-                    showTools = false; restOpen = false
+                    showTools = false
                     SnakeWindowController.shared.show()
                 }
-                .padding(.leading, 22)
                 ToolRow(title: "Arcan", symbol: "rectangle.grid.3x2") {
-                    showTools = false; restOpen = false
+                    showTools = false
                     ArcanWindowController.shared.show()
                 }
-                .padding(.leading, 22)
                 ToolRow(title: "Diam", symbol: "diamond") {
-                    showTools = false; restOpen = false
+                    showTools = false
                     DiamWindowController.shared.show()
                 }
-                .padding(.leading, 22)
                 ToolRow(title: "Pacman", symbol: "circle.lefthalf.filled") {
-                    showTools = false; restOpen = false
+                    showTools = false
                     PacmanWindowController.shared.show()
                 }
-                .padding(.leading, 22)
+                }
             }
             toolGroup("files", T("Файлы и диск"), "folder") {
                 ToolRow(title: T("Файл менеджер"), symbol: "rectangle.split.2x1") {
@@ -8628,6 +8669,10 @@ struct RootView: View {
                 ToolRow(title: T("Анализатор медиафайлов"), symbol: "waveform.and.magnifyingglass") {
                     showTools = false
                     store.beginAnalyzer()
+                }
+                ToolRow(title: T("Рисунок"), symbol: "paintbrush") {
+                    showTools = false
+                    store.beginDrawing()
                 }
                 ToolRow(title: T("Загрузка и конвертация"), symbol: "arrow.down.circle") {
                     showTools = false
@@ -8937,6 +8982,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         TMExtras.bootstrap()
         AppUpdater.shared.start()
         MontageInstall.syncIfNeeded()
+        DrawingInstall.syncIfNeeded()
         NotificationCenter.default.addObserver(forName: .languageChanged, object: nil, queue: .main) { [weak self] _ in
             self?.setupMenu()
         }

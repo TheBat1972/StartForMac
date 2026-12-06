@@ -58,7 +58,7 @@ enum VideoFormat: String, CaseIterable, Identifiable {
 
 /// Размер кадра: готовые варианты по короткой стороне («720p») и свой размер в рамке
 enum VideoSize: String, CaseIterable, Identifiable {
-    case original, p2160, p1080, p720, p480, p360, custom
+    case original, p2160, p1080, p720, p480, p360, p240, custom
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -68,6 +68,7 @@ enum VideoSize: String, CaseIterable, Identifiable {
         case .p720: return "HD (720p)"
         case .p480: return "480p"
         case .p360: return "360p"
+        case .p240: return "240p"
         case .custom: return L("vid.size.custom")
         }
     }
@@ -78,6 +79,7 @@ enum VideoSize: String, CaseIterable, Identifiable {
         case .p720: return 720
         case .p480: return 480
         case .p360: return 360
+        case .p240: return 240
         default: return nil
         }
     }

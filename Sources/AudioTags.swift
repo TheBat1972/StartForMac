@@ -89,9 +89,9 @@ final class ATModel: ObservableObject {
         if p.runModal() == .OK { add(p.urls) }
     }
 
-    func removeSelected() {
-        files.removeAll { selection.contains($0.id) }
-        selection = []
+    func remove(_ f: ATFile) {
+        files.removeAll { $0.id == f.id }
+        selection.remove(f.id)
         rev += 1
     }
 
@@ -357,18 +357,25 @@ struct ATTextArea: View {
 
 struct ATListRow: View {
     @ObservedObject var f: ATFile
+    let remove: () -> Void
+    @State private var hover = false
 
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: f.error != nil ? "exclamationmark.triangle.fill" : "music.note").foregroundColor(f.error != nil ? .red : .accentColor).frame(width: 16)
             VStack(alignment: .leading, spacing: 1) {
-                Text(f.name).font(.system(size: 12.5)).lineLimit(1).truncationMode(.middle)
+                Text(f.name).font(.system(size: 12.5)).foregroundColor(f.dirty ? .orange : .primary).lineLimit(1).truncationMode(.middle)
                 Text(f.error ?? [f.tags[.artist], f.tags[.title]].filter { !$0.isEmpty }.joined(separator: " — "))
                     .font(.system(size: 10.5)).foregroundColor(f.error != nil ? .red : .secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
-            if f.dirty { Circle().fill(Color.orange).frame(width: 7, height: 7) }
+            if hover {
+                Button(action: remove) { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).foregroundColor(.secondary)
+            } else if f.dirty { Circle().fill(Color.orange).frame(width: 7, height: 7) }
         }
+        .padding(.vertical, 1).padding(.horizontal, 3)
+        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(f.dirty ? Color.orange.opacity(0.14) : Color.clear))
+        .onHover { hover = $0 }
     }
 }
 
@@ -397,7 +404,7 @@ struct ATPanel: View {
                     Spacer()
                 }
             } else {
-                List(m.files, selection: $m.selection) { f in ATListRow(f: f).tag(f.id) }
+                List(m.files, selection: $m.selection) { f in ATListRow(f: f) { m.remove(f) }.tag(f.id) }
                     .listStyle(.inset)
             }
         }
@@ -506,7 +513,7 @@ struct ATPanel: View {
             mPanelButton(T("Имя ← теги")) { m.renameFromTags() }.disabled(m.files.isEmpty)
             mPanelButton(T("Теги ← имя")) { m.tagsFromName() }.disabled(m.files.isEmpty)
             mPanelButton(T("Нумерация")) { m.numerate() }.disabled(m.files.isEmpty)
-            mPanelButton(T("Убрать из списка")) { m.removeSelected() }.disabled(m.selection.isEmpty)
+            mPanelButton(T("Очистить список")) { m.clear() }.disabled(m.files.isEmpty)
         }
     }
 

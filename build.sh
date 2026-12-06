@@ -84,6 +84,20 @@ else
   codesign --force --entitlements Start.entitlements --sign - "$MAPP"
 fi
 
+# Вложенное приложение «Рисунок»: так же, как «Монтаж» — тот же исполняемый файл, свой пакет, значок и идентификатор
+DAPP="$STAGE/Contents/Applications/Drawing.app"
+mkdir -p "$DAPP/Contents/MacOS" "$DAPP/Contents/Resources"
+cp "$STAGE/Contents/MacOS/StartForMac" "$DAPP/Contents/MacOS/Drawing"
+cp Drawing/Info.plist "$DAPP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VER" -c "Set :CFBundleVersion $VER" "$DAPP/Contents/Info.plist"
+iconutil -c icns "$TMP/DrawingIcon.iconset" -o "$DAPP/Contents/Resources/DrawingIcon.icns"
+for L in ru en; do mkdir -p "$DAPP/Contents/Resources/$L.lproj"; cp "Drawing/$L.lproj/InfoPlist.strings" "$DAPP/Contents/Resources/$L.lproj/"; done
+if [ -n "$SIGN_ID" ]; then
+  codesign --force --options runtime --timestamp --entitlements Start.entitlements --sign "$SIGN_ID" "$DAPP"
+else
+  codesign --force --entitlements Start.entitlements --sign - "$DAPP"
+fi
+
 if [ -n "$SIGN_ID" ]; then
   codesign --force --options runtime --timestamp --entitlements Start.entitlements --sign "$SIGN_ID" "$STAGE"
   codesign --verify --strict --verbose=2 "$STAGE"
