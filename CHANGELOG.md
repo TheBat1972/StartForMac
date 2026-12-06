@@ -1,5 +1,21 @@
 # Что нового / What's new
 
+### Версия 21.1
+
+**Добавлено**
+
+**Исправлено**
+
+- Исправлено зависание кнопки «Пуск» выше Dock при движении мыши по Dock.
+
+### Version 21.1
+
+**Added**
+
+**Fixed**
+
+- Fixed the Start button getting stuck above the Dock while the mouse moves over the Dock.
+
 ### Версия 21.0
 
 **Добавлено**

@@ -300,7 +300,14 @@ final class DockButton {
         if let m0 = mid {
             let edge: CGFloat = geo.side == .bottom ? r.minY : (geo.side == .left ? r.minX : r.maxX)
             let near = r.insetBy(dx: -120, dy: -120).contains(NSEvent.mouseLocation)
-            if restSide != geo.side || restOffset == nil || !near { restOffset = m0 - edge; restSide = geo.side }
+            let sample = m0 - edge
+            if restSide != geo.side || restOffset == nil {
+                restOffset = sample; restSide = geo.side
+            } else if !near && magK <= 1.01 {
+                restOffset = sample                 // Dock в покое и курсор далеко: берём заново (мог смениться размер значков)
+            } else if let old = restOffset, sample < old {
+                restOffset = sample                 // под курсором или пока Dock оседает значки только поднимаются, поэтому середина может лишь уменьшаться
+            }
             mid = edge + restOffset!
         }
         var f: NSRect
