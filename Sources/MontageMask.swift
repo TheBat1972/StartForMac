@@ -459,7 +459,7 @@ enum MAutoMaskMaker {
     }
 
     /// Делает кадры маски. Блокирует поток — вызывать не из главного
-    static func make(tools: FFTools, req: MMaskRequest, progress: @escaping (Double) -> Void) -> (mask: MAutoMask?, error: String?) {
+    static func make(tools: FFTools, req: MMaskRequest, cancelled: @escaping () -> Bool = { false }, progress: @escaping (Double) -> Void) -> (mask: MAutoMask?, error: String?) {
         let fm = FileManager.default
         guard let native = nativeSize(tools, req.path, at: req.from) else { return (nil, T("Не удалось прочитать кадры клипа")) }
         let long = max(native.0, native.1), k = min(1.0, Double(req.longSide) / Double(max(1, long)))
@@ -497,6 +497,7 @@ enum MAutoMaskMaker {
         var msize = (0, 0)
         for idx in order {
             if state.miss { break }
+            if cancelled() { return (nil, nil) }          // отменили — недоделанное не сохраняется
             if anchored && idx == anchorIdx - 1 && anchorIdx > 0 && order.firstIndex(of: idx) == n - anchorIdx {   // начало обратного прохода
                 state.prevSel = anchorSel; state.prevImage = anchorImage
             }
@@ -789,6 +790,7 @@ extension MontageModel {
     func openAutoMaskPanel() {
         guard busyText == nil, let tools = ToolsManager.shared.tools, let c = selected, c.kind == .video else { return }
         if isLocked(c) { warnLocked(); return }
+        if bgBusy(clip: c.id) { message = T("Для этого клипа маска уже считается — ход слева внизу"); return }
         if c.isRev { message = T("В развёрнутом клипе маска не делается"); return }
         if c.outPoint - c.inPoint > 180 { message = T("Маска делается для клипов до 3 минут — разрежьте клип"); return }
         let t = playhead
@@ -921,14 +923,15 @@ extension MontageModel {
         let id = c.id, old = c.amask
         let keepStrokes = allStrokes, keepPt = editing ? carriedPick : pickView.point.map { [Double($0.x), Double($0.y)] }
         let keepRect = pickView.rect.map { [Double($0.minX), Double($0.minY), Double($0.width), Double($0.height)] }
-        busyText = T("Ищу человека и предметы в кадрах…")
-        busyProgress = 0
+        // в фоне: окно не закрывается, ход и отмена — слева внизу; можно работать дальше
+        let task = startBg(Tf("Маска: %@", c.name), clip: id)
+        task.progress = 0
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let r = MAutoMaskMaker.make(tools: tools, req: req) { p in DispatchQueue.main.async { self?.busyProgress = p } }
+            let r = MAutoMaskMaker.make(tools: tools, req: req, cancelled: { task.cancelled }) { p in DispatchQueue.main.async { task.progress = p } }
             DispatchQueue.main.async {
                 guard let self = self else { return }
-                self.busyText = nil
-                self.busyProgress = nil
+                self.finishBg(task)
+                if task.cancelled { return }
                 guard var m = r.mask else { self.message = r.error ?? T("Маска не получилась"); return }
                 m.strokes = keepStrokes; if let sk = req.shapeKind, let sr = req.shapeRect { m.shapeKind = sk; m.shapeRect = [Double(sr.minX), Double(sr.minY), Double(sr.width), Double(sr.height)]; m.shapeTime = req.shapeTime }
                 m.savedTime = anchor; m.pickPt = keepPt; m.areaRect = keepRect

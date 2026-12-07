@@ -5,6 +5,7 @@ import Cocoa
 extension MontageModel {
     func aiAnalyseLibrary() {
         guard busyText == nil else { return }
+        if bgBusy(title: T("Разбор библиотеки")) { message = T("Разбор библиотеки уже идёт — ход слева внизу"); return }
         if AIAssistant.needSetup() { return }
         guard AICfg.canSee else { message = AICfg.cannotSeeHint; return }
         let vc = VCModel.shared
@@ -26,19 +27,19 @@ extension MontageModel {
             langs = l
         }
         LocalAIWarmUp.run(vision: true)
-        let tok = busyEpoch
+        // в фоне: окно не закрывается, монтировать можно дальше; ход и отмена — слева внизу
+        let task = startBg(T("Разбор библиотеки"))
+        task.progress = 0
+        bgMetaWriters += 1          // пока идёт разметка, ⌘Z по монтажу не стирает закладки и каталог файлов
         var stage = 0
         var notes: [String] = []
-        busyText = T("Разбор библиотеки")
-        busyProgress = 0
-        busyCancellable = true
-        checkpoint()      // вся разметка отменяется одним ⌘Z
-
         func overall(_ frac: Double) -> Double { (Double(stage - 1) + min(1, max(0, frac))) / Double(total) }
+        var ended = false
+        func end() { guard !ended else { return }; ended = true; finishBg(task); bgMetaWriters = max(0, bgMetaWriters - 1) }
 
         // шаг «Сводка»
         func summary() {
-            AISel.stepPrefix = nil
+            end()
             if catTodo == 0 { notes.insert(T("Каталог материала уже был разобран."), at: 0) }
             if marksTodo.isEmpty && !vids.isEmpty { notes.append(String(format: T("Закладки «кто и где» уже есть у видео: %d."), hadMarks)) }
             aiLibrarySummary(note: notes.isEmpty ? nil : notes.joined(separator: "\n"), steps: total)
@@ -52,32 +53,25 @@ extension MontageModel {
             let t0 = Date()
             var marksTotal = 0, filesDone = 0
             func next(_ i: Int) {
-                guard tok == busyEpoch else { AISel.stepPrefix = nil; return }      // нажали «Отмена»
+                if task.cancelled { end(); message = T("Разбор библиотеки остановлен"); return }
                 guard i < marksTodo.count else {
-                    AISel.stepPrefix = nil
                     notes.append(String(format: T("Размечено видео: %d (закладок: %d)"), filesDone, marksTotal)
                         + (hadMarks > 0 ? " · " + String(format: T("уже было размечено: %d"), hadMarks) : ""))
                     summary()
                     return
                 }
                 let m = marksTodo[i]
-                var eta = ""
-                if filesDone > 0 {
-                    let left = Date().timeIntervalSince(t0) / Double(filesDone) * Double(marksTodo.count - filesDone)
-                    eta = " · " + (left >= 90 ? String(format: T("осталось ~%d мин"), Int((left / 60).rounded())) : String(format: T("осталось ~%d с"), Int(left.rounded())))
-                }
-                AISel.stepPrefix = String(format: T("Разбор библиотеки · шаг %d из %d · закладки: файл %d из %d"), n, total, i + 1, marksTodo.count) + eta + " · "
-                busyProgress = overall(Double(i) / Double(marksTodo.count))
-                busyCancellable = true
-                busyText = AISel.stepPrefix! + String(m.name.prefix(36))
-                aiLabelMedia(m, src: lg.src, dst: lg.dst, progress: { [weak self] f in
-                    self?.busyProgress = overall((Double(i) + f) / Double(marksTodo.count))
+                let eta = MontageModel.eta(since: t0, done: Double(filesDone) / Double(marksTodo.count))
+                task.detail = String(format: T("шаг %d из %d · закладки: файл %d из %d"), n, total, i + 1, marksTodo.count) + (eta.isEmpty ? "" : " · " + eta) + " · " + String(m.name.prefix(30))
+                task.progress = overall(Double(i) / Double(marksTodo.count))
+                aiLabelMedia(m, src: lg.src, dst: lg.dst, task: task, progress: { f in
+                    task.progress = overall((Double(i) + f) / Double(marksTodo.count))
                 }) { added in
                     filesDone += 1
                     marksTotal += added
                     next(i + 1)
                 } fail: {
-                    AISel.stepPrefix = nil
+                    end()
                 }
             }
             next(0)
@@ -90,22 +84,15 @@ extension MontageModel {
         let t0 = Date()
         vc.startLibrary(files)
         func poll() {
-            if tok != busyEpoch { vc.stop(); AISel.stepPrefix = nil; return }
+            if task.cancelled { vc.stop(); end(); message = T("Разбор библиотеки остановлен"); return }
             if vc.busy || !vc.pending.isEmpty {
                 let d = vc.doneCount, t = max(1, vc.totalCount)
-                var eta = ""
-                if d > 0 {
-                    let left = Date().timeIntervalSince(t0) / Double(d) * Double(t - d)
-                    eta = " · " + (left >= 90 ? String(format: T("осталось ~%d мин"), Int((left / 60).rounded())) : String(format: T("осталось ~%d с"), Int(left.rounded())))
-                }
-                AISel.stepPrefix = String(format: T("Разбор библиотеки · шаг %d из %d · каталог: файл %d из %d"), n1, total, min(d + 1, t), t) + eta + " · "
-                busyText = AISel.stepPrefix! + String(vc.current.prefix(36))
-                busyProgress = overall(Double(d) / Double(t))
-                busyCancellable = true
+                let eta = MontageModel.eta(since: t0, done: Double(d) / Double(t))
+                task.detail = String(format: T("шаг %d из %d · каталог: файл %d из %d"), n1, total, min(d + 1, t), t) + (eta.isEmpty ? "" : " · " + eta) + " · " + String(vc.current.prefix(30))
+                task.progress = overall(Double(d) / Double(t))
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { poll() }
                 return
             }
-            AISel.stepPrefix = nil
             let bad = vc.failed.count
             notes.append(String(format: T("В каталог добавлено файлов: %d"), max(0, vc.totalCount - bad)) + (bad > 0 ? " · " + String(format: T("не разобрано: %d"), bad) : ""))
             marks()
@@ -115,8 +102,6 @@ extension MontageModel {
 
     /// Шаг 3: отчёт о сделанном — без обращения к модели: что есть в каталоге и какие закладки стоят у видео
     private func aiLibrarySummary(note: String?, steps: Int) {
-        AISel.stepPrefix = nil
-        busyText = nil; busyProgress = nil
         syncCatalog()
         var out: [String] = []
         if let n = note, !n.isEmpty { out.append(n) }
@@ -193,12 +178,11 @@ extension MontageModel {
 
     /// Закладки одного файла по кадрам (как «Разметить кадры»); done(сколько закладок поставлено)
     private func aiLabelMedia(_ m: MMedia, src: (name: String, locale: String), dst: (name: String, locale: String),
-                              progress: @escaping (Double) -> Void, done: @escaping (Int) -> Void, fail: @escaping () -> Void) {
+                              task: MBgTask, progress: @escaping (Double) -> Void, done: @escaping (Int) -> Void, fail: @escaping () -> Void) {
         let mid = m.id, path = m.path
         let dur = max(1, m.duration)
         let n = AICfg.visionIsLocal ? min(8, max(3, Int(dur / 6))) : min(12, max(4, Int(dur / 4)))
         let times = AIFrames.evenTimes(from: 0, to: dur, count: n)
-        let tok = busyEpoch
         let label = String(m.name.prefix(36))
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var frames: [Data] = []
@@ -207,7 +191,8 @@ extension MontageModel {
                 if let d = AIFrames.extract(path: path, times: [t], side: AICfg.visionIsLocal ? 512 : 768).first { frames.append(d); used.append(t) }
             }
             DispatchQueue.main.async {
-                guard let self = self, tok == self.busyEpoch else { return }
+                guard let self = self else { return }
+                if task.cancelled { fail(); return }
                 guard !frames.isEmpty else { done(0); return }      // кадры не читаются: файл пропускаем, остальные идут дальше
                 let system = """
                 Ты размечаешь видео для монтажёра. К запросу приложены кадры одного ролика по порядку. Для каждого кадра коротко (до 12 слов) опиши, кто или что и где находится: люди (по внешнему виду и действию, имена только если они видны на экране или названы), предметы, место, что происходит. \
@@ -218,12 +203,13 @@ extension MontageModel {
                 var added = 0
                 func step(_ st: Int) {
                     if st >= frames.count { done(added); return }
+                    if task.cancelled { fail(); return }
                     let en = min(st + per, frames.count)
                     let part = Array(frames[st..<en]), partTimes = Array(used[st..<en])
                     let user = "Файл: \(URL(fileURLWithPath: path).lastPathComponent)\nМоменты кадров (секунды от начала файла): " +
                         partTimes.map { String(format: "%.1f", $0) }.joined(separator: ", ")
                     progress(Double(st) / Double(max(1, frames.count)))
-                    self.aiAsk(system: system, user: user, busy: label, maxTokens: AICfg.visionIsLocal ? 700 : 3000, images: part, onFail: { fail() }) { [weak self] obj in
+                    self.aiAsk(system: system, user: user, busy: label, maxTokens: AICfg.visionIsLocal ? 700 : 3000, images: part, onFail: { fail() }, bg: task) { [weak self] obj in
                         guard let self = self else { return }
                         if let idx = self.project.media.firstIndex(where: { $0.id == mid }) {
                             var add: [MMark] = []

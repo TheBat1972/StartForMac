@@ -44,7 +44,7 @@ enum MTransition: String, Codable, CaseIterable, Identifiable {
          (T("Шторки и формы"), [.wipeRight, .wipeLeft, .wipeDown, .wipeUp, .diagonal, .iris, .barnH, .barnV, .blinds, .radial, .spiral, .pageTurn]),
          (T("Движение"), [.slide, .slideLeft, .slideTop, .slideBottom, .push, .pushLeft, .pushTop, .pushBottom, .whipPan, .zoom]),
          (T("По яркости и узору"), [.lumaDark, .lumaLight, .mask, .mosaic, .shatter, .glitch]),
-         (T("Эффекты"), [.blur, .rgbSplit, .liquid])]
+         (T("Эффекты"), [.blur, .rgbSplit])]      // «Жидкий переход» убран: в старых проектах он показывается как растворение
     }
     var title: String {
         switch self {
@@ -1046,7 +1046,7 @@ enum MontageRender {
     }
     /// Скрипт для sendcmd/asendcmd: параметры фильтра меняются от ключа к ключу (то, что нельзя записать выражением).
     /// Время — секунды цепочки клипа (ключ на отметке t клипа — на t − off); между ключами значение идёт плавно, с замедлением у ключей
-    private static func cmdScript(_ keys: [MKey], off: Double, target: String, params: [(String, Double)], base: Double,
+    static func cmdScript(_ keys: [MKey], off: Double, target: String, params: [(String, Double)], base: Double,
                                   _ val: (MKey) -> Double?) -> String {
         let ks = keys.sorted { $0.t < $1.t }
         guard !ks.isEmpty else { return "" }
@@ -1079,7 +1079,7 @@ enum MontageRender {
     }
 
     /// Атемпо принимает 0.5…2 за раз, поэтому большая или малая скорость раскладывается на несколько
-    private static func tempoChain(_ speed: Double) -> [String] {
+    static func tempoChain(_ speed: Double) -> [String] {
         guard abs(speed - 1) > 0.001 else { return [] }
         var out: [String] = []
         var s = speed
@@ -1103,7 +1103,7 @@ enum MontageRender {
 
     /// Клип, поверх которого идёт переход: на той же дорожке, а если там никого нет — на другой дорожке видео или картинка,
     /// которая началась раньше и закончилась внутри этого клипа (переход идёт по всему их нахлёсту)
-    private static func transitionPrev(_ c: MClip, among all: [MClip]) -> MClip? {
+    static func transitionPrev(_ c: MClip, among all: [MClip]) -> MClip? {
         if let p = all.filter({ $0.track == c.track && $0.isVisual && $0.id != c.id && $0.start < c.start && $0.end > c.start + 0.001 })
             .max(by: { $0.start < $1.start }) { return p }
         guard c.kind == .video || c.kind == .image else { return nil }
@@ -1113,7 +1113,7 @@ enum MontageRender {
     }
 
     /// Переход в начале клипа: тип, длительность и клип, поверх которого он идёт (если есть)
-    private static func transitionIn(_ c: MClip, among all: [MClip]) -> (type: MTransition, d: Double, prev: MClip?)? {
+    static func transitionIn(_ c: MClip, among all: [MClip]) -> (type: MTransition, d: Double, prev: MClip?)? {
         guard c.isVisual, c.transition != .none else { return nil }
         let prev = transitionPrev(c, among: all)
         let d: Double
@@ -1123,7 +1123,7 @@ enum MontageRender {
     }
 
     /// Следующий клип, который перекрывает конец этого и имеет переход
-    private static func transitionOut(_ c: MClip, among all: [MClip]) -> (next: MClip, type: MTransition, d: Double)? {
+    static func transitionOut(_ c: MClip, among all: [MClip]) -> (next: MClip, type: MTransition, d: Double)? {
         let nexts = all.filter { $0.id != c.id && $0.start > c.start && $0.start < c.end - 0.001 && $0.transition != .none && $0.isVisual }
         let hits = nexts.compactMap { b -> (MClip, (type: MTransition, d: Double, prev: MClip?))? in
             guard let tr = transitionIn(b, among: all), tr.prev?.id == c.id else { return nil }
@@ -1296,7 +1296,9 @@ enum MontageRender {
             var cur = "base"
             var step = 0
             // HDR → обычный цвет; zscale требует чётные размеры для 4:2:0 — нечётный кадр (после обрезки или уменьшения) сначала подравнивается
-            let toneMap = "scale=trunc(iw/2)*2:trunc(ih/2)*2,zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
+            // HDR → обычный цвет как у Apple («Фото», QuickTime): опорный белый HDR (203 нита) — белый обычного видео, средние тона не трогаются,
+            // сжимаются только яркие блики (mobius), насыщенность сохраняется
+            let toneMap = "scale=trunc(iw/2)*2:trunc(ih/2)*2,zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:param=0.5:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
             // появление и уход титра и подложки: заезд сбоку, масштаб текста, «стирание» подложки; tv — имя времени в выражении ("t", у geq — "T")
             func animTerms(_ c: MClip, tv: String = "t") -> (dx: String, dy: String, sc: String?, wipe: String?)? {
                 guard c.animIn != nil || c.animOut != nil else { return nil }
@@ -1867,12 +1869,7 @@ enum MontageRender {
                              "[zc\(st)][zs\(st)]overlay=x='(main_w-overlay_w)/2':y='(main_h-overlay_h)/2':format=auto,format=yuva420p[\(o)]"]
                         }))
                     case .liquid:
-                        let amp = max(12, W / 16), k = n(d)
-                        let p = "(1-min(1,T/\(k)))"
-                        let dx = "\(amp)*\(p)*sin(Y/\(max(10, H / 12))+T*10)", dy = "\(amp)*\(p)*sin(X/\(max(10, W / 14))+T*8)"
-                        filters.append("format=rgba")
-                        filters.append("geq=r='r(X+\(dx),Y+\(dy))':g='g(X+\(dx),Y+\(dy))':b='b(X+\(dx),Y+\(dy))':a='alpha(X+\(dx),Y+\(dy))':enable='lt(t,\(k))'")
-                        filters += ["format=yuva420p", "fade=t=in:st=0:d=\(n(d)):alpha=1"]
+                        filters.append("fade=t=in:st=0:d=\(n(d)):alpha=1")      // убранный переход старых проектов — как растворение
                     case .mask:
                         filters.append("fade=t=in:st=0:d=\(n(min(d, 0.3))):alpha=1")
                         if v.tmaskIndex >= 0 {
@@ -1924,12 +1921,7 @@ enum MontageRender {
                     case .dip:
                         filters.append("fade=t=out:st=\(n(max(0, tout.next.start - v.cs))):d=\(n(d / 2)):alpha=1")
                     case .liquid:
-                        let b0 = max(0, tout.next.start - v.cs)
-                        let amp = max(12, W / 16), q = "min(1,max(0,(T-\(n(b0)))/\(n(d))))"
-                        let dx = "\(amp)*\(q)*sin(Y/\(max(10, H / 12))+T*10)", dy = "\(amp)*\(q)*sin(X/\(max(10, W / 14))+T*8)"
-                        filters.append("format=rgba")
-                        filters.append("geq=r='r(X+\(dx),Y+\(dy))':g='g(X+\(dx),Y+\(dy))':b='b(X+\(dx),Y+\(dy))':a='alpha(X+\(dx),Y+\(dy))':enable='gte(t,\(n(b0)))'")
-                        filters.append("format=yuva420p")
+                        break
                     case .blur:
                         let b0 = max(0, tout.next.start - v.cs)
                         filters.append("gblur=sigma=\(max(3, W / 250)):enable='between(t,\(n(b0 + d / 3)),\(n(b0 + d * 2 / 3)))'")
@@ -2074,7 +2066,7 @@ enum MontageRender {
                     }
                 }
                 if let fx = c.fx, fx.isActive { af += fx.pre }
-                let gdb = (c.normalize == true ? (c.normGain ?? 0) : 0) + (c.gainDB ?? 0)     // нормализация и усиление клипа
+                let gdb = min(0, c.normalize == true ? (c.normGain ?? 0) : 0) + min(0, c.gainDB ?? 0)     // нормализация и усиление клипа: только вниз (выше 100 % звук не поднимается — это не задача монтажа)
                 if abs(gdb) > 0.05 { af.append("volume=\(n(gdb))dB") }
                 do {
                     let ks = c.keys ?? []
@@ -2277,7 +2269,7 @@ final class MontageModel: ObservableObject {
     // поэтому после правки устаревшие не используются, а после отмены правки находятся снова
     /// Пока тянут край клипа, в окне просмотра показывается кадр на этом краю (nil — кадр под красным маркером)
     var scrubTime: Double?
-    private var frameTime: Double {
+    var frameTime: Double {
         return scrubTime ?? playhead
     }
 
@@ -2291,12 +2283,14 @@ final class MontageModel: ObservableObject {
     /// Состав видимых дорожек изменился: кадр или идущий просмотр пересобираются на том же месте, с тем же «играет/пауза»
     func refreshView() {
         keyCache = nil
+        updateEngine()
+        if engineActive { return }
         if playerURL != nil { restartPreviewSoon() } else { requestFrame(delay: 0) }
     }
 
     /// Что показывается в окне просмотра
     /// Идёт запись голоса: в просмотр входит только монтаж без записанных дублей, поэтому собранные куски переживают каждый новый дубль
-    var recordingMode = false
+    var recordingMode = false { didSet { if oldValue != recordingMode { updateEngine() } } }
     /// Конец монтажа без записанных с микрофона клипов
     var contentEnd: Double { project.clips.filter { $0.rec != true }.map { $0.end }.max() ?? 0 }
 
@@ -2414,6 +2408,8 @@ final class MontageModel: ObservableObject {
     /// Когда маркер получил последнее значение: между обновлениями плеера положение маркера оценивается по времени (плавное слежение)
     var playheadStamp = Date()
     var userSeek: ((Double) -> Void)?        // перемотка проигрывания на время (её выставляет плеер)
+    /// Снять кадр ровно так, как его показывает окно просмотра нового движка (для «Сравнить кадр с выводом»)
+    var engineGrab: ((Double, @escaping (CGImage?) -> Void) -> Void)?
     func estimatedPlayhead(_ now: Date) -> Double {
         let e = playhead + (restarting ? 0 : min(0.25, max(0, now.timeIntervalSince(playheadStamp))))
         return min(max(0, e), max(total, playhead))
@@ -2456,6 +2452,16 @@ final class MontageModel: ObservableObject {
     var buildingChunk = false
     @Published var waitingNext = false
     var previewSession = UUID()
+    /// Новый движок просмотра (MontageEngine.swift): почему он сейчас не годится (nil — годится) и счётчик правок для окна просмотра
+    @Published var engineReason: String? = ""
+    @Published var engineRev = 0
+    /// Долгие дела в фоне (MontageBackground.swift): окно не закрывают, ход виден слева внизу
+    @Published var bgTasks: [MBgTask] = []
+    /// Сколько фоновых дел сейчас пишут в библиотеку (закладки файлов, каталог): пока они идут, отмена правки монтажа их не стирает
+    var bgMetaWriters = 0
+    var engineActive: Bool { engineReason == nil && !(fullscreenOpen && !fullscreenEngine) && !wantFullscreen }
+    /// Полноэкранный просмотр идёт новым движком (свой плеер с той же сборкой, титры рисует движок)
+    var fullscreenEngine = false
     var currentURL: URL?
     var previewLen: Double = 0
     @Published var fullscreenOpen = false
@@ -2525,6 +2531,14 @@ final class MontageModel: ObservableObject {
         }
         // собранные отрезки просмотра от прошлого запуска остаются, если их отпечаток записан в индексе; всё прочее — лишнее
         loadPreviewIndex()
+        // готова лёгкая копия файла, который система не читает: монтаж может перейти на новый движок
+        NotificationCenter.default.addObserver(forName: .montageProxyChanged, object: nil, queue: .main) { [weak self] _ in self?.updateEngine() }
+        MEnginePrep.model = self            // разворот, стабилизация и обработка звука готовятся в фоне — ход слева внизу
+        NotificationCenter.default.addObserver(forName: .montageEngineCube, object: nil, queue: .main) { [weak self] _ in
+            guard let self = self, self.engineActive else { return }
+            self.engineRev &+= 1            // готова точная таблица цвета — кадр перерисовывается по ней
+        }
+        DispatchQueue.main.async { [weak self] in self?.updateEngine() }
         if let d = try? Data(contentsOf: Self.autosaveURL), let p = try? JSONDecoder().decode(MProject.self, from: d) {
             project = p
             syncTracks()
@@ -2586,6 +2600,8 @@ final class MontageModel: ObservableObject {
         // Правка, не меняющая ни картинку, ни звук (заметки, закладки, папки, разбор библиотеки и т. п.), просмотр не трогает:
         // не обрывает воспроизведение и ничего не пересобирает
         if previewKey(old) == previewKey(project) { return }
+        updateEngine()
+        if engineActive { return }          // новый движок пересчитает кадр сам, ничего не собирая
         // Собранный просмотр больше не соответствует монтажу — убираем его, кадр обновится сам
         if rendering != nil { cancelWork() }
         if playerURL != nil { closePreview() } else { requestFrame() }
@@ -2599,17 +2615,27 @@ final class MontageModel: ObservableObject {
         lastCheckpoint = Date()
     }
 
+    /// Пока фоновое дело размечает библиотеку, отмена и повтор правок монтажа не трогают закладки и каталог файлов
+    private func keepBgMeta(_ p: MProject) -> MProject {
+        guard bgMetaWriters > 0 else { return p }
+        var q = p
+        for i in q.media.indices {
+            if let cur = project.media.first(where: { $0.id == q.media[i].id }) { q.media[i].marks = cur.marks; q.media[i].catalog = cur.catalog }
+        }
+        return q
+    }
+
     func undo() {
         guard let p = undoStack.popLast() else { return }
         redoStack.append(project)
-        project = p
+        project = keepBgMeta(p)
         if let s = selection, !project.clips.contains(where: { $0.id == s }) { selection = nil }
     }
 
     func redo() {
         guard let p = redoStack.popLast() else { return }
         undoStack.append(project)
-        project = p
+        project = keepBgMeta(p)
     }
 
     var canUndo: Bool { !undoStack.isEmpty }
@@ -5572,6 +5598,11 @@ final class MontageModel: ObservableObject {
     /// новой правкой, а берёт самое свежее состояние в момент запуска
     private var framePending = false
     func requestFrame(delay: Double = 0.18) {
+        if engineActive {
+            // кадр показывает плеер нового движка: на паузе он сразу встаёт на нужное место (маркер, край обрезки, кадр под мышью)
+            if !(playerURL == MEngine.liveURL && isPlaying) { userSeek?(frameTime) }
+            return
+        }
         if playerURL == nil, let img = frameCache.object(forKey: frameKey(frameTime)) {
             frameWork?.cancel(); framePending = false
             previewImage = img          // этот кадр уже считали — показываем сразу
@@ -5766,9 +5797,9 @@ final class MontageModel: ObservableObject {
 
     /// Предсборка просмотра: сколько кусков сетки уже собрано (для индикатора в списке файлов)
     /// Собирать куски впрок и во время воспроизведения (по умолчанию да; выключить, если на слабом Маке просмотр подтормаживает)
-    static var prepWhilePlaying: Bool { UserDefaults.standard.object(forKey: "montagePrepWhilePlaying") as? Bool ?? true }
+    static var prepWhilePlaying: Bool { true }        // настройки больше нет: старый путь собирает и при воспроизведении
     /// Скорость фоновой сборки: 0 — бережная (2 потока, один кусок), 1 — обычная (4 потока, один кусок), 2 — быстрая (все ядра, два куска сразу)
-    static var buildSpeed: Int { let v = UserDefaults.standard.object(forKey: "montageBuildSpeed") as? Int ?? 1; return min(2, max(0, v)) }
+    static var buildSpeed: Int { 2 }                   // настройки больше нет: старый путь собирает быстро (все ядра)
     /// Чтение исходников видеокартой при сборке просмотра (быстрее на тяжёлых исходниках; если что-то не читается, ffmpeg сам переходит на процессор)
     static var previewHardwareDecode: Bool { UserDefaults.standard.object(forKey: "montagePreviewHW") as? Bool ?? true }
     @Published var prepDone = 0
@@ -5808,7 +5839,7 @@ final class MontageModel: ObservableObject {
     }
 
     private func prepNext() {
-        guard ToolsManager.shared.tools != nil, total >= 0.2 else { return }
+        guard ToolsManager.shared.tools != nil, total >= 0.2, !engineActive else { return }
         refreshPrepStatus()
         // пока играет просмотр, лишнего впрок не собираем, если так выбрано (нужные следующие куски плеер запрашивает сам)
         guard scrubTime == nil, rendering == nil, exporting == nil, !(playerURL != nil && isPlaying && !Self.prepWhilePlaying) else { schedulePrep(delay: 3); return }   // занято — попробуем позже
@@ -5895,7 +5926,15 @@ final class MontageModel: ObservableObject {
     /// Собирает отрезок в маленькое видео и показывает в окне предпросмотра
     func renderPreview(fullscreen: Bool = false, play: Bool = true) {
         guard ToolsManager.shared.tools != nil, rendering == nil, exporting == nil else { return }
+        // на весь экран новым движком: своя сборка крупнее (до 1920) и со всеми титрами — их рисует движок
+        if fullscreen, MEngine.enabled, engineReason == nil, let b = MEngine.build(viewProjectFull, maxSide: 1920) {
+            isPlaying = false
+            fullscreenEngine = true
+            MontageFullscreen.showEngine(b, start: min(max(playhead, 0), max(0, viewTotal - 0.05)), total: viewTotal, model: self)
+            return
+        }
         wantFullscreen = fullscreen          // до выбора проекта: в полноэкранном просмотре титры идут в куске, а не слоем
+        if engineActive { startEngine(play: play); return }
         let vp = viewProject
         let vTotal = total
         let ph = min(max(playhead, 0), max(0, vTotal - 0.1))
@@ -6027,6 +6066,7 @@ final class MontageModel: ObservableObject {
     }
 
     func togglePlay() {
+        if engineActive && playerURL != MEngine.liveURL { renderPreview(); return }
         if playerURL == nil { renderPreview() } else { isPlaying.toggle() }
     }
 
@@ -6045,6 +6085,7 @@ final class MontageModel: ObservableObject {
 
     /// Заранее собирает все куски просмотра от времени t0 до конца (уже собранные не трогает), чтобы запись шла без пауз
     func prepareChunks(from t0: Double, progress: @escaping (Int, Int) -> Void, done: @escaping (Bool) -> Void) {
+        if engineActive { done(true); return }          // новому движку готовить нечего
         prepCancelled = false
         let vp = viewProject
         let vTotal = vp.clips.map { $0.end }.max() ?? 0
@@ -6113,6 +6154,9 @@ final class MontageModel: ObservableObject {
         previewCache.removeAll()
         prepFailed.removeAll()
         savePreviewIndex()
+        // готовые куски нового движка (разворот, стабилизация, звук, эффекты): нужные приготовятся заново в фоне
+        MEnginePrep.clear()
+        if engineActive { engineRev &+= 1 }
     }
 
     var hasPreviewCache: Bool { !previewCache.isEmpty }

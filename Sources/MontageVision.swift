@@ -81,12 +81,22 @@ extension MontageModel {
         let W = Double(size?.0 ?? project.width), H = Double(size?.1 ?? project.height)
         let dir = Self.projectDir.appendingPathComponent("conform-" + String(UUID().uuidString.prefix(6)), isDirectory: true)
         let jobs = targets.map { (c: $0, rev: $0.isRev, still: $0.kind == .image || $0.freeze == true) }
-        busyText = (AISel.stepPrefix ?? "") + T("Ищу главный объект в кадре…")
-        busyProgress = 0
+        // вызов из сценария ждёт результата — там окно ожидания; ручной вызов идёт в фоне (ход и отмена слева внизу)
+        let task: MBgTask? = finished == nil ? startBg(T("Умное вписывание по объекту")) : nil
+        if finished == nil, bgTasks.filter({ $0.title == T("Умное вписывание по объекту") }).count > 1 {
+            finishBg(task!); message = T("Умное вписывание уже идёт — ход слева внизу"); return
+        }
+        if task == nil {
+            busyText = (AISel.stepPrefix ?? "") + T("Ищу главный объект в кадре…")
+            busyProgress = 0
+        } else { task?.progress = 0; task?.detail = T("Ищу главный объект в кадре…") }
+        let durs = Dictionary(uniqueKeysWithValues: targets.map { ($0.id, $0.duration) })
+        let t0 = Date()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var found: [UUID: [(x: Double, y: Double)?]] = [:]
             var steps: [UUID: Double] = [:]
             for (n, j) in jobs.enumerated() {
+                if task?.cancelled == true { break }
                 let c = j.c
                 var pts: [(x: Double, y: Double)?] = []
                 if j.still {
@@ -108,13 +118,30 @@ extension MontageModel {
                 try? FileManager.default.removeItem(at: dir)
                 found[c.id] = pts
                 let done = Double(n + 1) / Double(jobs.count)
-                DispatchQueue.main.async { self?.busyProgress = done }
+                DispatchQueue.main.async {
+                    if let task = task {
+                        task.progress = done
+                        task.detail = [String(format: T("клип %d из %d"), n + 1, jobs.count), MontageModel.eta(since: t0, done: done)].filter { !$0.isEmpty }.joined(separator: " · ")
+                    } else { self?.busyProgress = done }
+                }
             }
-            let foundF = found, stepsF = steps
+            let foundAll = found, stepsF = steps
             DispatchQueue.main.async {
                 guard let self = self else { return }
-                self.busyText = nil
-                self.busyProgress = nil
+                var foundF = foundAll
+                if let task = task {
+                    self.finishBg(task)
+                    if task.cancelled { return }
+                    // клипы, которые за время поиска удалили, переделали или изменили по длине, не трогаем
+                    foundF = foundF.filter { id, _ in
+                        guard let c = self.clip(id), self.conformable(c), let d = durs[id] else { return false }
+                        return abs(c.duration - d) < 0.001
+                    }
+                    guard !foundF.isEmpty else { self.message = T("Клипы изменились, пока шёл поиск — вписывание не применено"); return }
+                } else {
+                    self.busyText = nil
+                    self.busyProgress = nil
+                }
                 self.applyConform(foundF, steps: stepsF, size: size, W: W, H: H)
                 finished?(true)
             }

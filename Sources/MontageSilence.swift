@@ -75,10 +75,12 @@ extension MontageModel {
 
         let path = c.path, lo = c.inPoint, hi = c.outPoint, id = c.id
         busyText = T("Ищу паузы…")
+        busyCancellable = true      // «Отмена»: найденное отбрасывается
+        let tok = busyEpoch
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let found = MSilence.detect(path: path, from: lo, to: hi, db: db, minLen: minLen)
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self, tok == self.busyEpoch else { return }
                 self.busyText = nil
                 self.busyProgress = nil
                 guard let found = found else { self.message = T("Не удалось найти паузы"); return }

@@ -1,0 +1,837 @@
+// MontageEngine.swift — просмотр «Монтажа» без ffmpeg: AVFoundation раскладывает клипы по времени (AVMutableComposition),
+// а свой компоновщик кадров собирает картинку на видеокарте через Core Image в момент показа. Поэтому правка видна сразу:
+// ничего не собирается в файлы, кадр просто считается заново по текущему монтажу. Звук — микс плеера (громкость, затухания, mute/solo).
+// Вывод в файл по-прежнему делает ffmpeg. Если в проекте есть то, чего движок ещё не умеет, просмотр идёт старым путём (кусками ffmpeg),
+// причина видна в «Журнале пересборок просмотра».
+import Foundation
+import AVFoundation
+import CoreImage
+import AppKit
+import AVKit
+import SwiftUI
+import ImageIO
+
+enum MEngine {
+    /// true — просмотр по-старому, кусками ffmpeg (настройка в меню)
+    static let settingKey = "montageOldPreview"
+    static var enabled: Bool { !UserDefaults.standard.bool(forKey: settingKey) }
+    /// Условный адрес «просмотра» нового движка: так прежние проверки «просмотр открыт и играет» работают и с ним
+    static let liveURL = URL(string: "engine:live")!
+
+    // MARK: файлы
+
+    private static var assets: [String: AVURLAsset] = [:]
+    private static var playableCache: [String: Bool] = [:]
+
+    static func asset(_ path: String) -> AVURLAsset {
+        if let a = assets[path] { return a }
+        let a = AVURLAsset(url: URL(fileURLWithPath: path), options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        assets[path] = a
+        return a
+    }
+
+    /// Читает ли система файл сама (видео — с дорожкой картинки, звук — с дорожкой звука)
+    static func playable(_ path: String, video: Bool) -> Bool {
+        let key = (video ? "v|" : "a|") + path
+        if let v = playableCache[key] { return v }
+        let a = asset(path)
+        let ok = a.isPlayable && !a.tracks(withMediaType: video ? .video : .audio).isEmpty
+        playableCache[key] = ok
+        return ok
+    }
+
+    /// Откуда читать клип: готовая лёгкая копия, иначе сам файл, если система его читает; nil — читать нечем
+    static func source(_ path: String, video: Bool) -> String? {
+        if video, MProxy.enabled, let p = MProxy.lookup(path) { return p }
+        return playable(path, video: video) ? path : nil
+    }
+
+    // MARK: что движок пока не умеет
+
+    /// Почему проект нельзя показать новым движком (nil — можно). Попутно ставит в очередь лёгкие копии файлов, которые система не читает
+    static func unsupported(_ p: MProject) -> String? {
+        for c in p.clips where c.off != true {
+            func r(_ s: String) -> String { Tf("%@: %@", c.kind == .title ? T("Титр") + " «" + String(c.text.prefix(30)) + "»" : c.name, T(s)) }
+            switch c.kind {
+            case .title:
+                // титр, который ничего не рисует (пустой текст, выключенная дорожка видео), движку не мешает
+                let tn = MTracks.name(c.track)
+                let hiddenT = (p.soloVideoTracks ?? []).isEmpty ? (p.hideTracks ?? []).contains(tn) : !(p.soloVideoTracks ?? []).contains(tn)
+                if hiddenT { continue }
+                if c.adj != true, c.hide == nil, c.plate == nil, c.boxColor == nil, c.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
+                continue          // все виды титров движок рисует сам
+            case .video, .image:
+                // эффекты «запекает» в фоне сам вывод (MEnginePrep.baked); вместе с маской по объекту — пока старым путём
+                if MEnginePrep.needsBake(c), c.activeMask != nil { return r("эффекты вместе с маской по объекту") }
+                // стоп-кадр, разворот и стабилизация — движок (MEnginePrep): готовить нечего или готовится в фоне
+            case .audio:
+                break
+            }
+            // обработка звука готовится в фоне (MEnginePrep), дакинг считает сам движок (MEngineDuck)
+            if c.hasOwnSound, gain(c) > 1.001 { return r("громкость больше 100 %") }
+            if c.kind == .image {
+                if MEngineImages.get(c.path, side: 1920) == nil { return r("картинка не читается системой") }
+                continue
+            }
+            guard FileManager.default.fileExists(atPath: c.path) else { return r("файл не найден") }
+            let needVideo = c.kind == .video
+            let needAudio = c.hasOwnSound
+            let vOK = !needVideo || source(c.path, video: true) != nil
+            let aOK = !needAudio || source(c.path, video: false) != nil || (needVideo && MProxy.enabled && MProxy.lookup(c.path) != nil)
+            if !vOK || !aOK {
+                if needVideo && MProxy.enabled {
+                    MProxy.ensure(c.path, duration: c.srcDuration > 0 ? c.srcDuration : nil)
+                    return r("делается лёгкая копия (система не читает этот формат)")
+                }
+                return r("формат файла не читается системой")
+            }
+        }
+        return nil
+    }
+
+    /// Громкость клипа с нормализацией и усилением, как у ffmpeg
+    static func gain(_ c: MClip) -> Double { c.volume * gainFactor(c) }
+    /// Нормализация и усиление клипа (только вниз), множителем
+    static func gainFactor(_ c: MClip) -> Double {
+        let gdb = min(0, c.normalize == true ? (c.normGain ?? 0) : 0) + min(0, c.gainDB ?? 0)
+        return pow(10, gdb / 20)
+    }
+
+    // MARK: сборка описания для плеера
+
+    struct Build {
+        let comp: AVMutableComposition
+        let video: AVMutableVideoComposition
+        let mix: AVMutableAudioMix
+        let structure: String          // раскладка клипов по дорожкам: если она та же, плеер не меняет элемент, а только картинку и звук
+    }
+
+    private static let ts: CMTimeScale = 600
+    private static func ct(_ s: Double) -> CMTime { CMTime(seconds: s, preferredTimescale: ts) }
+
+    static func orientation(_ t: CGAffineTransform) -> CGImagePropertyOrientation {
+        if abs(t.a) < 0.01 && t.b > 0.99 && t.c < -0.99 && abs(t.d) < 0.01 { return .right }
+        if abs(t.a) < 0.01 && t.b < -0.99 && t.c > 0.99 && abs(t.d) < 0.01 { return .left }
+        if t.a < -0.99 && t.d < -0.99 { return .down }
+        return .up
+    }
+
+    private static func srcRange(_ c: MClip, _ t: AVAssetTrack) -> CMTimeRange {
+        let tr = t.timeRange
+        let s = CMTimeMaximum(ct(c.inPoint), tr.start)
+        var e = CMTimeMinimum(ct(c.outPoint), tr.end)
+        if e <= s { e = CMTimeAdd(s, CMTime(value: 1, timescale: ts)) }
+        return CMTimeRange(start: s, end: e)
+    }
+
+    static func build(_ p: MProject, maxSide: CGFloat = 1280) -> Build? {
+        let total = p.clips.map { $0.end }.max() ?? 0
+        guard total > 0.05, let baseURL = baseMovie(), let bt = asset(baseURL.path).tracks(withMediaType: .video).first else { return nil }
+        let comp = AVMutableComposition()
+        guard let base = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
+        // чёрная основа на всю длину монтажа: по ней идёт время, даже если в каком-то месте одни картинки или пусто
+        try? base.insertTimeRange(bt.timeRange, of: bt, at: .zero)
+        base.scaleTimeRange(CMTimeRange(start: .zero, duration: bt.timeRange.duration), toDuration: ct(total))
+        var structure = "\(total)"
+
+        let hidden = Set(p.hideTracks ?? []), soloV = Set(p.soloVideoTracks ?? [])
+        func visible(_ c: MClip) -> Bool {
+            let tn = MTracks.name(c.track)
+            return soloV.isEmpty ? !hidden.contains(tn) : soloV.contains(tn)
+        }
+        // картинка: дорожки снизу вверх, на дорожке — по времени
+        // порядок наложения как у ffmpeg: по дорожкам снизу вверх; клип с переходом поверх клипа с дорожки выше рисуется сразу после того клипа
+        func drawKey(_ c: MClip) -> (Int, Double, Int) {
+            if c.transition != .none, let pr = MontageRender.transitionPrev(c, among: p.clips), pr.track > c.track { return (pr.track, pr.start, 1) }
+            return (c.track, c.start, 0)
+        }
+        let vis = p.clips.filter { ($0.kind == .video || $0.kind == .image || $0.kind == .title) && $0.off != true && visible($0) }
+            .sorted { drawKey($0) < drawKey($1) }
+        func trans(_ c: MClip) -> (tin: (type: MTransition, d: Double)?, tout: (type: MTransition, next: Double, d: Double)?, extras: [MEngineExtra]) {
+            var tin: (type: MTransition, d: Double)?
+            var extras: [MEngineExtra] = []
+            if let ti = MontageRender.transitionIn(c, among: p.clips) {
+                let d = min(ti.d, c.duration)
+                tin = (ti.type, d)
+                switch ti.type {
+                case .dip: extras.append(MEngineExtra(kind: .dip, s: c.start, d: d))
+                case .flash: extras.append(MEngineExtra(kind: .flash, s: c.start, d: d))
+                case .filmDissolve: extras.append(MEngineExtra(kind: .tint(CIColor(red: 1, green: 0xF1 / 255.0, blue: 0xD6 / 255.0), inFrac: 0.5, outFrac: 0.5, mul: 0.35), s: c.start, d: d))
+                case .lightLeak: extras.append(MEngineExtra(kind: .tint(CIColor(red: 1, green: 0x8A / 255.0, blue: 0x2B / 255.0), inFrac: 0.4, outFrac: 0.6, mul: 0.8), s: c.start, d: d))
+                case .pageTurn: extras.append(MEngineExtra(kind: .pageShadow, s: c.start, d: d))
+                default: break
+                }
+            }
+            var tout: (type: MTransition, next: Double, d: Double)?
+            if let to = MontageRender.transitionOut(c, among: p.clips) { tout = (to.type, to.next.start, to.d) }
+            return (tin, tout, extras)
+        }
+        var vTracks: [AVMutableCompositionTrack] = []
+        var vEnds: [Double] = []
+        var layers: [MEngineLayer] = []
+        for c in vis {
+            if c.kind == .title {
+                var L = MEngineLayer(trackID: kCMPersistentTrackID_Invalid, clip: c, imagePath: nil, orient: .up)
+                let tr = trans(c)
+                L.tin = tr.tin; L.tout = tr.tout; L.extras = tr.extras
+                if c.adj != true {
+                    if let ps = c.plate, let st = MPlateStyle(rawValue: ps) {
+                        let pw = max(32, Int((Double(p.width) * (c.plateW ?? 0.8)).rounded())), ph = max(32, Int((Double(p.height) * (c.plateH ?? 0.2)).rounded()))
+                        guard let f = mtPlateFile(st, w: pw, h: ph, look: c.plateLook) else { continue }
+                        L.platePath = f.path
+                    } else {
+                        guard !c.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                              let fp = MFonts.file(family: c.fontName, bold: c.bold == true, italic: c.italic == true) ?? MontageRender.fontPath() else { continue }
+                        L.fontPath = fp
+                    }
+                }
+                layers.append(L)
+                continue
+            }
+            // эффекты: кусок, «запечённый» самим выводом (цвет, эффекты, разворот, скорость, отражение, поворот, обрезка — уже внутри)
+            var bake: (path: String, origMax: CGFloat, cropBaked: Bool)?
+            if MEnginePrep.needsBake(c) { bake = MEnginePrep.baked(c, p) }
+            if c.kind == .image, bake == nil {
+                let tr = trans(c)
+                layers.append(MEngineLayer(trackID: kCMPersistentTrackID_Invalid, clip: c, imagePath: c.path, orient: .up, origMax: MEngineImages.origMax(c.path),
+                                           tin: tr.tin, tout: tr.tout, extras: tr.extras))
+                continue
+            }
+            // разворот и стабилизация: готовый кусок (отрезок файла в обычную скорость); пока он готовится — клип как есть
+            var vsrc = source(c.path, video: true)
+            var prepped = false
+            if let bk = bake { vsrc = bk.path }
+            else if MEnginePrep.needsVideo(c), let pp = MEnginePrep.video(c, fps: p.fps) { vsrc = pp; prepped = true }
+            guard let src = vsrc, let st = asset(src).tracks(withMediaType: .video).first else { continue }
+            var slot = vEnds.firstIndex { $0 <= c.start + 0.0001 }
+            if slot == nil, let nt = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) {
+                vTracks.append(nt); vEnds.append(0); slot = vTracks.count - 1
+            }
+            guard let i = slot else { continue }
+            let range: CMTimeRange
+            if bake != nil {
+                range = CMTimeRange(start: st.timeRange.start, duration: CMTimeMinimum(st.timeRange.duration, ct(c.duration)))
+            } else if c.freeze == true {
+                // стоп-кадр: один кадр файла, растянутый на весь клип
+                let fr = Double(st.nominalFrameRate > 1 ? st.nominalFrameRate : 30)
+                let one = CMTime(value: 1, timescale: CMTimeScale(max(1, Int32(fr.rounded()))))
+                var s0 = CMTimeMaximum(ct(c.freezeAt ?? c.inPoint), st.timeRange.start)
+                if CMTimeAdd(s0, one) > st.timeRange.end { s0 = CMTimeMaximum(st.timeRange.start, CMTimeSubtract(st.timeRange.end, one)) }
+                range = CMTimeRange(start: s0, duration: one)
+            } else if prepped {
+                range = CMTimeRange(start: st.timeRange.start, duration: CMTimeMinimum(st.timeRange.duration, ct(max(0.05, c.outPoint - c.inPoint))))
+            } else {
+                range = srcRange(c, st)
+            }
+            let at = CMTimeMaximum(ct(c.start), vTracks[i].timeRange.end.isValid ? vTracks[i].timeRange.end : .zero)
+            do { try vTracks[i].insertTimeRange(range, of: st, at: at) } catch { continue }
+            if bake != nil {
+                // запечённый кусок уже в скорости стола
+            } else if c.freeze == true {
+                vTracks[i].scaleTimeRange(CMTimeRange(start: at, duration: range.duration), toDuration: ct(c.duration))
+            } else if abs(c.speed - 1) > 0.0001 {
+                vTracks[i].scaleTimeRange(CMTimeRange(start: at, duration: range.duration), toDuration: CMTimeMultiplyByFloat64(range.duration, multiplier: 1 / c.speed))
+            }
+            vEnds[i] = c.end
+            let md = p.media.first { $0.path == c.path }
+            let tr = trans(c)
+            var L = MEngineLayer(trackID: vTracks[i].trackID, clip: c, imagePath: nil, orient: orientation(st.preferredTransform),
+                                 origMax: bake?.origMax ?? CGFloat(max(md?.pw ?? 0, md?.ph ?? 0)), tin: tr.tin, tout: tr.tout, extras: tr.extras)
+            if let bk = bake { L.baked = true; L.cropBaked = bk.cropBaked }
+            layers.append(L)
+            structure += "|v\(c.id):\(i):\(c.start):\(c.inPoint):\(c.outPoint):\(c.speed):\(c.freeze == true ? "f\(c.freezeAt ?? 0)" : ""):\(src)"
+        }
+
+        // звук: все клипы со своим звуком (выключенные дорожками — с нулевой громкостью, чтобы mute и solo не меняли раскладку)
+        let muteSet = Set(p.muteTracks ?? []), soloSet = Set(p.soloTracks ?? [])
+        var aTracks: [AVMutableCompositionTrack] = []
+        var aEnds: [Double] = []
+        var params: [AVMutableAudioMixInputParameters] = []
+        let duck = MEngineDuck.envelope(p, total: total)
+        for c in p.clips.filter({ $0.hasOwnSound && $0.off != true }).sorted(by: { ($0.start, $0.track) < ($1.start, $1.track) }) {
+            var src = c.kind == .video ? (source(c.path, video: true) ?? source(c.path, video: false)) : source(c.path, video: false)
+            // обработанный звук (уже со скоростью и разворотом); пока готовится — звук клипа как есть
+            var prepA = false
+            if MEnginePrep.needsAudio(c), let pa = MEnginePrep.audio(c) { src = pa; prepA = true }
+            guard let s = src, let st = asset(s).tracks(withMediaType: .audio).first else { continue }
+            var slot = aEnds.firstIndex { $0 <= c.start + 0.0001 }
+            if slot == nil, let nt = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+                aTracks.append(nt); aEnds.append(0); params.append(AVMutableAudioMixInputParameters(track: nt)); slot = aTracks.count - 1
+            }
+            guard let i = slot else { continue }
+            let range = prepA ? CMTimeRange(start: st.timeRange.start, duration: CMTimeMinimum(st.timeRange.duration, ct(c.duration))) : srcRange(c, st)
+            let at = CMTimeMaximum(ct(c.start), aTracks[i].timeRange.end.isValid ? aTracks[i].timeRange.end : .zero)
+            do { try aTracks[i].insertTimeRange(range, of: st, at: at) } catch { continue }
+            let scaled = !prepA && abs(c.speed - 1) > 0.0001
+            let dur = scaled ? CMTimeMultiplyByFloat64(range.duration, multiplier: 1 / c.speed) : range.duration
+            if scaled { aTracks[i].scaleTimeRange(CMTimeRange(start: at, duration: range.duration), toDuration: dur) }
+            aEnds[i] = c.end
+            structure += "|a\(c.id):\(i):\(c.start):\(c.inPoint):\(c.outPoint):\(c.speed):\(s)"
+            // громкость и затухания
+            let tn = MTracks.name(c.track)
+            let silent = soloSet.isEmpty ? muteSet.contains(tn) : !soloSet.contains(tn)
+            let vol = Float(silent ? 0 : min(1, max(0, gain(c))))
+            let d = CMTimeGetSeconds(dur)
+            let fi = min(c.fadeIn, d), fo = min(c.fadeOut, max(0, d - fi))
+            let pr = params[i]
+            // звуковые затухания переходов (как afade у ffmpeg): проявление в начале клипа и затухание под следующий клип
+            var tinD = 0.0, toutAt = -1.0, toutD = 0.0
+            if c.kind == .video {
+                if let ti = MontageRender.transitionIn(c, among: p.clips), ti.prev != nil { tinD = min(ti.d, d) }
+                if let to = MontageRender.transitionOut(c, among: p.clips) { toutAt = to.next.start - c.start; toutD = to.d }
+            }
+            // дакинг: звук не с дорожки диктора притухает, пока диктор говорит
+            let duckEnv = (duck != nil && !MEngineDuck.isVoice(c, p) && !silent) ? duck : nil
+            if c.animVol || tinD > 0.01 || toutAt >= 0 || duckEnv != nil {
+                // громкость по ключам вместе с затуханиями: ломаная с шагом 0,05 с
+                let ks = c.keys ?? []
+                let g = silent ? 0 : gainFactor(c)
+                func env(_ x: Double) -> Float {
+                    var v = (c.animVol && !ks.isEmpty ? mkInterp(ks, x, ease: true) { $0.vol ?? c.volume } : c.volume) * g
+                    if fi > 0.01, x < fi { v *= x / fi }
+                    if fo > 0.01, x > d - fo { v *= max(0, (d - x) / fo) }
+                    if tinD > 0.01, x < tinD { v *= x / tinD }
+                    if toutAt >= 0, x > toutAt { v *= max(0, 1 - (x - toutAt) / max(0.001, toutD)) }
+                    if let e = duckEnv {
+                        let j = Int((c.start + x) / MEngineDuck.step)
+                        if j >= 0 && j < e.count { v *= Double(e[j]) }
+                    }
+                    return Float(min(1, max(0, v)))
+                }
+                let step = 0.05
+                var x = 0.0
+                while x < d - 0.0001 {
+                    let x2 = min(d, x + step)
+                    pr.setVolumeRamp(fromStartVolume: env(x), toEndVolume: env(x2), timeRange: CMTimeRange(start: CMTimeAdd(at, ct(x)), duration: ct(x2 - x)))
+                    x = x2
+                }
+                continue
+            }
+            if fi > 0.01 {
+                pr.setVolumeRamp(fromStartVolume: 0, toEndVolume: vol, timeRange: CMTimeRange(start: at, duration: ct(fi)))
+            } else {
+                pr.setVolume(vol, at: at)
+            }
+            if fo > 0.01 {
+                pr.setVolumeRamp(fromStartVolume: vol, toEndVolume: 0, timeRange: CMTimeRange(start: CMTimeSubtract(CMTimeAdd(at, dur), ct(fo)), duration: ct(fo)))
+            }
+        }
+        let mix = AVMutableAudioMix()
+        mix.inputParameters = params
+
+        let k = min(1, maxSide / CGFloat(max(1, max(p.width, p.height))))
+        let rw = CGFloat(max(2, Int((CGFloat(p.width) * k / 2).rounded()) * 2)), rh = CGFloat(max(2, Int((CGFloat(p.height) * k / 2).rounded()) * 2))
+        let scene = MEngineScene(RW: rw, RH: rh, k: rw / CGFloat(max(1, p.width)), layers: layers)
+        let vc = AVMutableVideoComposition()
+        vc.customVideoCompositorClass = MEngineCompositor.self
+        vc.frameDuration = CMTime(value: 1, timescale: CMTimeScale(max(1, p.fps)))
+        vc.renderSize = CGSize(width: rw, height: rh)
+        // обычный цвет (Rec. 709): HDR с телефона переводится системой
+        vc.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+        vc.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
+        vc.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+        vc.instructions = [MEngineInstruction(range: CMTimeRange(start: .zero, duration: comp.duration), scene: scene,
+                                              tracks: vTracks.map { NSNumber(value: $0.trackID) })]
+        return Build(comp: comp, video: vc, mix: mix, structure: structure)
+    }
+
+    /// Крошечный чёрный ролик-основа (делается один раз)
+    private static var baseURL: URL?
+    static func baseMovie() -> URL? {
+        if let u = baseURL { return u }
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("StartForMac/MontageEngine", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let u = dir.appendingPathComponent("black.mov")
+        if FileManager.default.fileExists(atPath: u.path) { baseURL = u; return u }
+        let tmp = dir.appendingPathComponent("black-part.mov")
+        try? FileManager.default.removeItem(at: tmp)
+        guard let w = try? AVAssetWriter(outputURL: tmp, fileType: .mov) else { return nil }
+        let inp = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 64, AVVideoHeightKey: 64])
+        let ad = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: inp, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: 64, kCVPixelBufferHeightKey as String: 64])
+        guard w.canAdd(inp) else { return nil }
+        w.add(inp)
+        guard w.startWriting() else { return nil }
+        w.startSession(atSourceTime: .zero)
+        for i in 0..<10 {
+            var waited = 0
+            while !inp.isReadyForMoreMediaData && waited < 2000 { usleep(1000); waited += 1 }
+            var pb: CVPixelBuffer?
+            if let pool = ad.pixelBufferPool { CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb) }
+            if pb == nil { CVPixelBufferCreate(nil, 64, 64, kCVPixelFormatType_32BGRA, nil, &pb) }
+            guard let b = pb else { return nil }
+            CVPixelBufferLockBaseAddress(b, [])
+            if let a = CVPixelBufferGetBaseAddress(b) { memset(a, 0, CVPixelBufferGetBytesPerRow(b) * CVPixelBufferGetHeight(b)) }
+            CVPixelBufferUnlockBaseAddress(b, [])
+            ad.append(b, withPresentationTime: CMTime(value: Int64(i), timescale: 10))
+        }
+        inp.markAsFinished()
+        w.endSession(atSourceTime: CMTime(value: 10, timescale: 10))
+        let sem = DispatchSemaphore(value: 0)
+        w.finishWriting { sem.signal() }
+        sem.wait()
+        guard w.status == .completed else { return nil }
+        try? FileManager.default.removeItem(at: u)
+        try? FileManager.default.moveItem(at: tmp, to: u)
+        baseURL = u
+        return u
+    }
+}
+
+// MARK: - сцена и компоновщик кадров
+
+struct MEngineLayer {
+    let trackID: CMPersistentTrackID
+    let clip: MClip
+    let imagePath: String?
+    let orient: CGImagePropertyOrientation
+    var origMax: CGFloat = 0          // бо́льшая сторона исходного файла (0 — неизвестна): размытие и резкость ffmpeg считает в его точках
+    var tin: (type: MTransition, d: Double)? = nil                       // переход в начале клипа
+    var tout: (type: MTransition, next: Double, d: Double)? = nil        // переход следующего клипа поверх конца этого
+    var extras: [MEngineExtra] = []                                      // слои перехода поверх всего (затемнение, вспышка…)
+    var fontPath: String? = nil                                          // титр: файл шрифта
+    var platePath: String? = nil                                         // титр-подложка: готовая картинка
+    var baked = false                 // кусок «запечён» выводом: цвет, эффекты, отражение и поворот уже внутри
+    var cropBaked = false             // и обрезка тоже (кроме обрезки по ключам)
+    var pip: Bool { clip.box != nil || clip.scale < 0.999 || !(clip.keys ?? []).isEmpty }
+}
+
+final class MEngineScene {
+    let RW: CGFloat, RH: CGFloat, k: CGFloat
+    let layers: [MEngineLayer]
+    init(RW: CGFloat, RH: CGFloat, k: CGFloat, layers: [MEngineLayer]) { self.RW = RW; self.RH = RH; self.k = k; self.layers = layers }
+}
+
+final class MEngineInstruction: NSObject, AVVideoCompositionInstructionProtocol, @unchecked Sendable {
+    let timeRange: CMTimeRange
+    let enablePostProcessing = false
+    let containsTweening = true
+    let requiredSourceTrackIDs: [NSValue]?
+    let passthroughTrackID = kCMPersistentTrackID_Invalid
+    let scene: MEngineScene
+    init(range: CMTimeRange, scene: MEngineScene, tracks: [NSValue]) {
+        timeRange = range; self.scene = scene; requiredSourceTrackIDs = tracks
+    }
+}
+
+final class MEngineCompositor: NSObject, AVVideoCompositing {
+    let sourcePixelBufferAttributes: [String: any Sendable]? = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                                                        kCVPixelBufferMetalCompatibilityKey as String: true]
+    let requiredPixelBufferAttributesForRenderContext: [String: any Sendable] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                                                                         kCVPixelBufferMetalCompatibilityKey as String: true]
+    // HDR кадры приходят «как есть», без системного перевода: их переводит MEngineHDR той же формулой, что и вывод
+    let supportsWideColorSourceFrames = true
+    let supportsHDRSourceFrames = true
+    private static let ctx = CIContext(options: [.cacheIntermediates: false])
+    private let queue = DispatchQueue(label: "montage.engine.render", qos: .userInteractive)
+    /// Последний кадр клипа: если исходник кончился чуть раньше границы клипа, держим его (как tpad у ffmpeg) — стык не моргает
+    private var last: [UUID: CIImage] = [:]
+
+    func renderContextChanged(_ newRenderContext: AVVideoCompositionRenderContext) {}
+    func cancelAllPendingVideoCompositionRequests() {}
+
+    func startRequest(_ r: AVAsynchronousVideoCompositionRequest) {
+        queue.async { self.render(r) }
+    }
+
+    private func render(_ r: AVAsynchronousVideoCompositionRequest) {
+        guard let ins = r.videoCompositionInstruction as? MEngineInstruction, let out = r.renderContext.newPixelBuffer() else {
+            r.finish(with: NSError(domain: "MEngine", code: 1)); return
+        }
+        let sc = ins.scene
+        let t = r.compositionTime.seconds
+        let full = CGRect(x: 0, y: 0, width: sc.RW, height: sc.RH)
+        var img = CIImage(color: .black).cropped(to: full)
+        if last.count > 64 { last.removeAll() }
+        for L in sc.layers {
+            var vs = L.clip.start, ve = L.clip.end
+            if let ti = L.tin, ti.type == .flash { vs = L.clip.start + ti.d / 2 }          // вспышка: новый клип появляется на её пике
+            if let to = L.tout, to.type == .flash { ve = min(ve, to.next + to.d / 2) }     // а старый на пике уходит
+            if t >= vs - 0.0005 && t < ve - 0.0005 {
+                img = drawLayer(L, r, sc, t, full, under: img)
+            }
+            for x in L.extras {
+                let xs = x.kind.isDip ? max(0, x.s - x.d / 2) : x.s
+                let xe = x.kind.isDip ? x.s + x.d / 2 : x.s + x.d
+                if t >= xs && t < xe { img = MEngineTrans.drawExtra(x, over: img, t: t, sc: sc) }
+            }
+        }
+        Self.ctx.render(img.cropped(to: full), to: out)
+        r.finish(withComposedVideoFrame: out)
+    }
+
+    private func drawLayer(_ L: MEngineLayer, _ r: AVAsynchronousVideoCompositionRequest, _ sc: MEngineScene, _ t: Double, _ full: CGRect, under: CIImage) -> CIImage {
+        var img = under
+        if L.clip.kind == .title {
+            let c = L.clip
+            if c.adj == true {
+                if let h = c.hide { return MEngineFx.hide(img, c, h, t: t, sc: sc) }
+                return MEngineFx.adjust(img, c, sc: sc)
+            }
+            var ti: CIImage?
+            if let pp = L.platePath { ti = MEngineTitles.plate(c, path: pp, t: t, sc: sc) }
+            else if let fp = L.fontPath { ti = MEngineTitles.image(c, fontPath: fp, t: t, sc: sc, projH: sc.RH / max(0.0001, sc.k)) }
+            guard var im = ti else { return img }
+            let local = t - c.start
+            if let tn = L.tin, local < tn.d {
+                if tn.type.pushes { img = MEngineTrans.pushUnder(img, type: tn.type, d: tn.d, local: local, sc: sc) }
+                im = MEngineTrans.incoming(im, c, type: tn.type, d: tn.d, local: local, canvas: full, sc: sc)
+            }
+            if let to = L.tout, t >= to.next { im = MEngineTrans.outgoing(im, type: to.type, nextStart: to.next, d: to.d, t: t, sc: sc) }
+            return im.composited(over: img)
+        }
+        do {
+            var src: CIImage?
+            if let ip = L.imagePath {
+                src = MEngineImages.get(ip, side: max(sc.RW, sc.RH))
+            } else if let pb = r.sourceFrame(byTrackID: L.trackID) {
+                let im = MEngineHDR.image(pb).oriented(L.orient)
+                last[L.clip.id] = im
+                src = im
+            } else {
+                src = last[L.clip.id]
+            }
+            guard let s0 = src else { return img }
+            var im = MEngineGeometry.place(s0, L.clip, sc, t, origMax: L.origMax, baked: L.baked, cropBaked: L.cropBaked)
+            let local = t - L.clip.start
+            if let ti = L.tin, local < ti.d {
+                let canvas = L.pip ? im.extent : full
+                if ti.type.pushes { img = MEngineTrans.pushUnder(img, type: ti.type, d: ti.d, local: local, sc: sc) }
+                im = MEngineTrans.incoming(im, L.clip, type: ti.type, d: ti.d, local: local, canvas: canvas, sc: sc)
+            }
+            if let to = L.tout, t >= to.next { im = MEngineTrans.outgoing(im, type: to.type, nextStart: to.next, d: to.d, t: t, sc: sc) }
+            if let bm = L.clip.blendMode.flatMap({ MBlend(rawValue: $0) }) { img = MEngineFx.blend(im, under: img, mode: bm, sc: sc) }
+            else { img = im.composited(over: img) }
+        }
+        return img
+    }
+}
+
+/// Размер, место, обрезка, отражение, поворот на четверть оборота, прозрачность и затухание клипа — по тем же правилам, что у ffmpeg
+enum MEngineGeometry {
+    static func norm(_ i: CIImage) -> CIImage { i.transformed(by: CGAffineTransform(translationX: -i.extent.minX, y: -i.extent.minY)) }
+
+    static func place(_ src: CIImage, _ c: MClip, _ sc: MEngineScene, _ t: Double, origMax: CGFloat, baked: Bool = false, cropBaked: Bool = false) -> CIImage {
+        let ratio = origMax > 1 ? max(src.extent.width, src.extent.height) / origMax : 1
+        let ks = (c.keys ?? []).sorted { $0.t < $1.t }
+        let local = t - c.start
+        var im = norm(src)
+        if !baked {
+            if c.activeMask != nil { im = MEngineFx.autoMask(im, c, local: local) }        // маска по объекту — на «родном» кадре, до отражения и обрезки
+            if c.flipH == true { im = norm(im.transformed(by: CGAffineTransform(scaleX: -1, y: 1))) }
+            if c.flipV == true { im = norm(im.transformed(by: CGAffineTransform(scaleX: 1, y: -1))) }
+            switch (c.rot ?? 0) % 4 {          // по часовой стрелке (у Core Image положительный угол — против)
+            case 1: im = norm(im.transformed(by: CGAffineTransform(rotationAngle: -.pi / 2)))
+            case 2: im = norm(im.transformed(by: CGAffineTransform(rotationAngle: .pi)))
+            case 3: im = norm(im.transformed(by: CGAffineTransform(rotationAngle: .pi / 2)))
+            default: break
+            }
+            if !c.animCrop, !cropBaked, let k = c.crop, k.isActive {
+                let w = im.extent.width, h = im.extent.height
+                let wf = CGFloat(max(0.1, 1 - k.l - k.r)), hf = CGFloat(max(0.1, 1 - k.t - k.b))
+                im = norm(im.cropped(to: CGRect(x: w * CGFloat(k.l), y: h * (1 - CGFloat(k.t) - hf), width: w * wf, height: h * hf)))
+            }
+            im = MEngineColor.apply(im, c, local: local, ratio: ratio)
+        }
+        if let kg = c.keying, kg.on { im = MEngineFx.key(im, kg, ratio: ratio) }      // вырезание фона — после цвета, до размера и места
+        let w = max(1, im.extent.width), h = max(1, im.extent.height)
+        let RW = sc.RW, RH = sc.RH
+        var dw: CGFloat, dh: CGFloat, x: CGFloat, yTop: CGFloat
+        if !ks.isEmpty {
+            im = keyed(im, c, ks, local, sc)
+            dw = 0; dh = 0; x = 0; yTop = 0
+        } else if let b = c.box {
+            dw = CGFloat(b.w) * RW; dh = CGFloat(b.h) * RH; x = CGFloat(b.x) * RW; yTop = CGFloat(b.y) * RH
+        } else if c.scale < 0.999 {
+            dw = RW * CGFloat(c.scale); dh = h * dw / w
+            let col = c.pos % 3, row = c.pos / 3, m = 24 * sc.k
+            x = col == 0 ? m : (col == 1 ? (RW - dw) / 2 : RW - dw - m)
+            yTop = row == 0 ? m : (row == 1 ? (RH - dh) / 2 : RH - dh - m)
+            if let fx = c.posX, let fy = c.posY { x = (RW - dw) * CGFloat(fx); yTop = (RH - dh) * CGFloat(fy) }
+        } else {
+            let s = min(RW / w, RH / h)
+            dw = w * s; dh = h * s; x = (RW - dw) / 2; yTop = (RH - dh) / 2
+        }
+        if ks.isEmpty {
+            im = im.transformed(by: CGAffineTransform(scaleX: dw / w, y: dh / h))
+                .transformed(by: CGAffineTransform(translationX: x, y: RH - yTop - dh))
+        }
+        var a = max(0, min(1, c.opacity ?? 1))
+        if c.animOpa { a = max(0, min(1, mkInterp(ks, local, ease: true) { $0.opa ?? (c.opacity ?? 1) })) }
+        let fi = min(c.fadeIn, c.duration), fo = min(c.fadeOut, c.duration)
+        if fi > 0.01, t - c.start < fi { a *= max(0, (t - c.start) / fi) }
+        if fo > 0.01, t > c.end - fo { a *= max(0, (c.end - t) / fo) }
+        if a < 0.999 {
+            im = im.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: CGFloat(a))])
+        }
+        return im
+    }
+}
+
+extension MEngineGeometry {
+    /// Клип с ключами: прямоугольник (доли кадра, от левого верхнего угла) и угол — по ключам в момент local, как у ffmpeg (perspective).
+    /// При обрезке по ключам кладётся весь исходник в «полный» прямоугольник, а видна только его часть — «видимый» прямоугольник
+    static func keyed(_ im0: CIImage, _ c: MClip, _ ks: [MKey], _ local: Double, _ sc: MEngineScene) -> CIImage {
+        let RW = sc.RW, RH = sc.RH
+        let sp = c.pathSpline == true
+        func iv(_ spline: Bool = false, _ f: (MKey) -> Double) -> CGFloat { CGFloat(mkInterp(ks, local, ease: true, spline: spline, f)) }
+        let vx = iv(sp) { $0.x }, vy = iv(sp) { $0.y }, vw = iv { $0.w }, vh = iv { $0.h }
+        var rx = vx, ry = vy, rw = vw, rh = vh
+        if c.animCrop {
+            func cropOf(_ k: MKey) -> MCrop { k.crop ?? c.crop ?? MCrop() }
+            let full: [MKey] = ks.map { k in
+                let cr = cropOf(k)
+                let fw = k.w / max(0.05, 1 - cr.l - cr.r), fh = k.h / max(0.05, 1 - cr.t - cr.b)
+                return MKey(t: k.t, x: k.x - cr.l * fw, y: k.y - cr.t * fh, w: fw, h: fh)
+            }
+            rx = CGFloat(mkInterp(full, local, ease: true, spline: sp) { $0.x }); ry = CGFloat(mkInterp(full, local, ease: true, spline: sp) { $0.y })
+            rw = CGFloat(mkInterp(full, local, ease: true) { $0.w }); rh = CGFloat(mkInterp(full, local, ease: true) { $0.h })
+        }
+        let w = max(1, im0.extent.width), h = max(1, im0.extent.height)
+        let dw = max(1, rw * RW), dh = max(1, rh * RH)
+        var im = im0.transformed(by: CGAffineTransform(scaleX: dw / w, y: dh / h))
+            .transformed(by: CGAffineTransform(translationX: rx * RW, y: RH - ry * RH - dh))
+        if c.animCrop {
+            im = im.cropped(to: CGRect(x: vx * RW, y: RH - (vy + vh) * RH, width: vw * RW, height: vh * RH))
+        }
+        if c.animAng {
+            let ang = mkInterp(ks, local, ease: true) { $0.ang ?? 0 }
+            if abs(ang) > 0.001 {
+                // по часовой стрелке вокруг центра видимой части
+                let cx = iv(sp) { $0.x + $0.w / 2 } * RW, cy = RH - iv(sp) { $0.y + $0.h / 2 } * RH
+                let tr = CGAffineTransform(translationX: cx, y: cy).rotated(by: CGFloat(-ang * Double.pi / 180)).translatedBy(x: -cx, y: -cy)
+                im = im.transformed(by: tr)
+            }
+        }
+        return im
+    }
+}
+
+extension MEngineExtra.Kind {
+    var isDip: Bool { if case .dip = self { return true }; return false }
+}
+
+/// Картинки на столе: читаются один раз, сразу уменьшенными и с учётом поворота из EXIF
+enum MEngineImages {
+    private static var cache: [String: CIImage] = [:]
+    private static var sizes: [String: CGFloat] = [:]
+    private static let lock = NSLock()
+    /// Бо́льшая сторона исходной картинки
+    static func origMax(_ path: String) -> CGFloat {
+        lock.lock(); defer { lock.unlock() }
+        if let v = sizes[path] { return v }
+        var v: CGFloat = 0
+        if let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
+           let pr = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] {
+            let w = (pr[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0, h = (pr[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0
+            v = CGFloat(max(w, h))
+        }
+        sizes[path] = v
+        return v
+    }
+    static func get(_ path: String, side: CGFloat) -> CIImage? {
+        let key = "\(path)|\(Int(side))"
+        lock.lock(); defer { lock.unlock() }
+        if let c = cache[key] { return c }
+        guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) else { return nil }
+        let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                     kCGImageSourceThumbnailMaxPixelSize: Int(side * 1.5),
+                                     kCGImageSourceCreateThumbnailWithTransform: true]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        if cache.count > 60 { cache.removeAll() }
+        let im = CIImage(cgImage: cg)
+        cache[key] = im
+        return im
+    }
+}
+
+// MARK: - модель
+
+extension MontageModel {
+    /// Пересчитать, может ли новый движок показать монтаж, и попросить окно просмотра обновить картинку
+    func updateEngine() {
+        let was = engineActive
+        let reason: String? = MEngine.enabled ? MEngine.unsupported(viewProject) : T("включён просмотр через ffmpeg")
+        if reason != engineReason { engineReason = reason }
+        engineRev &+= 1
+        let now = engineActive
+        if was && !now {
+            let playing = playerURL == MEngine.liveURL && isPlaying
+            if playerURL == MEngine.liveURL { playerURL = nil }
+            requestFrame(delay: 0)
+            schedulePrep(delay: 2)
+            if playing { DispatchQueue.main.async { [weak self] in self?.playFromMarker() } }
+        } else if !was && now {
+            if rendering != nil { cancelWork() }
+            if playerURL != nil && playerURL != MEngine.liveURL { playerURL = nil }
+        }
+    }
+
+    /// Запуск просмотра новым движком (плеер уже стоит в окне, на паузе)
+    func startEngine(play: Bool) {
+        if playhead >= total - 0.05 { playhead = 0 }
+        previewBase = 0
+        previewLen = total
+        restarting = false
+        isPlaying = play
+        playerURL = MEngine.liveURL
+    }
+}
+
+// MARK: - окно просмотра
+
+struct MEngineView: NSViewRepresentable {
+    let m: MontageModel
+    let rev: Int
+    let playhead: Double
+    let playing: Bool
+
+    final class Coordinator: NSObject {
+        let player = AVPlayer()
+        var rev = -1
+        var structure = ""
+        weak var m: MontageModel?
+        var seeking = false
+        var pendingSeek: Double?
+        var lastTarget = -1.0
+        var lastPublished: Double?
+        var token: Any?
+        var endObs: NSObjectProtocol?
+
+        func reload() {
+            guard let m = m else { return }
+            rev = m.engineRev
+            guard let b = MEngine.build(m.viewProject) else {
+                player.replaceCurrentItem(with: nil); structure = ""; return
+            }
+            if b.structure == structure, let it = player.currentItem {
+                // раскладка та же: меняются только картинка и звук, без нового элемента и без паузы
+                it.videoComposition = b.video
+                it.audioMix = b.mix
+                if player.rate == 0 { seek(m.frameTime, force: true) }
+                return
+            }
+            structure = b.structure
+            let it = AVPlayerItem(asset: b.comp)
+            it.videoComposition = b.video
+            it.audioMix = b.mix
+            it.audioTimePitchAlgorithm = .spectral          // скорость без смены высоты звука, как atempo у ffmpeg
+            it.seekingWaitsForVideoCompositionRendering = true
+            if let o = endObs { NotificationCenter.default.removeObserver(o) }
+            endObs = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: it, queue: .main) { [weak self] _ in
+                guard let m = self?.m else { return }
+                m.isPlaying = false
+            }
+            let wasPlaying = player.rate != 0
+            player.replaceCurrentItem(with: it)
+            seek(wasPlaying ? m.playhead : m.frameTime, force: true)
+            if wasPlaying { player.play() }
+        }
+
+        func seek(_ t: Double, force: Bool = false) {
+            lastTarget = t
+            if seeking { pendingSeek = t; return }
+            seeking = true
+            player.seek(to: CMTime(seconds: max(0, t), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    self.seeking = false
+                    self.lastPublished = t
+                    if let p = self.pendingSeek { self.pendingSeek = nil; self.seek(p) }
+                }
+            }
+        }
+
+        /// Кадр окна просмотра на время t: тот же плеер и та же сборка, что на экране
+        func grab(_ t: Double, done: @escaping (CGImage?) -> Void) {
+            guard let it = player.currentItem, player.rate == 0 else { done(nil); return }
+            let out = AVPlayerItemVideoOutput(pixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+            it.add(out)
+            let ct = CMTime(seconds: max(0, t), preferredTimescale: 600)
+            func finish(_ img: CGImage?) { it.remove(out); done(img) }
+            func attempt(_ n: Int) {
+                if let pb = out.copyPixelBuffer(forItemTime: ct, itemTimeForDisplay: nil) {
+                    let ci = CIImage(cvPixelBuffer: pb)
+                    finish(CIContext().createCGImage(ci, from: ci.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)))
+                    return
+                }
+                if n >= 30 { finish(nil); return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { attempt(n + 1) }
+            }
+            seeking = true
+            player.seek(to: ct, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                DispatchQueue.main.async {
+                    self?.seeking = false
+                    self?.lastPublished = t
+                    attempt(0)
+                }
+            }
+        }
+
+        func stop() {
+            if let t = token { player.removeTimeObserver(t) }
+            token = nil
+            if let o = endObs { NotificationCenter.default.removeObserver(o) }
+            endObs = nil
+            player.pause()
+            player.replaceCurrentItem(with: nil)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let co = context.coordinator
+        co.m = m
+        let v = AVPlayerView()
+        v.player = co.player
+        v.controlsStyle = .none
+        v.wantsLayer = true
+        v.layer?.backgroundColor = NSColor.clear.cgColor
+        m.userSeek = { [weak co] t in co?.seek(t) }
+        m.engineGrab = { [weak co] t, done in
+            guard let co = co else { done(nil); return }
+            co.grab(t, done: done)
+        }
+        co.token = co.player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.1, preferredTimescale: 600), queue: .main) { [weak co] time in
+            guard let co = co, let m = co.m, !co.seeking, co.player.rate != 0 else { return }
+            let pos = time.seconds
+            guard pos.isFinite else { return }
+            co.lastPublished = pos
+            co.lastTarget = pos
+            m.playhead = pos
+        }
+        co.reload()
+        return v
+    }
+
+    func updateNSView(_ v: AVPlayerView, context: Context) {
+        let co = context.coordinator
+        co.m = m
+        if co.rev != m.engineRev { co.reload() }
+        co.player.volume = Float(m.master)
+        if playing {
+            if co.player.rate == 0 {
+                co.lastPublished = playhead
+                co.player.play()
+            } else if let lp = co.lastPublished, abs(playhead - lp) > 0.35, !co.seeking {
+                co.seek(playhead)                // маркер передвинули рукой во время воспроизведения
+            }
+        } else {
+            if co.player.rate != 0 {
+                co.player.pause()
+                // маркер встаёт туда, где плеер остановился, а не на последнее отправленное положение (иначе кадр отскочит назад)
+                let pos = co.player.currentTime().seconds
+                if pos.isFinite {
+                    co.lastTarget = pos
+                    DispatchQueue.main.async { [weak m] in m?.playhead = pos }
+                }
+            } else if abs(m.frameTime - co.lastTarget) > 0.0005 {
+                co.seek(m.frameTime)             // пауза: кадр под маркером (или под мышью, или на краю обрезки) — сразу, без сборки
+            }
+        }
+    }
+
+    static func dismantleNSView(_ v: AVPlayerView, coordinator: Coordinator) { coordinator.stop() }
+}

@@ -83,7 +83,7 @@ extension MontageModel {
         return VRModel.langs[max(0, pop.indexOfSelectedItem)].locale
     }
 
-    func aiTranscribe(_ c: MClip, quiet: Bool = false, locale: String? = nil, done: @escaping ([MSubs.Word]) -> Void, failed: (() -> Void)? = nil) {
+    func aiTranscribe(_ c: MClip, quiet: Bool = false, locale: String? = nil, bg: MBgTask? = nil, done: @escaping ([MSubs.Word]) -> Void, failed: (() -> Void)? = nil) {
         guard c.kind == .video || c.kind == .audio, c.freeze != true, c.reversed != true, !c.path.isEmpty else {
             if !quiet { message = T("Для расшифровки нужен клип со звуком") }; failed?(); return
         }
@@ -101,29 +101,39 @@ extension MontageModel {
                 failed?()
                 return
             }
-            self.busyText = T("Распознаю речь…"); self.busyCancellable = true
+            if bg == nil { self.busyText = T("Распознаю речь…"); self.busyCancellable = true; self.busyProgress = 0 }
+            bg?.progress = 0
             let tok = self.busyEpoch
-            self.busyProgress = 0
             let path = c.path, lo = c.inPoint, hi = c.outPoint
             DispatchQueue.global(qos: .userInitiated).async {
                 let r = MSpeech.transcribe(path: path, from: lo, to: hi, locale: lang) { p in
-                    DispatchQueue.main.async { self.busyProgress = p }
+                    DispatchQueue.main.async { if let t = bg { t.progress = p } else { self.busyProgress = p } }
                 }
                 DispatchQueue.main.async {
-                    guard tok == self.busyEpoch else { return }
-                    self.busyText = nil
-                    self.busyProgress = nil
+                    if let t = bg {
+                        if t.cancelled { failed?(); return }
+                    } else {
+                        guard tok == self.busyEpoch else { return }
+                        self.busyText = nil
+                        self.busyProgress = nil
+                    }
                     if r.words.isEmpty {
                         // речь не найдена: возможно, в клипе другой язык — предлагаем выбрать и повторить
                         if !quiet, locale == nil, let other = self.askSpeechLanguage(current: lang) {
                             AICfg.speechLocale = other
-                            self.aiTranscribe(c, quiet: quiet, locale: nil, done: done, failed: failed)
+                            self.aiTranscribe(c, quiet: quiet, locale: nil, bg: bg, done: done, failed: failed)
                             return
                         }
                         if !quiet { self.message = String(format: T("Речь не распознана. Язык речи: %@."), VRModel.langs.first { $0.locale == lang }?.name ?? lang) }
                         failed?(); return
                     }
                     Self.aiTranscripts[key] = r.words
+                    if bg != nil, let cur = self.project.clips.first(where: { $0.id == c.id }) {
+                        // в фоне клип могли сдвинуть или обрезать: слова ставятся по тому, где он сейчас
+                        let ws = r.words.filter { $0.end > cur.inPoint && $0.start < cur.outPoint }
+                        done(ws.map { MSubs.Word(text: $0.text, start: cur.start + ($0.start - cur.inPoint) / cur.speed, end: cur.start + ($0.end - cur.inPoint) / cur.speed) })
+                        return
+                    }
                     done(toStol(r.words))
                 }
             }
@@ -140,7 +150,13 @@ extension MontageModel {
     func aiSubtitlesFromSpeech() {
         guard let c = selected, c.kind == .video || c.kind == .audio else { message = T("Выберите клип с речью"); return }
         guard aiLanguageDialog(T("Субтитры из речи"), info: T("Укажите язык речи в клипе."), button: T("Продолжить")) != nil else { return }
-        aiTranscribe(c) { [weak self] words in self?.placeSubtitles(MSubs.group(words)) }
+        // распознавание идёт в фоне: окно не закрывается, ход и отмена — слева внизу
+        let task = startBg(Tf("Субтитры из речи: %@", c.name), clip: c.id)
+        aiTranscribe(c, bg: task, done: { [weak self] words in
+            guard let self = self else { return }
+            self.finishBg(task)
+            self.placeSubtitles(MSubs.group(words))
+        }, failed: { [weak self] in self?.finishBg(task) })
     }
 
     // MARK: исправление и перевод субтитров
@@ -179,11 +195,12 @@ extension MontageModel {
         let size = 40
         let batches = stride(from: 0, to: texts.count, by: size).map { Array($0..<min($0 + size, texts.count)) }
         let results = AIResultBox()
+        let bgt = startBg(task == "translate" ? T("Перевожу субтитры") : T("Исправляю субтитры"))
 
         func step(_ k: Int) {
+            if bgt.cancelled { finishBg(bgt); return }
             if k >= batches.count {
-                busyText = nil
-                busyProgress = nil
+                finishBg(bgt)
                 guard !results.items.isEmpty else { message = T("Помощник не вернул текст"); return }
                 checkpoint()
                 var n = 0
@@ -196,17 +213,15 @@ extension MontageModel {
                 message = String(format: T("Изменено реплик: %d"), n)
                 return
             }
-            busyText = task == "translate" ? T("Перевожу субтитры…") : T("Исправляю субтитры…"); busyCancellable = true
-            busyProgress = Double(k) / Double(batches.count)
+            bgt.progress = Double(k) / Double(batches.count)
+            bgt.detail = String(format: T("часть %d из %d"), k + 1, batches.count)
             let items: [[String: Any]] = batches[k].map { ["i": $0, "t": texts[$0]] }
-            let tok = self.busyEpoch
             AIClient.chat(system: system, user: AIClient.jsonString(["items": items]), json: true, maxTokens: 8000) { [weak self] r in
                 guard let self = self else { return }
-                guard tok == self.busyEpoch else { return }
+                if bgt.cancelled { self.finishBg(bgt); return }
                 switch r {
                 case .failure(let e):
-                    self.busyText = nil
-                    self.busyProgress = nil
+                    self.finishBg(bgt)
                     self.message = e.text
                 case .success(let s):
                     if let arr = AIClient.parseJSON(s)?["items"] as? [[String: Any]] {
@@ -447,12 +462,15 @@ extension MontageModel {
             if let id = op.clip, st.dead.contains(id) || clip(id) == nil { st.skipped += 1; st.skippedKinds.append(op.kind); next(); return }
             if op.kind == "pauses", let id = op.clip, let c = clip(id) {
                 let minLen = min(5, max(0.1, aiNum(op.data["min"]) ?? 0.6))
-                busyText = T("Ищу паузы…")
+                busyText = (AISel.stepPrefix ?? "") + T("Ищу паузы…")
+                busyCancellable = true
                 let path = c.path, lo = c.inPoint, hi = c.outPoint
+                let ptok = busyEpoch
                 DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                     let found = MSilence.detect(path: path, from: lo, to: hi, db: -35, minLen: minLen)
                     DispatchQueue.main.async {
                         guard let self = self else { return }
+                        if ptok != self.busyEpoch { next(); return }      // «Отмена»: ход сценария остановится на следующем шаге
                         self.busyText = nil
                         if let found = found, !found.isEmpty {
                             self.selection = id
@@ -530,7 +548,7 @@ extension MontageModel {
             guard let id = op.clip, let c = clip(id) else { return false }
             let linked = c.linkID != nil
             editClip(id) { m in
-                if let v = aiNum(op.data["volume"]) { m.volume = min(4, max(0, v)) }
+                if let v = aiNum(op.data["volume"]) { m.volume = min(1, max(0, v)) }
                 if let b = op.data["muted"] as? Bool { m.muted = b }
                 if let v = aiNum(op.data["opacity"]), m.kind == .video || m.kind == .image { m.opacity = min(1, max(0, v)) }
                 if let v = aiNum(op.data["fadeIn"]) { m.fadeIn = min(10, max(0, v)) }

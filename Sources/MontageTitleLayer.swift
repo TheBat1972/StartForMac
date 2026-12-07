@@ -84,7 +84,8 @@ extension MontageModel {
             changed = false
             let baseEnd = p.clips.filter { !ids.contains($0.id) }.map { $0.end }.max() ?? 0
             for c in cand where ids.contains(c.id) {
-                var bad = c.end > baseEnd + 0.01
+                // за концом остального монтажа: старому пути (куски ffmpeg) нужен титр в куске, новый движок рисует слой на всю длину
+                var bad = !MEngine.enabled && c.end > baseEnd + 0.01
                 if !bad {
                     bad = others.contains { o in
                         guard o.id != c.id, !ids.contains(o.id), o.start < c.end - 0.001, o.end > c.start + 0.001 else { return false }

@@ -101,18 +101,20 @@ extension MontageModel {
                             fx0: Double(fr.minX) / PW, fy0: Double(fr.minY) / PH, fw: max(0.001, Double(fr.width) / PW), fh: max(0.001, Double(fr.height) / PH),
                             crL: cr.l, crT: cr.t, cw: max(0.01, 1 - cr.l - cr.r), ch: max(0.01, 1 - cr.t - cr.b)))
         }
-        busyText = plates ? T("Ищу автомобильные номера…") : T("Ищу лица…")
-        busyProgress = 0
-        busyCancellable = true
-        let tok = busyEpoch
+        // в фоне: ход и отмена слева внизу, монтаж не останавливается
+        let title = plates ? T("Ищу автомобильные номера…") : T("Ищу лица…")
+        guard !bgBusy(title: title) else { message = T("Этот поиск уже идёт — ход слева внизу"); done(false); return }
+        let task = startBg(title)
+        task.progress = 0
+        let t0 = Date()
         let ffmpeg = tools.ffmpeg
         let total = Double(jobs.count)
         let jobList = jobs
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let model = self else { return }
             func cancelled() -> Bool {
-                let c = DispatchQueue.main.sync { model.busyEpoch != tok }
-                if c { DispatchQueue.main.async { done(false) } }
+                let c = task.cancelled
+                if c { DispatchQueue.main.async { model.finishBg(task); done(false) } }
                 return c
             }
             var layers: [AIHideLayer] = []
@@ -141,7 +143,10 @@ extension MontageModel {
                         if i % 6 == 0 {
                             if cancelled() { return }
                             let pr = (Double(ji) + Double(i) / Double(max(1, files.count))) / total
-                            DispatchQueue.main.async { model.busyProgress = pr }
+                            DispatchQueue.main.async {
+                                task.progress = pr
+                                task.detail = [String(format: T("клип %d из %d"), ji + 1, Int(total)), MontageModel.eta(since: t0, done: pr)].filter { !$0.isEmpty }.joined(separator: " · ")
+                            }
                         }
                         guard let s = CGImageSourceCreateWithURL(dir.appendingPathComponent(f) as CFURL, nil),
                               let img = CGImageSourceCreateImageAtIndex(s, 0, nil) else { continue }
@@ -218,12 +223,15 @@ extension MontageModel {
                     layers.append(AIHideLayer(clipID: j.id, start: j.start + t0, end: j.start + t1, keys: keys))
                 }
             }
-            let found = layers
+            let allLayers = layers
             DispatchQueue.main.async {
-                guard tok == model.busyEpoch else { done(false); return }
-                model.busyText = nil
-                model.busyProgress = nil
-                model.busyCancellable = false
+                model.finishBg(task)
+                if task.cancelled { done(false); return }
+                // клипы, которые за время поиска удалили или сдвинули, пропускаем
+                let found = allLayers.filter { l in
+                    guard let c = model.clip(l.clipID), let j = jobList.first(where: { $0.id == l.clipID }) else { return false }
+                    return abs(c.start - j.start) < 0.001 && abs(c.end - j.end) < 0.001
+                }
                 guard !found.isEmpty else {
                     model.message = plates ? T("Автомобильные номера не найдены") : T("Лица не найдены")
                     done(false); return

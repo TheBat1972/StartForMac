@@ -117,13 +117,15 @@ extension MontageModel {
         guard b - a >= 0.25 else { message = T("Образец шума слишком короткий (нужно хотя бы четверть секунды)"); return }
         let s1 = c.srcTime(at: a), s2 = c.srcTime(at: b)
         let path = c.path, lo = min(s1, s2), hi = max(s1, s2)
-        busyText = T("Измеряю шум…")
+        // в фоне: ход слева внизу
+        guard !bgBusy(title: T("Измеряю шум…")) else { return }
+        let task = startBg(T("Измеряю шум…"), clip: id)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let prof = MNoise.measure(path: path, from: lo, to: hi)
             DispatchQueue.main.async {
                 guard let self = self else { return }
-                self.busyText = nil
-                self.busyProgress = nil
+                self.finishBg(task)
+                if task.cancelled || self.clip(id) == nil { return }
                 guard let prof = prof else { self.message = T("Не удалось измерить шум"); return }
                 self.checkpoint()
                 self.edit(id) { c in

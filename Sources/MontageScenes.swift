@@ -64,16 +64,19 @@ extension MontageModel {
         let jobs = vids.map { (id: $0.id, path: $0.path, lo: $0.inPoint, hi: $0.outPoint) }
         busyText = T("Ищу смены плана…")
         busyProgress = 0
+        busyCancellable = true      // «Отмена»: найденное отбрасывается
+        let tok = busyEpoch
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var found: [UUID: [Double]] = [:]
             var failed = false
             for (n, j) in jobs.enumerated() {
+                if DispatchQueue.main.sync(execute: { self?.busyEpoch != tok }) { return }
                 if let f = MScenes.detect(path: j.path, from: j.lo, to: j.hi, threshold: threshold) { found[j.id] = f } else { failed = true }
                 let done = Double(n + 1) / Double(jobs.count)
                 DispatchQueue.main.async { self?.busyProgress = done }
             }
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self, tok == self.busyEpoch else { return }
                 self.busyText = nil
                 self.busyProgress = nil
                 if found.isEmpty && failed { self.message = T("Не удалось найти смены плана"); return }

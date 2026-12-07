@@ -140,8 +140,10 @@ extension MontageModel {
         let path = v.path, speed = v.speed, ffmpeg = tools.ffmpeg
         let step = 0.1
         let layerStart = c.start
-        busyText = T("Слежу за предметом…")
-        busyProgress = 0
+        // в фоне: ход и отмена слева внизу, монтаж не останавливается
+        guard !bgBusy(clip: id) else { message = T("Для этого слоя уже идёт работа — ход слева внизу"); return }
+        let task = startBg(T("Слежу за предметом…"), clip: id)
+        task.progress = 0
         Task.detached { [model = self] in
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent("montage-track-\(UUID().uuidString)")
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -162,6 +164,7 @@ extension MontageModel {
                 var obs = VNDetectedObjectObservation(boundingBox: CGRect(x: s0.x - s0.w / 2, y: 1 - s0.y - s0.h / 2, width: s0.w, height: s0.h))
                 keys.append(MKey(t: t0 - layerStart, x: r0.x, y: r0.y, w: r0.w, h: r0.h))
                 for (i, f) in files.enumerated() where i > 0 {
+                    if task.cancelled { break }
                     guard let src = CGImageSourceCreateWithURL(dir.appendingPathComponent(f) as CFURL, nil),
                           let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { break }
                     let req = VNTrackObjectRequest(detectedObjectObservation: obs)
@@ -172,7 +175,10 @@ extension MontageModel {
                     let b = res.boundingBox
                     let q = toProj((Double(b.midX), Double(1 - b.midY), Double(b.width), Double(b.height)))
                     keys.append(MKey(t: t0 - layerStart + Double(i) * step, x: q.x, y: q.y, w: q.w, h: q.h))
-                    if i % 5 == 0 { let pr = Double(i) / Double(files.count); await MainActor.run { model.busyProgress = pr } }
+                    if i % 5 == 0 {
+                        let pr = Double(i) / Double(files.count)
+                        await MainActor.run { task.progress = pr; task.detail = String(format: T("кадр %d из %d"), i, files.count) }
+                    }
                 }
             }
             // лишние ключи (рамка и так идёт по прямой между соседями) убираем: проще проект, быстрее просмотр
@@ -194,8 +200,12 @@ extension MontageModel {
             }
             let result = thin(keys)
             await MainActor.run {
-                                model.busyText = nil
-                model.busyProgress = nil
+                model.finishBg(task)
+                if task.cancelled { return }
+                // слой могли удалить или сдвинуть, пока шло слежение
+                guard let cur = model.clip(id), abs(cur.start - layerStart) < 0.001 else {
+                    model.message = T("Слой изменился, пока шло слежение — результат не применён"); return
+                }
                 guard result.count >= 2 else { model.message = T("Не удалось проследить за предметом: поставьте рамку точно на предмет и попробуйте ещё раз"); return }
                 model.edit(id) { c in
                     let from = t0 - c.start

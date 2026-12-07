@@ -18,7 +18,7 @@ func mfKey(_ s: String) -> String {
     // то же при сборке просмотра, вывода и других долгих операциях: прогресс тоже перерисовывает панели
     let volatile = m.isPlaying || m.prepBusy || m.rendering != nil || m.exporting != nil || m.busyProgress != nil || m.restarting || m.waitingNext || m.compoundBusy
         // пресборка идёт, пока не собраны все куски: между кусками «занято» на миг гаснет, и меню пересобиралось (закрывалось и открывалось)
-        || (m.prepTotal > 0 && m.prepDone < m.prepTotal) || m.busyText != nil
+        || (m.prepTotal > 0 && m.prepDone < m.prepTotal) || m.busyText != nil || !m.bgTasks.isEmpty
     return volatile ? "\(s)#\(m.menuRev)" : UUID().uuidString
 }
 
@@ -825,18 +825,29 @@ struct MontageProjectBar: View {
                     }
                 }
                 Divider()
+                Menu(T("Просмотр")) {
+                    Toggle(T("Лёгкие копии тяжёлых видео"), isOn: Binding(get: { proxyOn }, set: { v in
+                        proxyOn = v
+                        UserDefaults.standard.set(v, forKey: MProxy.settingKey)
+                        if v { m.probeMissing() }
+                    }))
+                        .help(T("4K, HEVC, ProRes и другие тяжёлые ролики копируются в фоне в уменьшенный вид, и просмотр идёт по ним. Вывод в файл всегда берёт исходники"))
+                    Toggle(T("Старый путь (через ffmpeg)"), isOn: Binding(get: { !MEngine.enabled }, set: { v in
+                        UserDefaults.standard.set(v, forKey: MEngine.settingKey)
+                        m.updateEngine()
+                    }))
+                        .help(T("Новый движок показывает монтаж сразу, без сборки кусков. Включите старый путь, если в новом что-то выглядит не так"))
+                    Button(T("Журнал просмотра…")) { m.showBuildLog() }
+                        .help(T("Почему просмотр идёт старым путём и какие куски собирались"))
+                }
+                Menu(T("Очистить")) {
+                    Button(T("Готовый просмотр")) { m.clearPreviewCache(); m.schedulePrep(delay: 1) }
+                        .help(T("Собранные куски просмотра и подготовленные в фоне разворот, стабилизация, звук и эффекты. Нужное соберётся заново"))
+                    Button(T("Лёгкие копии")) { MProxy.clear() }
+                    Button(T("Файлы масок")) { MAutoMaskMaker.clear() }
+                        .help(T("Удаляет готовые файлы масок по человеку и предмету. Клипы с масками снова станут обычными, маску можно сделать заново."))
+                }
                 Button(T("Компоненты (ffmpeg)…")) { showComponents = true }
-                Button(T("Очистить кеш просмотра")) { m.clearPreviewCache(); m.schedulePrep(delay: 1) }
-                Button(T("Журнал пересборок просмотра…")) { m.showBuildLog() }
-                Toggle(T("Лёгкие копии тяжёлых видео для просмотра"), isOn: Binding(get: { proxyOn }, set: { v in
-                    proxyOn = v
-                    UserDefaults.standard.set(v, forKey: MProxy.settingKey)
-                    if v { m.probeMissing() }
-                }))
-                    .help(T("4K, HEVC, ProRes и другие тяжёлые ролики копируются в фоне в уменьшенный вид, и просмотр идёт по ним. Вывод в файл всегда берёт исходники"))
-                Button(T("Очистить прокси-копии")) { MProxy.clear() }
-                Button(T("Очистить файлы масок")) { MAutoMaskMaker.clear() }
-                    .help(T("Удаляет готовые файлы масок по человеку и предмету. Клипы с масками снова станут обычными, маску можно сделать заново."))
                 Divider()
                 Menu(T("Окна монтажа")) {
                     ForEach([(1, "Одно окно"), (2, "Два окна"), (4, "Четыре окна")], id: \.0) { n, title in
@@ -1168,8 +1179,10 @@ struct MediaBin: View {
                     if let id = m.mediaSel { withAnimation { proxy.scrollTo(id, anchor: .center) } }
                 }
                 }
-                Divider()
-                PrepProgress(m: m)
+                if !(m.engineActive && m.bgTasks.isEmpty) {
+                    Divider()
+                    PrepProgress(m: m)
+                }
             }
         }
         .sheet(isPresented: Binding(get: { m.notesMedia != nil }, set: { if !$0 { m.notesMedia = nil } })) {
@@ -1184,11 +1197,17 @@ struct MediaBin: View {
 /// Предсборка просмотра: сколько кусков уже собрано (собранные не пересобираются, пока их не меняли)
 struct PrepProgress: View {
     @ObservedObject var m: MontageModel
-    @AppStorage("montagePrepWhilePlaying") private var whilePlaying = true
-    @AppStorage("montageBuildSpeed") private var buildSpeed = 1
     var body: some View {
+        // новым движком собирать нечего: место занимают только фоновые работы, а без них панели нет вовсе
+        if m.engineActive && m.bgTasks.isEmpty { EmptyView() } else { panel }
+    }
+
+    private var panel: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if m.prepTotal > 0 {
+            ForEach(m.bgTasks) { t in MBgTaskRow(t: t) }
+            if m.engineActive {
+                EmptyView()
+            } else if m.prepTotal > 0 {
                 let done = min(m.prepDone, m.prepTotal)
                 ProgressView(value: Double(done), total: Double(max(1, m.prepTotal)))
                     .progressViewStyle(.linear)
@@ -1197,22 +1216,12 @@ struct PrepProgress: View {
             } else {
                 Text(T("Просмотр соберётся, когда на дорожках появятся клипы")).font(.caption).foregroundColor(.secondary)
             }
-            Picker(T("Скорость сборки"), selection: $buildSpeed) {
-                Text(T("Бережная")).tag(0)
-                Text(T("Обычная")).tag(1)
-                Text(T("Быстрая")).tag(2)
-            }
-            .pickerStyle(.menu).controlSize(.small).font(.caption)
-            .help(T("Бережная: 2 потока, воспроизведение не страдает даже на слабом компьютере. Обычная: 4 потока. Быстрая: все ядра и два куска одновременно — просмотр готов быстрее, но компьютер заметно нагружается."))
-            Toggle(T("Собирать и при воспроизведении"), isOn: $whilePlaying)
-                .toggleStyle(.checkbox).font(.caption)
-                .help(T("Включено: куски собираются впрок и пока играет просмотр. Выключите, если на слабом компьютере воспроизведение подтормаживает"))
-                .onChange(of: whilePlaying) { _ in m.schedulePrep(delay: 0.5) }
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .help(T("Предсборка просмотра: пока вы монтируете, в фоне собираются куски по 10 секунд. Что не менялось, не пересобирается"))
     }
+
 }
 
 /// Заметки к файлу и его закладки: что где находится
@@ -1787,6 +1796,11 @@ struct MontagePreview: View {
                     // чёрный прямоугольник — сам кадр проекта (его формат задан в настройках проекта)
                     ZStack {
                         Color.black
+                        if m.engineActive {
+                            // новый движок: плеер стоит всегда, на паузе показывает кадр под маркером
+                            MEngineView(m: m, rev: m.engineRev, playhead: m.playhead,
+                                        playing: m.playerURL == MEngine.liveURL && m.isPlaying && !m.fullscreenOpen)
+                        } else {
                         if let img = m.previewImage, m.playerURL != nil {
                             Image(nsImage: img).resizable().aspectRatio(contentMode: .fit)     // пока плеер не показал первый кадр — неподвижный кадр вместо чёрного
                         }
@@ -1796,6 +1810,7 @@ struct MontagePreview: View {
                             Image(nsImage: img).resizable().aspectRatio(contentMode: .fit)
                         } else {
                             Text(T("Здесь будет кадр монтажа")).foregroundColor(.gray)
+                        }
                         }
                         if m.titlesInLayer { MTitleOverlay(m: m) }       // простые титры — слоем поверх кадра, без пересборки
                     }
@@ -1966,7 +1981,9 @@ struct MontagePreview: View {
     private func fullscreen() {
         if let sp = m.sourcePath {
             if !m.sourceIsImage { MontageFullscreen.show(url: URL(fileURLWithPath: sp), start: 0, base: nil, model: m) }
-        } else if let u = m.currentURL ?? m.playerURL {
+        } else if m.engineReason == nil && MEngine.enabled {
+            m.renderPreview(fullscreen: true)          // новым движком: весь монтаж, без сборки кусков
+        } else if let u = m.currentURL ?? m.playerURL, u != MEngine.liveURL {
             MontageFullscreen.show(url: u, start: max(0, m.playhead - m.previewBase), base: m.previewBase, len: m.previewLen, model: m)
         } else {
             m.renderPreview(fullscreen: true)
@@ -2380,8 +2397,24 @@ final class MontageFullscreen: NSObject {
         current?.close()
         let c = MontageFullscreen()
         current = c
-        c.open(url: url, start: start, base: base, len: len, model: model)
+        c.open(item: AVPlayerItem(url: url), start: start, base: base, len: len, model: model)
     }
+
+    /// На весь экран новым движком: весь монтаж одним элементом плеера, перемотка — простым переходом по времени
+    static func showEngine(_ b: MEngine.Build, start: Double, total: Double, model: MontageModel) {
+        current?.close()
+        model.fullscreenEngine = true
+        let c = MontageFullscreen()
+        c.engineMode = true
+        current = c
+        let it = AVPlayerItem(asset: b.comp)
+        it.videoComposition = b.video
+        it.audioMix = b.mix
+        it.audioTimePitchAlgorithm = .spectral
+        c.open(item: it, start: start, base: 0, len: max(0.1, total), model: model)
+    }
+
+    private var engineMode = false
 
     private var len: Double?
     private var endObserver: Any?
@@ -2448,6 +2481,13 @@ final class MontageFullscreen: NSObject {
     private func watchEnd() {
         if let o = endObserver { NotificationCenter.default.removeObserver(o); endObserver = nil }
         guard let item = player?.currentItem else { return }
+        if engineMode {
+            // весь монтаж — один элемент: в конце просто стоп, следующих кусков нет
+            endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+                self?.fsState.playing = false
+            }
+            return
+        }
         prefetchNext()
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             guard let self = self, let b = self.base, let l = self.len, let m = self.model else { return }
@@ -2471,7 +2511,7 @@ final class MontageFullscreen: NSObject {
         }
     }
 
-    private func open(url: URL, start: Double, base: Double?, len: Double?, model: MontageModel) {
+    private func open(item: AVPlayerItem, start: Double, base: Double?, len: Double?, model: MontageModel) {
         self.base = base
         self.len = len
         self.model = model
@@ -2481,7 +2521,7 @@ final class MontageFullscreen: NSObject {
         w.backgroundColor = .black
         w.isReleasedWhenClosed = false
         let v = AVPlayerView(frame: screen.frame)
-        let p = AVPlayer(url: url)
+        let p = AVPlayer(playerItem: item)
         p.volume = Float(model.master)
         v.player = p
         let custom = base != nil && len != nil
@@ -2551,6 +2591,7 @@ final class MontageFullscreen: NSObject {
         window?.contentView = nil
         window?.orderOut(nil)
         window = nil
+        model?.fullscreenEngine = false
         model?.fullscreenOpen = false
         if MontageFullscreen.current === self { MontageFullscreen.current = nil }
     }
@@ -2763,6 +2804,7 @@ struct MontageTimeline: View {
     @State private var marquee: CGRect? = nil        // рамка выделения клипов мышкой
     @State private var marqueeBase: [UUID] = []
     @State private var openMark: UUID? = nil     // закладка, чья надпись показана щелчком при скрытых подписях
+    @State private var hoverMark: UUID? = nil    // закладка под мышью: её надпись видна, пока мышь на ней
     @State private var markDrag: (id: UUID, t0: Double)? = nil     // закладка, которую переносят (зажали и тянут)
     @AppStorage("montageTrackH") private var trackH: Double = 46     // высота дорожек в режимах 2 и 4 окон
     @AppStorage("montageTrackH1") private var trackH1: Double = 46   // высота дорожек в одном окне (пределы уже)
@@ -3009,21 +3051,28 @@ struct MontageTimeline: View {
             ForEach(m.project.bookmarks ?? []) { mk in
                 let col = MMarkPalette.color(mk.color)
                 let lane = bl.lanes[mk.id] ?? 0
+                // маркер стоит на закладке: её надпись видна сама, а закладка не мешает тянуть маркер — у него приоритет
+                let atHead = abs(m.playhead - mk.time) * m.pps < 3 && markDrag?.id != mk.id
                 HStack(spacing: 3) {
                     Image(systemName: "bookmark.fill").font(.system(size: 13, weight: .medium)).foregroundColor(col)
                         .shadow(color: .black.opacity(0.5), radius: 1)
-                    if (m.timelineLabelsOn || openMark == mk.id) && !mk.text.isEmpty {
+                    if (m.timelineLabelsOn || openMark == mk.id || hoverMark == mk.id || atHead) && !mk.text.isEmpty {
                         Text(mk.text).font(.system(size: 9, weight: .semibold)).foregroundColor(.white).lineLimit(1)
                             .padding(.horizontal, 4).padding(.vertical, 1)
                             .background(Capsule().fill(col))
+                            .allowsHitTesting(m.timelineLabelsOn || hoverMark == mk.id)
                     }
                 }
                 .fixedSize()
                 .scaleEffect(markDrag?.id == mk.id ? 1.25 : 1, anchor: .bottomLeading)
                 .contentShape(Rectangle())
                 .offset(x: CGFloat(mk.time * m.pps) - 5, y: 1 + CGFloat(lane) * 14)
-                .help(mtTime(mk.time) + (mk.text.isEmpty ? "" : " — " + mk.text) + "\n" + T("Щелчок — поставить маркер сюда, двойной — играть, зажать и тянуть — перенести"))
-                .zIndex(openMark == mk.id || markDrag?.id == mk.id ? 1 : 0)
+                .help(mtTime(mk.time) + (mk.text.isEmpty ? "" : " — " + mk.text) + "\n" + T("Зажать и тянуть — перенести"))
+                .allowsHitTesting(!atHead)
+                .zIndex(openMark == mk.id || hoverMark == mk.id || atHead || markDrag?.id == mk.id ? 1 : 0)
+                .onHover { h in
+                    if h { hoverMark = mk.id } else if hoverMark == mk.id { hoverMark = nil }
+                }
                 // зажали и потянули — закладка переносится (с прилипанием к краям клипов); одна отмена возвращает её на место
                 .gesture(LongPressGesture(minimumDuration: 0.35)
                     .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("mtlH")))
@@ -3035,17 +3084,7 @@ struct MontageTimeline: View {
                         m.updateTimelineMark(mk.id, time: m.snapped(t, excluding: nil))
                     }
                     .onEnded { _ in markDrag = nil })
-                // двойной щелчок по закладке — играть с неё (как двойной щелчок по линейке)
-                .simultaneousGesture(TapGesture(count: 2).onEnded { m.playhead = mk.time; m.playFromMarker() })
-                .simultaneousGesture(TapGesture().onEnded {
-                    m.playhead = mk.time
-                    if !m.timelineLabelsOn {
-                        openMark = mk.id
-                        openToken += 1
-                        let tok = openToken
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if openToken == tok { openMark = nil } }   // у каждой открытой надписи свои 2 секунды
-                    }
-                })
+                // щелчков у закладки нет: надпись видна при наведении, а сама закладка только перетаскивается
                 .contextMenu {
                     Button(T("Переименовать")) {
                         if let t = askMontageName(T("Закладка на") + " " + mtTime(mk.time), initial: mk.text, allowEmpty: true) { m.renameTimelineMark(mk.id, t) }
@@ -3224,6 +3263,7 @@ struct MClipView: View {
     @State private var orig: MClip?
     @State private var trimOrig: MClip?
     @State private var fineMode = 0          // 1 — slip (⌥ на теле клипа), 2 — slide (⌘ на теле клипа)
+    @State private var hoverMark: UUID?      // жёлтая закладка файла под мышью: рядом видна её надпись
     @State private var rollEdge = false      // ⌥ на краю: тянется стык с соседом
     @State private var trimMates: [MClip] = []
 
@@ -3360,8 +3400,23 @@ struct MClipView: View {
                         let fr0 = (mk.time - clip.inPoint) / (clip.outPoint - clip.inPoint)
                         let frac = clip.isRev ? 1 - fr0 : fr0
                         if frac >= 0 && frac <= 1 {
-                            Image(systemName: "bookmark.fill").font(.system(size: 11, weight: .medium)).foregroundColor(.yellow)
-                                .shadow(color: .black, radius: 1)
+                            HStack(spacing: 3) {
+                                Image(systemName: "bookmark.fill").font(.system(size: 11, weight: .medium)).foregroundColor(.yellow)
+                                    .shadow(color: .black, radius: 1)
+                                if hoverMark == mk.id {
+                                    Text(mk.text.isEmpty ? mtTime(mk.time) : mk.text)
+                                        .font(.system(size: 9, weight: .semibold)).foregroundColor(.black).lineLimit(1)
+                                        .padding(.horizontal, 4).padding(.vertical, 1)
+                                        .background(Capsule().fill(Color.yellow))
+                                        .shadow(color: .black.opacity(0.4), radius: 1)
+                                }
+                            }
+                                .fixedSize()
+                                .contentShape(Rectangle())
+                                .onHover { h in
+                                    if h { hoverMark = mk.id } else if hoverMark == mk.id { hoverMark = nil }
+                                }
+                                .zIndex(hoverMark == mk.id ? 1 : 0)
                                 .offset(x: CGFloat(frac) * w - 5)
                                 .help(mtTime(mk.time) + (mk.text.isEmpty ? "" : " — " + mk.text))
                                 .onTapGesture { m.playhead = clip.start + (clip.isRev ? (clip.outPoint - mk.time) : (mk.time - clip.inPoint)) / clip.speed }
@@ -3693,7 +3748,7 @@ struct MontageInspector: View {
                 }
                 if c.hasOwnSound {
                     row(T("Громкость")) {
-                        Slider(value: Binding(get: { k.vol ?? c.volume }, set: { v in m.editKey(c.id, k.id) { $0.vol = v < 0.03 ? 0 : v } }), in: 0...2)
+                        Slider(value: Binding(get: { min(1, k.vol ?? c.volume) }, set: { v in m.editKey(c.id, k.id) { $0.vol = v < 0.03 ? 0 : v } }), in: 0...1)     // до 100 %: больше движок просмотра не умеет
                         Text("\(Int((k.vol ?? c.volume) * 100))%").mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                         Color.clear.frame(width: 16, height: 1)
                     }
@@ -4678,7 +4733,7 @@ struct MontageInspector: View {
         }
         if isOpen("sound"), sel.allSatisfy({ ($0.kind == .video && $0.hasAudio) || $0.kind == .audio }) {
             row(T("Громкость")) {
-                Slider(value: Binding(get: { c.volume }, set: { v in bind(c, \.volume).wrappedValue = v < 0.03 ? 0 : v }), in: 0...2)
+                Slider(value: Binding(get: { min(1, c.volume) }, set: { v in bind(c, \.volume).wrappedValue = v < 0.03 ? 0 : v }), in: 0...1)     // до 100 %: больше движок просмотра не умеет
                 Text("\(Int(c.volume * 100))%").mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                 Color.clear.frame(width: 16, height: 1)
             }
@@ -4700,12 +4755,12 @@ struct MontageInspector: View {
                 Toggle(T("Нормализация"), isOn: Binding(get: { m.project.clips.first(where: { $0.id == c.id })?.normalize == true },
                                                          set: { v in m.editSelected { $0.normalize = v ? true : nil } }))
                     .toggleStyle(.checkbox)
-                    .help(T("Пик звука клипа поднимается (или опускается) до −1 дБ: тихая запись звучит нормально, громкая не хрипит"))
+                    .help(T("Если запись перегружена, пик звука клипа опускается до −1 дБ, чтобы громкое не хрипело. Тихий звук не поднимается"))
             }
             row(T("Усиление")) {
                 let gb = Binding<Double>(get: { (m.project.clips.first(where: { $0.id == c.id }) ?? c).gainDB ?? 0 },
                                          set: { v in m.editSelected { $0.gainDB = abs(v) < 0.25 ? nil : (v * 2).rounded() / 2 } })
-                Slider(value: gb, in: -12...24)
+                Slider(value: gb, in: -24...0)     // только приглушить: поднимать звук выше 100 % — не задача монтажа
                 Text((abs(gb.wrappedValue) < 0.25 ? "0" : String(format: "%+.1f", gb.wrappedValue)) + " " + T("дБ"))
                     .mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                 Button { gb.wrappedValue = 0 } label: { Image(systemName: "arrow.counterclockwise") }

@@ -52,7 +52,7 @@ private let aiNumProps: [AIProp] = [
     AIProp(name: "posX", lo: -1, hi: 1, note: "положение по горизонтали (картинка в картинке)") { m, v in m.posX = v },
     AIProp(name: "posY", lo: -1, hi: 1, note: "положение по вертикали (картинка в картинке)") { m, v in m.posY = v },
     AIProp(name: "angle", lo: -360, hi: 360, note: "поворот, градусы") { m, v in m.angle = v },
-    AIProp(name: "volume", lo: 0, hi: 4, note: "громкость, 1 — как есть") { m, v in m.volume = v },
+    AIProp(name: "volume", lo: 0, hi: 1, note: "громкость, 1 — как есть (максимум)") { m, v in m.volume = min(1, v) },
     AIProp(name: "pan", lo: -1, hi: 1, note: "панорама: минус влево, плюс вправо") { m, v in m.pan = v },
     AIProp(name: "eqLow", lo: -12, hi: 12, note: "низкие частоты, дБ") { m, v in m.eqLow = v },
     AIProp(name: "eqMid", lo: -12, hi: 12, note: "средние частоты, дБ") { m, v in m.eqMid = v },
@@ -82,7 +82,22 @@ extension MontageModel {
     // MARK: общие помощники
 
     /// Запрос к помощнику с ответом JSON; busy — подпись на табличке
-    func aiAsk(system: String, user: String, busy: String, maxTokens: Int = 4000, images: [Data] = [], onFail: (() -> Void)? = nil, done: @escaping ([String: Any]) -> Void) {
+    func aiAsk(system: String, user: String, busy: String, maxTokens: Int = 4000, images: [Data] = [], onFail: (() -> Void)? = nil,
+               bg: MBgTask? = nil, done: @escaping ([String: Any]) -> Void) {
+        if let task = bg {
+            // фоновое дело: табличку не трогаем, отмена — крестиком у дела
+            AIClient.chat(system: system, user: user, json: true, maxTokens: maxTokens, images: images) { [weak self] r in
+                guard let self = self else { return }
+                if task.cancelled { onFail?(); return }
+                switch r {
+                case .failure(let e): self.message = e.text; onFail?()
+                case .success(let s):
+                    guard let obj = AIClient.parseJSON(s) else { self.message = T("Не удалось разобрать ответ помощника"); onFail?(); return }
+                    done(obj)
+                }
+            }
+            return
+        }
         busyText = (AISel.stepPrefix ?? "") + busy; busyCancellable = true
         let tok = self.busyEpoch
         AIClient.chat(system: system, user: user, json: true, maxTokens: maxTokens, images: images) { [weak self] r in
@@ -270,8 +285,13 @@ extension MontageModel {
         if AIAssistant.needSetup() { return }
         guard let c = aiSpeechClip() else { return }
         guard aiLanguageDialog(T("Субтитры по смыслу"), info: T("Укажите язык речи в клипе."), button: T("Продолжить")) != nil else { return }
-        aiTranscribe(c) { [weak self] words in
-            guard let self = self, !words.isEmpty else { return }
+        // в фоне: распознавание и разбивка — ход и отмена слева внизу
+        guard !bgBusy(clip: c.id) else { message = T("Для этого клипа уже идёт работа — ход слева внизу"); return }
+        let task = startBg(Tf("Субтитры по смыслу: %@", c.name), clip: c.id)
+        task.detail = T("распознаю речь")
+        aiTranscribe(c, bg: task, done: { [weak self] words in
+            guard let self = self else { return }
+            guard !words.isEmpty else { self.finishBg(task); return }
             let size = 220
             let chunks = stride(from: 0, to: words.count, by: size).map { Array($0..<min($0 + size, words.count)) }
             var starts = Set<Int>([0])
@@ -281,9 +301,9 @@ extension MontageModel {
             Верни ТОЛЬКО JSON вида {"starts":[0,5,11]} — номера слов, с которых начинается каждая реплика, по возрастанию, первый номер обязательно входит.
             """
             func step(_ k: Int) {
+                if task.cancelled { self.finishBg(task); return }
                 if k >= chunks.count {
-                    self.busyText = nil
-                    self.busyProgress = nil
+                    self.finishBg(task)
                     let order = starts.sorted()
                     var cues: [MSubs.Cue] = []
                     for (j, s) in order.enumerated() {
@@ -302,17 +322,15 @@ extension MontageModel {
                     self.placeSubtitles(cues)
                     return
                 }
-                self.busyText = T("Разбиваю субтитры по смыслу…"); self.busyCancellable = true
-                self.busyProgress = Double(k) / Double(chunks.count)
+                task.detail = T("разбиваю по смыслу") + " · " + String(format: T("часть %d из %d"), k + 1, chunks.count)
+                task.progress = Double(k) / Double(chunks.count)
                 let user = chunks[k].map { "\($0):\(words[$0].text)" }.joined(separator: " ")
-                let tok = self.busyEpoch
                 AIClient.chat(system: system, user: user, json: true, maxTokens: 2000) { [weak self] r in
                     guard let self = self else { return }
-                    guard tok == self.busyEpoch else { return }
+                    if task.cancelled { self.finishBg(task); return }
                     switch r {
                     case .failure(let e):
-                        self.busyText = nil
-                        self.busyProgress = nil
+                        self.finishBg(task)
                         self.message = e.text
                     case .success(let s):
                         starts.insert(chunks[k].first ?? 0)
@@ -324,7 +342,7 @@ extension MontageModel {
                 }
             }
             step(0)
-        }
+        }, failed: { [weak self] in self?.finishBg(task) })
     }
 
     // MARK: 4. чистка речи
@@ -548,7 +566,7 @@ extension MontageModel {
         s += "{\"op\":\"split\",\"clip\":\"c1\",\"at\":12.0} — разрезать клип на двух в этот момент (секунды стола);\n"
         s += "{\"op\":\"dup\",\"clip\":\"c1\"} — дублировать клип;\n"
         s += "{\"op\":\"reverse\",\"clip\":\"c1\",\"on\":true} — играть клип задом наперёд;\n"
-        let tr = MTransition.allCases.filter { $0 != .none }.map { $0.rawValue + " (" + $0.title + ")" }.joined(separator: ", ")
+        let tr = MTransition.allCases.filter { $0 != .none && $0 != .liquid }.map { $0.rawValue + " (" + $0.title + ")" }.joined(separator: ", ")
         if has(["переход","transition","склей","стык"]) { s += "{\"op\":\"transition\",\"clip\":\"c1\",\"type\":\"dissolve\",\"dur\":0.8} — переход в начале клипа; type из списка: none (убрать), \(tr); dur — секунды, необязательно; чтобы поставить переходы на все клипы рабочего набора или на только что собранные операцией assemble, пиши \"clip\":\"all\" (id не нужен; у первого клипа перехода нет); type \"random\" — у каждого клипа свой;\n" }
         if has(["кен","бёрнс","бернс","burns","наезд","отъезд","панорам","зум","приближ","отдал","оживи","параллакс","анимир","движение фото"]) { s += "{\"op\":\"kenburns\",\"kind\":\"random\",\"amount\":0.12} — эффект Кена Бёрнса (наезд, отъезд, панорама; так же просят словами «зум», «приближение/отдаление», «оживи фото», «движение фото», «плавный наезд», «эффект параллакса», «анимируй фотографии») на все клипы с \"selected\":true, видео и картинки; kind: random (у каждого клипа свой), in (наезд), out (отъезд), right, left, up, down (панорама); amount необязателен; ставь одну такую операцию на всех, id клипов не нужны;\n" }
         if has(["коллаж","collage","сетк","рядом"]) { s += "{\"op\":\"collage\"} — коллаж: все клипы с \"selected\":true (два и больше) встают рядом в сетку и играют одновременно; одна операция на всех, id клипов не нужны;\n" }

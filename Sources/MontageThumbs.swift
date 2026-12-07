@@ -358,7 +358,15 @@ final class MontageThumbs: ObservableObject {
         do { try p.run() } catch { return nil }
         let data = out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
-        return data.isEmpty ? nil : data
+        if !data.isEmpty { return data }
+        // ffmpeg этот кодек не читает (например, AV1 из скачанного ролика) — кадр берёт декодер macOS
+        let g = AVAssetImageGenerator(asset: AVURLAsset(url: URL(fileURLWithPath: path)))
+        g.appliesPreferredTrackTransform = true
+        g.maximumSize = CGSize(width: 320, height: 80)
+        g.requestedTimeToleranceBefore = CMTime(seconds: 0.5, preferredTimescale: 600)
+        g.requestedTimeToleranceAfter = CMTime(seconds: 0.5, preferredTimescale: 600)
+        guard let cg = try? g.copyCGImage(at: CMTime(seconds: t, preferredTimescale: 600), actualTime: nil) else { return nil }
+        return NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.7])
     }
 
     // MARK: форма звука

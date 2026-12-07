@@ -521,7 +521,7 @@ final class VideoConverter: ObservableObject {
         if s.resizeInvalid { throw Failure(L("vid.resize.bad")) }
         let hevc = f.usesCodecChoice && s.codec == .hevc
         // перевод HDR в обычный цвет без «блёклости»
-        let toneMap = "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
+        let toneMap = "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:param=0.5:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
 
         // Видеофильтры: размер, чётные стороны, цвет
         var vf: [String] = []
