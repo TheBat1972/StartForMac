@@ -200,6 +200,23 @@ final class VideoConverter: ObservableObject {
     }
     @Published var codec: Codec { didSet { UserDefaults.standard.set(codec.rawValue, forKey: "vid.codec") } }
     @Published var quality: VideoQuality { didSet { UserDefaults.standard.set(quality.rawValue, forKey: "vid.quality") } }
+    /// Склеить все добавленные файлы в один (по порядку добавления); mergeCopy — без перекомпрессии, в контейнере первого файла
+    @Published var mergeAll: Bool { didSet { UserDefaults.standard.set(mergeAll, forKey: "vid.mergeAll") } }
+    @Published var mergeCopy: Bool { didSet { UserDefaults.standard.set(mergeCopy, forKey: "vid.mergeCopy") } }
+    /// Свой битрейт видео вместо трёх режимов качества (Мбит/с, можно с запятой или точкой)
+    @Published var customBitrate: Bool { didSet { UserDefaults.standard.set(customBitrate, forKey: "vid.customBitrate") } }
+    @Published var bitrateMbps: String { didSet { UserDefaults.standard.set(bitrateMbps, forKey: "vid.bitrateMbps") } }
+    /// Введённый битрейт в Мбит/с: число от 0,1 до 200
+    var bitrateValue: Double? {
+        let t = bitrateMbps.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+        guard let v = Double(t), v >= 0.1, v <= 200 else { return nil }
+        return v
+    }
+    /// Кбит/с для кодека; nil — битрейт не задан (работает выбранное качество). У GIF битрейта нет
+    var videoKbps: Int? {
+        guard customBitrate, format != .gif, let v = bitrateValue else { return nil }
+        return Int((v * 1000).rounded())
+    }
     /// Размер кадра: по умолчанию не меняем; если включено — вписываем в рамку «ширина × высота»
     @Published var size: VideoSize { didSet { UserDefaults.standard.set(size.rawValue, forKey: "vid.size") } }
     @Published var resizeW: String { didSet { UserDefaults.standard.set(resizeW, forKey: "vid.resizeW") } }
@@ -233,6 +250,10 @@ final class VideoConverter: ObservableObject {
         format = VideoFormat(rawValue: d.string(forKey: "vid.format") ?? "") ?? .mp4
         codec = Codec(rawValue: d.string(forKey: "vid.codec") ?? "") ?? .hevc
         quality = VideoQuality(rawValue: d.string(forKey: "vid.quality") ?? "") ?? .transparent
+        customBitrate = d.bool(forKey: "vid.customBitrate")
+        mergeAll = d.bool(forKey: "vid.mergeAll")
+        mergeCopy = d.object(forKey: "vid.mergeCopy") == nil ? true : d.bool(forKey: "vid.mergeCopy")
+        bitrateMbps = d.string(forKey: "vid.bitrateMbps") ?? "8"
         limit1080 = d.bool(forKey: "vid.limit1080")
         // прежний чекбокс «Не больше Full HD» стал пунктом «1080p»
         size = VideoSize(rawValue: d.string(forKey: "vid.size") ?? "") ?? (d.bool(forKey: "vid.limit1080") ? .p1080 : .original)
@@ -320,10 +341,11 @@ final class VideoConverter: ObservableObject {
     private func setProcess(_ p: Process?) { lock.lock(); process = p; lock.unlock() }
 
     private struct Settings { let format: VideoFormat; let codec: Codec; let quality: VideoQuality; let size: VideoSize; let box: (w: Int, h: Int)?; let resizeInvalid: Bool; let sound: SoundMode
-                          let audioFormat: AudioFormat; let audioKbps: Int }
+                          let audioFormat: AudioFormat; let audioKbps: Int; let videoKbps: Int? }
     private struct Plan { let args: [String]; let duration: Double? }
 
     private func next() {
+        if mergeAll { nextMerge(); return }      // склейка: все ожидающие файлы идут в один результат
         guard !stopRequested, let t = ToolsManager.shared.tools,
               let i = jobs.firstIndex(where: { $0.state == .waiting }) else {
             let finishedNormally = !stopRequested && convertedInRun > 0
@@ -346,7 +368,7 @@ final class VideoConverter: ObservableObject {
         currentTemp = temp
         let s = Settings(format: fmt, codec: codec, quality: quality, size: size, box: size == .custom ? resizeBox : nil,
                      resizeInvalid: size == .custom && resizeBox == nil, sound: sound,
-                     audioFormat: audioFormat, audioKbps: audioKbps)
+                     audioFormat: audioFormat, audioKbps: audioKbps, videoKbps: videoKbps)
         let id = job.id
 
         DispatchQueue.global(qos: .userInitiated).async {
@@ -549,7 +571,7 @@ final class VideoConverter: ObservableObject {
         }
 
         args += maps
-        args += VideoConverter.videoEncodeArgs(f, codec: s.codec, quality: s.quality)
+        args += VideoConverter.videoEncodeArgs(f, codec: s.codec, quality: s.quality, videoKbps: s.videoKbps)
         args += color
         if audio {
             args += VideoConverter.audioEncodeArgs(f, quality: s.quality)
@@ -560,5 +582,208 @@ final class VideoConverter: ObservableObject {
         if f == .mp4 || f == .mov { args += ["-movflags", "+faststart"] }
         args += ["-progress", "pipe:1", "-nostats", "-loglevel", "error", "-f", f.muxer, output.path]
         return Plan(args: args, duration: duration)
+    }
+}
+
+
+// MARK: - Склейка всех файлов
+
+extension VideoConverter {
+    /// Все ожидающие файлы склеиваются в один в порядке добавления. Без перекомпрессии (mergeCopy) — в контейнере первого файла
+    /// и с его параметрами, остальные настройки не применяются; иначе — перекодирование с выбранными настройками
+    func nextMerge() {
+        guard !stopRequested, let t = ToolsManager.shared.tools else { finishRun(); return }
+        let waiting = jobs.filter { $0.state == .waiting }
+        guard !waiting.isEmpty else { finishRun(); return }
+        guard waiting.count >= 2 else {
+            if let i = jobs.firstIndex(where: { $0.id == waiting[0].id }) { jobs[i].state = .failed(L("vid.merge.few")) }
+            finishRun(); return
+        }
+        let ids = waiting.map { $0.id }
+        for id in ids { if let i = jobs.firstIndex(where: { $0.id == id }) { jobs[i].state = .running(-1) } }
+        let inputs = waiting.map { $0.input }
+        let first = inputs[0]
+        let copy = mergeCopy
+        let fmt = format
+        let ext: String
+        if copy { let e = first.pathExtension.lowercased(); ext = e.isEmpty ? "mp4" : e }
+        else { ext = (fmt.hasAudio && sound == .only) ? audioFormat.ext : fmt.ext }
+        let dir = outputDir ?? defaultOutputDir(for: first)
+        let output = Self.mergedURL(first, in: dir, ext: ext)
+        let temp = dir.appendingPathComponent("." + output.deletingPathExtension().lastPathComponent + ".partial." + ext)
+        try? FileManager.default.removeItem(at: temp)
+        currentTemp = temp
+        let s = Settings(format: fmt, codec: codec, quality: quality, size: size, box: size == .custom ? resizeBox : nil,
+                         resizeInvalid: size == .custom && resizeBox == nil, sound: sound,
+                         audioFormat: audioFormat, audioKbps: audioKbps, videoKbps: videoKbps)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let infos = inputs.map { MediaInfo.probe(t, $0) }
+            var list: URL?
+            let plan: Plan
+            do {
+                if copy {
+                    let r = try Self.makeCopyMergePlan(inputs: inputs, infos: infos, output: temp)
+                    plan = r.plan; list = r.list
+                } else {
+                    plan = try Self.makeEncodeMergePlan(t, inputs: inputs, infos: infos, output: temp, s: s)
+                }
+            } catch {
+                let msg = error.localizedDescription
+                DispatchQueue.main.async { self.completeMerge(ids, temp: temp, output: output, status: -1, error: msg) }
+                return
+            }
+            if self.stopRequested {
+                if let l = list { try? FileManager.default.removeItem(at: l) }
+                DispatchQueue.main.async { self.completeMerge(ids, temp: temp, output: output, status: 0, error: nil) }
+                return
+            }
+            let r = FFmpegRunner.run(t.ffmpeg, args: plan.args, duration: plan.duration,
+                                     register: { self.setProcess($0) },
+                                     progress: { v in DispatchQueue.main.async { self.setMergeProgress(ids, v) } })
+            if let l = list { try? FileManager.default.removeItem(at: l) }
+            DispatchQueue.main.async { self.completeMerge(ids, temp: temp, output: output, status: r.status, error: r.error) }
+        }
+    }
+
+    private func setMergeProgress(_ ids: [UUID], _ v: Double) {
+        for id in ids { if let i = jobs.firstIndex(where: { $0.id == id }), jobs[i].state.isRunning { jobs[i].state = .running(v) } }
+    }
+
+    private func completeMerge(_ ids: [UUID], temp: URL, output: URL, status: Int32, error: String?) {
+        setProcess(nil)
+        currentTemp = nil
+        let fm = FileManager.default
+        var state: JobState
+        if stopRequested {
+            try? fm.removeItem(at: temp)
+            state = .cancelled
+        } else if status != 0 {
+            try? fm.removeItem(at: temp)
+            state = .failed(error ?? LF("vid.ffmpegError", String(status)))
+        } else {
+            do {
+                try fm.moveItem(at: temp, to: output)
+                state = .done(output: output, size: fileSize(output))
+                convertedInRun += 1
+            } catch {
+                try? fm.removeItem(at: temp)
+                state = .failed(error.localizedDescription)
+            }
+        }
+        if case .done = state {
+            // результат один: он показан в строке первого файла, остальные склеенные строки убираются
+            if let i = jobs.firstIndex(where: { $0.id == ids[0] }) { jobs[i].state = state }
+            let rest = Set(ids.dropFirst())
+            jobs.removeAll { rest.contains($0.id) }
+        } else {
+            for id in ids { if let i = jobs.firstIndex(where: { $0.id == id }) { jobs[i].state = state } }
+        }
+        finishRun()
+    }
+
+    private func finishRun() {
+        let finishedNormally = !stopRequested && convertedInRun > 0
+        isRunning = false
+        currentTemp = nil
+        if finishedNormally {
+            NSSound(named: NSSound.Name("Glass"))?.play()
+            NSApp.requestUserAttention(.informationalRequest)
+        }
+    }
+
+    /// «имя первого файла (склеено).ext», а если занято — с номером
+    private static func mergedURL(_ first: URL, in dir: URL, ext: String) -> URL {
+        let base = first.deletingPathExtension().lastPathComponent + " (" + L("vid.merge.suffix") + ")"
+        let fm = FileManager.default
+        var candidate = dir.appendingPathComponent(base + "." + ext)
+        var n = 2
+        while fm.fileExists(atPath: candidate.path) {
+            candidate = dir.appendingPathComponent("\(base) \(n).\(ext)")
+            n += 1
+        }
+        return candidate
+    }
+
+    /// Без перекомпрессии: поток копируется как есть, файлы должны совпадать по кодеку, размеру кадра и наличию звука
+    private static func makeCopyMergePlan(inputs: [URL], infos: [MediaInfo], output: URL) throws -> (plan: Plan, list: URL) {
+        let a = infos[0]
+        for x in infos.dropFirst() where x.codec != a.codec || x.width != a.width || x.height != a.height || x.hasAudio != a.hasAudio {
+            throw Failure(L("vid.merge.mismatch"))
+        }
+        let total = infos.compactMap { $0.duration }.reduce(0, +)
+        let list = FileManager.default.temporaryDirectory.appendingPathComponent("merge-\(UUID().uuidString).txt")
+        let text = inputs.map { "file '" + $0.path.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: "\n") + "\n"
+        try text.write(to: list, atomically: true, encoding: .utf8)
+        var args = ["-hide_banner", "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i", list.path,
+                    "-map", "0:v?", "-map", "0:a?", "-c", "copy", "-map_metadata", "0", "-map_chapters", "-1",
+                    "-avoid_negative_ts", "make_zero"]
+        let ext = output.pathExtension.lowercased()
+        if ext == "mp4" || ext == "mov" || ext == "m4v" { args += ["-movflags", "+faststart"] }
+        args += ["-progress", "pipe:1", "-nostats", "-loglevel", "error", output.path]
+        return (Plan(args: args, duration: total > 0 ? total : nil), list)
+    }
+
+    /// С перекодированием: все файлы приводятся к кадру первого (с учётом выбранного размера) и кодируются выбранными настройками
+    private static func makeEncodeMergePlan(_ t: FFTools, inputs: [URL], infos: [MediaInfo], output: URL, s: Settings) throws -> Plan {
+        let f = s.format
+        if f == .gif { throw Failure(L("vid.merge.gif")) }
+        let total = infos.compactMap { $0.duration }.reduce(0, +)
+        let n = inputs.count
+        let allAudio = infos.allSatisfy { $0.hasAudio }
+        var args = ["-hide_banner", "-nostdin", "-y"]
+        for u in inputs { args += ["-i", u.path] }
+        if f.hasAudio && s.sound == .only {
+            let af = s.audioFormat
+            guard t.has(encoder: af.encoder) else { throw Failure(LF("common.noEncoder", af.encoder)) }
+            guard allAudio else { throw Failure(L("aud.noAudio")) }
+            var parts: [String] = []
+            var pads = ""
+            for i in 0..<n { parts.append("[\(i):a:0]aresample=48000[a\(i)]"); pads += "[a\(i)]" }
+            parts.append("\(pads)concat=n=\(n):v=0:a=1[ac]")
+            args += ["-filter_complex", parts.joined(separator: ";"), "-vn", "-map", "[ac]", "-map_metadata", "0"]
+            args += af.encodeArgs(kbps: s.audioKbps)
+            args += ["-progress", "pipe:1", "-nostats", "-loglevel", "error", "-f", af.muxer, output.path]
+            return Plan(args: args, duration: total > 0 ? total : nil)
+        }
+        let videoEncoder: String
+        switch f {
+        case .webm: videoEncoder = "libvpx-vp9"
+        case .avi: videoEncoder = "mpeg4"
+        default: videoEncoder = s.codec == .hevc ? "libx265" : "libx264"
+        }
+        guard t.has(encoder: videoEncoder) else { throw Failure(LF("common.noEncoder", videoEncoder)) }
+        if s.resizeInvalid { throw Failure(L("vid.resize.bad")) }
+        let audio = f.hasAudio && allAudio && s.sound == .both
+        if audio && f == .webm { guard t.has(encoder: "libopus") else { throw Failure(LF("common.noEncoder", "libopus")) } }
+        if audio && f == .avi { guard t.has(encoder: "libmp3lame") else { throw Failure(LF("common.noEncoder", "libmp3lame")) } }
+        // кадр результата — кадр первого файла (с учётом поворота), уменьшенный по выбранному размеру, стороны чётные
+        var w0 = infos[0].width ?? 1920, h0 = infos[0].height ?? 1080
+        if Int(abs(infos[0].rotation).rounded()) % 180 == 90 { swap(&w0, &h0) }
+        var k = 1.0
+        if let b = s.box { k = min(1, Double(b.w) / Double(w0), Double(b.h) / Double(h0)) }
+        else if let side = s.size.side { k = min(1, Double(side) / Double(max(1, min(w0, h0)))) }
+        let W = max(2, Int(Double(w0) * k) / 2 * 2), H = max(2, Int(Double(h0) * k) / 2 * 2)
+        // частота кадров результата — первого файла: без неё у файлов с разной частотой кадров кодек AVI не открывается
+        var fps = 30.0
+        let rate = capture(t.ffprobe, ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate",
+                                       "-of", "default=nw=1:nk=1", inputs[0].path]).text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rp = rate.split(separator: "/").compactMap { Double($0) }
+        if rp.count == 2, rp[1] > 0, rp[0] / rp[1] >= 1, rp[0] / rp[1] <= 120 { fps = rp[0] / rp[1] }
+        else if rp.count == 1, rp[0] >= 1, rp[0] <= 120 { fps = rp[0] }
+        var parts: [String] = []
+        var cat = ""
+        for i in 0..<n {
+            parts.append("[\(i):v:0]scale=\(W):\(H):force_original_aspect_ratio=decrease:flags=lanczos,pad=\(W):\(H):(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[v\(i)]")
+            cat += "[v\(i)]"
+            if audio { parts.append("[\(i):a:0]aresample=48000,aformat=channel_layouts=stereo[a\(i)]"); cat += "[a\(i)]" }
+        }
+        parts.append("\(cat)concat=n=\(n):v=1:a=\(audio ? 1 : 0)[vo]" + (audio ? "[ao]" : ""))
+        args += ["-filter_complex", parts.joined(separator: ";"), "-map", "[vo]"] + (audio ? ["-map", "[ao]"] : [])
+        args += VideoConverter.videoEncodeArgs(f, codec: s.codec, quality: s.quality, videoKbps: s.videoKbps)
+        if audio { args += VideoConverter.audioEncodeArgs(f, quality: s.quality) } else { args += ["-an"] }
+        args += ["-r", String(format: "%.3f", fps), "-map_metadata", "0", "-map_chapters", "-1"]
+        if f == .mp4 || f == .mov { args += ["-movflags", "+faststart"] }
+        args += ["-progress", "pipe:1", "-nostats", "-loglevel", "error", "-f", f.muxer, output.path]
+        return Plan(args: args, duration: total > 0 ? total : nil)
     }
 }

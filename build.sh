@@ -76,7 +76,13 @@ cp "$STAGE/Contents/MacOS/StartForMac" "$MAPP/Contents/MacOS/Montage"
 cp Montage/Info.plist "$MAPP/Contents/Info.plist"
 VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Info.plist)
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VER" -c "Set :CFBundleVersion $VER" "$MAPP/Contents/Info.plist"
-iconutil -c icns "$TMP/MontageIcon.iconset" -o "$MAPP/Contents/Resources/MontageIcon.icns"
+# значок — готовая картинка Montage/MontageIcon.png (1024×1024, с прозрачными углами)
+MSET="$TMP/MontagePNG.iconset"; rm -rf "$MSET"; mkdir -p "$MSET"
+for S in 16 32 128 256 512; do
+  sips -z $S $S Montage/MontageIcon.png --out "$MSET/icon_${S}x${S}.png" >/dev/null
+  sips -z $((S*2)) $((S*2)) Montage/MontageIcon.png --out "$MSET/icon_${S}x${S}@2x.png" >/dev/null
+done
+iconutil -c icns "$MSET" -o "$MAPP/Contents/Resources/MontageIcon.icns"
 for L in ru en; do mkdir -p "$MAPP/Contents/Resources/$L.lproj"; cp "Montage/$L.lproj/InfoPlist.strings" "$MAPP/Contents/Resources/$L.lproj/"; done
 if [ -n "$SIGN_ID" ]; then
   codesign --force --options runtime --timestamp --entitlements Start.entitlements --sign "$SIGN_ID" "$MAPP"
@@ -90,12 +96,38 @@ mkdir -p "$DAPP/Contents/MacOS" "$DAPP/Contents/Resources"
 cp "$STAGE/Contents/MacOS/StartForMac" "$DAPP/Contents/MacOS/Drawing"
 cp Drawing/Info.plist "$DAPP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VER" -c "Set :CFBundleVersion $VER" "$DAPP/Contents/Info.plist"
-iconutil -c icns "$TMP/DrawingIcon.iconset" -o "$DAPP/Contents/Resources/DrawingIcon.icns"
+# значок — готовая картинка Drawing/DrawingIcon.png (1024×1024, с прозрачными углами)
+DSET="$TMP/DrawingPNG.iconset"; rm -rf "$DSET"; mkdir -p "$DSET"
+for S in 16 32 128 256 512; do
+  sips -z $S $S Drawing/DrawingIcon.png --out "$DSET/icon_${S}x${S}.png" >/dev/null
+  sips -z $((S*2)) $((S*2)) Drawing/DrawingIcon.png --out "$DSET/icon_${S}x${S}@2x.png" >/dev/null
+done
+iconutil -c icns "$DSET" -o "$DAPP/Contents/Resources/DrawingIcon.icns"
 for L in ru en; do mkdir -p "$DAPP/Contents/Resources/$L.lproj"; cp "Drawing/$L.lproj/InfoPlist.strings" "$DAPP/Contents/Resources/$L.lproj/"; done
 if [ -n "$SIGN_ID" ]; then
   codesign --force --options runtime --timestamp --entitlements Start.entitlements --sign "$SIGN_ID" "$DAPP"
 else
   codesign --force --entitlements Start.entitlements --sign - "$DAPP"
+fi
+
+# Вложенное приложение «Загрузка и конвертация»: так же, как «Монтаж» и «Рисунок»
+CAPP="$STAGE/Contents/Applications/Convert.app"
+mkdir -p "$CAPP/Contents/MacOS" "$CAPP/Contents/Resources"
+cp "$STAGE/Contents/MacOS/StartForMac" "$CAPP/Contents/MacOS/Convert"
+cp Convert/Info.plist "$CAPP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VER" -c "Set :CFBundleVersion $VER" "$CAPP/Contents/Info.plist"
+# значок — готовая картинка Convert/ConvertIcon.png (1024×1024, с прозрачными углами)
+CSET="$TMP/ConvertPNG.iconset"; rm -rf "$CSET"; mkdir -p "$CSET"
+for S in 16 32 128 256 512; do
+  sips -z $S $S Convert/ConvertIcon.png --out "$CSET/icon_${S}x${S}.png" >/dev/null
+  sips -z $((S*2)) $((S*2)) Convert/ConvertIcon.png --out "$CSET/icon_${S}x${S}@2x.png" >/dev/null
+done
+iconutil -c icns "$CSET" -o "$CAPP/Contents/Resources/ConvertIcon.icns"
+for L in ru en; do mkdir -p "$CAPP/Contents/Resources/$L.lproj"; cp "Convert/$L.lproj/InfoPlist.strings" "$CAPP/Contents/Resources/$L.lproj/"; done
+if [ -n "$SIGN_ID" ]; then
+  codesign --force --options runtime --timestamp --entitlements Start.entitlements --sign "$SIGN_ID" "$CAPP"
+else
+  codesign --force --entitlements Start.entitlements --sign - "$CAPP"
 fi
 
 if [ -n "$SIGN_ID" ]; then

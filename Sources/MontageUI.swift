@@ -17,6 +17,8 @@ func mfKey(_ s: String) -> String {
     let m = MontageModel.shared
     // то же при сборке просмотра, вывода и других долгих операциях: прогресс тоже перерисовывает панели
     let volatile = m.isPlaying || m.prepBusy || m.rendering != nil || m.exporting != nil || m.busyProgress != nil || m.restarting || m.waitingNext || m.compoundBusy
+        // пресборка идёт, пока не собраны все куски: между кусками «занято» на миг гаснет, и меню пересобиралось (закрывалось и открывалось)
+        || (m.prepTotal > 0 && m.prepDone < m.prepTotal) || m.busyText != nil
     return volatile ? "\(s)#\(m.menuRev)" : UUID().uuidString
 }
 
@@ -219,6 +221,7 @@ final class MontageWindowController: NSObject, NSWindowDelegate {
             if e.keyCode == 1 { MontageIO.save(m, asNew: shift); return true }  // ⌘S, ⇧⌘S
             if e.keyCode == 31 { MontageIO.open(m); return true }                // ⌘O
             let alt = e.modifierFlags.contains(.option)
+            if e.keyCode == 0 && e.modifierFlags.contains(.control) && !shift && !alt { m.selectTrack(); return true }   // ⌃⌘A — выделить всю дорожку
             if e.keyCode == 0 && !shift && !alt { m.selectAllClips(); return true }    // ⌘A — выделить весь монтаж
             if e.keyCode == 0 && shift { m.selectRight(allTracks: alt); return true }  // ⇧⌘A — дорожка правее; ⌥⇧⌘A — весь монтаж правее
             if e.keyCode == 8 {                                                  // ⌘C; ⇧⌘C — дорожка правее; ⌥⇧⌘C — весь монтаж правее; ⌥⌘C — свойства
@@ -365,7 +368,7 @@ struct MontageRootView: View {
     }
 }
 
-/// Табличка без кнопок: закрывает окно, пока идёт долгая операция, и сама исчезает, когда она кончилась
+/// Табличка: закрывает окно, пока идёт долгая операция, и сама исчезает, когда она кончилась
 struct MontageBusyOverlay: View {
     @ObservedObject var m: MontageModel
     var body: some View {
@@ -379,6 +382,10 @@ struct MontageBusyOverlay: View {
                         Text("\(Int((p * 100).rounded()))%").mNum(10.5).foregroundColor(.secondary)
                     } else {
                         ProgressView().progressViewStyle(.linear).frame(width: 260)
+                    }
+                    if m.busyCancellable {
+                        Button(T("Отмена")) { m.cancelBusy() }
+                            .buttonStyle(MButtonStyle()).keyboardShortcut(.cancelAction)
                     }
                 }
                 .padding(.horizontal, 30).padding(.vertical, 22)
@@ -456,6 +463,8 @@ struct MontageTimelineZone: View {
                     MFrozenMenu(key: mfKey("L432")) {
                         Button(T("Выделить всё") + "\t⌘A") { m.selectAllClips() }
                             .help(T("Выделить все клипы монтажа на всех дорожках, кроме закрытых замком."))
+                        Button(T("Выделить всю дорожку") + "\t⌃⌘A") { m.selectTrack() }
+                            .help(T("Выделить все клипы дорожки выбранного клипа (или дорожки, выбранной щелчком), целиком и вместе со связанными."))
                         Button(T("Копировать")) { m.copySelection() }.disabled(m.selection == nil)
                         Divider()
                         Button(T("Выделить дорожку правее") + "\t⇧⌘A") { m.selectRight(allTracks: false) }
@@ -838,6 +847,99 @@ struct MontageProjectBar: View {
             }
             .menuStyle(.borderlessButton).fixedSize().mMenuIcon("folder", .purple)
             .help(T("Открыть и сохранить проект, размер кадра, частота кадров, вывод в файл"))
+            HStack(spacing: 5) {
+            MFrozenMenu(key: mfKey("L_ai")) {
+                Button(T("Команда монтажёру…")) { m.aiCommand() }
+                    .help(T("Опишите словами, что сделать со столом: помощник составит список действий, и вы подтвердите его"))
+                Button(T("Разобрать библиотеку")) { m.aiAnalyseLibrary() }.disabled(!AICfg.canSee || m.project.media.isEmpty)
+                    .help(T("Разберёт библиотеку: каталог материала, закладки «кто и где» у видео, затем отчёт о сделанном; разобранное пропускается, «Отмена» в любой момент"))
+                Button(T("Каталог материала…")) { MontageCatalogController.shared.show() }.disabled(!AICfg.canSee)
+                    .help(T("Помощник разбирает все ролики, фото и звук библиотеки; нужна сеть, которая читает картинки: в сети или локальная"))
+                Divider()
+                Menu(T("Сценарии")) {
+                    Button(T("Слайд-шоу из фото библиотеки")) { m.aiSlideshow() }
+                        .help(T("Все фото библиотеки подряд, случайные переходы, наезды и панорамы, затемнение в конце и подходящая музыка (если звук разобран в каталоге)"))
+                    Button(T("Вертикальное видео 9:16")) { m.aiVerticalScenario() }
+                        .help(T("Кадр 9:16, который следит за главным объектом, переходы и субтитры из речи; клипы — выбранные или все видео стола"))
+                }
+                Menu(T("Субтитры")) {
+                    Button(T("Субтитры из речи клипа")) { m.aiSubtitlesFromSpeech() }.disabled(m.selection == nil)
+                        .help(T("Речь выбранного клипа распознаётся и ложится на стол субтитрами"))
+                    Button(T("Субтитры на другом языке…")) { m.aiSubtitlesInLanguage() }.disabled(m.selection == nil)
+                        .help(T("Укажите язык речи и язык субтитров: помощник распознает речь выбранного клипа, переведёт и разобьёт по смыслу, субтитры сразу лягут на стол"))
+                    Button(T("Исправить текст субтитров")) { m.aiFixSubtitles() }
+                        .help(T("Помощник исправит орфографию, пунктуацию и ошибки распознавания в субтитрах на столе"))
+                    Button(T("Перевести субтитры…")) { m.aiTranslateSubtitles() }
+                        .help(T("Помощник переведёт субтитры на столе на другой язык"))
+                    Button(T("Разбить субтитры по смыслу")) { m.aiResplitSubtitles() }
+                        .help(T("Речь выбранного клипа заново делится на реплики по смыслу: не рвутся предлоги и устойчивые сочетания"))
+                }
+                Menu(T("Речь и поиск")) {
+                    Button(T("Найти лучшие моменты…")) { m.aiHighlights() }.disabled(m.selection == nil)
+                        .help(T("Помощник прочитает расшифровку речи выбранного клипа и отметит самые яркие и важные моменты"))
+                    Button(T("Найти по смыслу…")) { m.aiSearch() }.disabled(m.selection == nil)
+                        .help(T("Опишите словами, что искать в речи клипа: помощник отметит места по смыслу"))
+                    Button(T("Почистить речь…")) { m.aiCleanSpeech() }.disabled(m.selection == nil)
+                        .help(T("Запинки, слова-паразиты и повторы фраз: помощник покажет список, вырежется только после подтверждения"))
+                }
+                Menu(T("Для публикации")) {
+                    Button(T("Главы и описание…")) { m.aiChapters() }.disabled(m.selection == nil)
+                        .help(T("Заголовок, описание, теги и главы с тайм-кодами по речи клипа; главы можно поставить закладками"))
+                    Button(T("Пересказ")) { m.aiSummary() }.disabled(m.selection == nil)
+                        .help(T("Краткий пересказ речи клипа и главные мысли"))
+                }
+                Menu(T("Разметка")) {
+                    Button(T("Разметить кадры: кто и где…")) { m.aiLabelFile() }.disabled(m.selection == nil || !AICfg.canSee)
+                        .help(AICfg.canSee ? T("Помощник посмотрит кадры выбранных видеоклипов и поставит закладки файла: кто или что и где находится. Работает и с моделью в сети, и с локальной.")
+                                           : AICfg.cannotSeeHint)
+                    Divider()
+                    Button(T("Найти по описанию…")) { m.aiFindByDescription() }
+                        .help(T("Поиск по закладкам файлов библиотеки: «человек в красной куртке», «кадры с морем». Найденное можно положить на стол или отметить закладками."))
+                    Button(T("Подобрать перебивки…")) { m.aiBroll() }.disabled(m.selection == nil)
+                        .help(T("Для речи выбранного клипа помощник предложит, какие кадры других файлов положить поверх (по закладкам файлов)"))
+                    Button(T("Выбрать лучший дубль…")) { m.aiPickTake() }.disabled(m.selectedClips.count < 2)
+                        .help(T("Выберите несколько дублей одной сцены: помощник сравнит речь и кадры и предложит оставить лучший"))
+                    Divider()
+                    Button(T("Сводка по проекту…")) { m.aiProjectSummary() }
+                        .help(T("О чём проект, из каких частей он состоит и чего не хватает"))
+                }
+                Menu(T("Видео обработка")) {
+                    Button(T("Размыть лица")) { m.aiQuick("hide", ["what": "faces", "mode": "blur"]) }.disabled(m.project.clips.isEmpty)
+                        .help(T("Помощник найдёт лица на выбранных клипах (а без выбора — на всём столе) и поставит слои размытия, которые следуют за лицом"))
+                    Button(T("Размыть номера машин")) { m.aiQuick("hide", ["what": "plates", "mode": "blur"]) }.disabled(m.project.clips.isEmpty)
+                        .help(T("Помощник найдёт автомобильные номера и поставит слои размытия, которые следуют за номером; мелкие и смазанные номера могут быть пропущены"))
+                    Button(T("Закрыть лица мозаикой")) { m.aiQuick("hide", ["what": "faces", "mode": "mosaic"]) }.disabled(m.project.clips.isEmpty)
+                    Button(T("Закрыть номера мозаикой")) { m.aiQuick("hide", ["what": "plates", "mode": "mosaic"]) }.disabled(m.project.clips.isEmpty)
+                    Divider()
+                    Button(T("Подобрать фото к ролику…")) { m.aiPhotosMenu() }.disabled(m.selected?.kind != .video || !m.project.media.contains { $0.isImage })
+                        .help(T("Выберите ролик на столе: помощник подберёт к нему фото из библиотеки и положит их поверх на свободную дорожку, поровну по времени ролика"))
+                    Button(T("Коллаж из выбранных")) { m.aiQuick("collage") }.disabled(m.selectedIDs.count < 2)
+                        .help(T("Выбранные клипы встают рядом в сетку и играют одновременно"))
+                    Button(T("Выровнять картинку между клипами")) { m.aiQuick("matchlook") }.disabled(m.project.clips.count < 2)
+                        .help(T("Яркость, цвет и теплота клипов подгоняются под среднее"))
+                    Divider()
+                    Menu(T("Перекадрировать")) {
+                        Button(T("Вертикальное 9:16")) { m.aiQuick("reframe", ["format": "vertical"]) }
+                        Button(T("Квадрат 1:1")) { m.aiQuick("reframe", ["format": "square"]) }
+                        Button(T("Горизонтальное 16:9")) { m.aiQuick("reframe", ["format": "horizontal"]) }
+                    }.disabled(m.project.clips.isEmpty)
+                }
+                Menu(T("Оформление")) {
+                    Button(T("Титры по настроению клипов…")) { m.aiMoodTitles() }.disabled(m.selection == nil || !AICfg.canSee)
+                        .help(AICfg.canSee ? T("Выберите один или несколько клипов: помощник посмотрит их кадры и подберёт к каждому шаблон художественного титра и текст")
+                                           : AICfg.cannotSeeHint)
+                    Button(T("Подобрать музыку по настроению…")) { m.aiPickMusic() }.disabled(m.aiMusicState().total == 0)
+                        .help(T("Помощник выберет из звуковых файлов библиотеки те, что подходят по настроению; нужно, чтобы звук был разобран в каталоге материала"))
+                }
+                Button(T("Проверить проект")) { m.aiReview() }
+                    .help(T("Пустые места, сломанные переходы, потерянные файлы, тихий звук; если помощник видит картинки, он ещё смотрит выборку кадров (тёмные и размытые кадры, лишние предметы); замечания можно отметить закладками и попросить совет"))
+                Divider()
+                Button(T("Настройки помощника…")) { AIAssistant.showSettings() }
+            } label: { Text(T("Помощник ИИ")) }
+                .menuStyle(.borderlessButton).fixedSize().mMenuIcon("sparkles", .blue)
+                .help(T("Команды словами, лучшие моменты по расшифровке речи, субтитры из речи, исправление и перевод субтитров"))
+                AILamp()
+            }
             Spacer(minLength: 0)
             Text("\(m.project.width)×\(m.project.height) · \(m.project.fps) " + T("кадр/с"))
                 .font(.caption).foregroundColor(.secondary).lineLimit(1)
@@ -2787,6 +2889,8 @@ struct MontageTimeline: View {
                                 .onTapGesture { m.selection = nil; m.activeTrack = t }
                                 .help(T("Щелчок выбирает дорожку: туда пойдёт вставка"))
                                 .contextMenu {
+                                    Button(T("Выделить всю дорожку") + "\t⌃⌘A") { m.selectTrack(t) }
+                                    Divider()
                                     Button(m.trackLocked(t) ? T("Снять замок с дорожки") : T("Закрыть дорожку замком")) { m.toggleTrackLock(t) }
                                     Divider()
                                     Button(T("Звук дорожки: играет")) { m.setTrackSound(t, 0) }
@@ -2844,6 +2948,7 @@ struct MontageTimeline: View {
                 return nil
             }
         }
+        .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in if m.sourcePath != nil { m.closeSource() } })      // любой щелчок по столу (линейка, названия дорожек) возвращает показ и фокус на монтаж
         .onDisappear { ticker.stop(); if let t = wheelMonitor.token { NSEvent.removeMonitor(t); wheelMonitor.token = nil } }
         .onChange(of: followMarker) { on in if on { centerOn(m.playhead) } }      // включили слежение: сразу ставим маркер на середину
         .onAppear {
@@ -2909,7 +3014,7 @@ struct MontageTimeline: View {
                 .scaleEffect(markDrag?.id == mk.id ? 1.25 : 1, anchor: .bottomLeading)
                 .contentShape(Rectangle())
                 .offset(x: CGFloat(mk.time * m.pps) - 5, y: 1 + CGFloat(lane) * 14)
-                .help(mtTime(mk.time) + (mk.text.isEmpty ? "" : " — " + mk.text) + "\n" + T("Зажмите и тяните, чтобы перенести"))
+                .help(mtTime(mk.time) + (mk.text.isEmpty ? "" : " — " + mk.text) + "\n" + T("Щелчок — поставить маркер сюда, двойной — играть, зажать и тянуть — перенести"))
                 .zIndex(openMark == mk.id || markDrag?.id == mk.id ? 1 : 0)
                 // зажали и потянули — закладка переносится (с прилипанием к краям клипов); одна отмена возвращает её на место
                 .gesture(LongPressGesture(minimumDuration: 0.35)
@@ -2922,7 +3027,9 @@ struct MontageTimeline: View {
                         m.updateTimelineMark(mk.id, time: m.snapped(t, excluding: nil))
                     }
                     .onEnded { _ in markDrag = nil })
-                .onTapGesture {
+                // двойной щелчок по закладке — играть с неё (как двойной щелчок по линейке)
+                .simultaneousGesture(TapGesture(count: 2).onEnded { m.playhead = mk.time; m.playFromMarker() })
+                .simultaneousGesture(TapGesture().onEnded {
                     m.playhead = mk.time
                     if !m.timelineLabelsOn {
                         openMark = mk.id
@@ -2930,7 +3037,7 @@ struct MontageTimeline: View {
                         let tok = openToken
                         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if openToken == tok { openMark = nil } }   // у каждой открытой надписи свои 2 секунды
                     }
-                }
+                })
                 .contextMenu {
                     Button(T("Переименовать")) {
                         if let t = askMontageName(T("Закладка на") + " " + mtTime(mk.time), initial: mk.text, allowEmpty: true) { m.renameTimelineMark(mk.id, t) }
@@ -5124,11 +5231,18 @@ struct MontageExportSheet: View {
             }
             .disabled(m.exporting != nil)
             Divider()
+            if m.exporting == nil, let est = m.exportEstimate(s, hardware: hardwareAvailable) {
+                Text(T("Прогноз:") + " " + est).font(.caption).foregroundColor(.secondary)
+                    .help(T("Грубая оценка размера по настройкам вывода: он зависит от картинки. Во время вывода прогноз уточняется и показывается оставшееся время."))
+            }
             if let p = m.exporting {
                 HStack {
                     ProgressView(value: p).frame(maxWidth: .infinity)
                     Text("\(Int(p * 100))%").monospacedDigit()
                     Button(T("Остановить")) { m.cancelWork() }
+                }
+                if let info = m.exportInfo {
+                    Text(info).font(.callout).monospacedDigit()
                 }
             } else if let r = m.exportResult {
                 HStack {

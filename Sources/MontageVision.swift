@@ -68,19 +68,20 @@ enum MVision {
 /// Умное вписывание: кадр проекта меняется (например, на вертикальный), а клипы заполняют его целиком, держа в кадре главного человека или предмет
 extension MontageModel {
     /// Клипы, которые вписываются: на весь кадр, без своей рамки, масштаба и движения (наложения и анимированные клипы свои)
-    private func conformable(_ c: MClip) -> Bool {
+    func conformable(_ c: MClip) -> Bool {
         (c.kind == .video || c.kind == .image) && c.box == nil && c.scale >= 0.999 && (c.keys ?? []).isEmpty && c.adj != true && c.hide == nil
     }
 
-    func smartConform(size: (Int, Int)?) {
-        guard busyText == nil, let tools = ToolsManager.shared.tools else { return }
-        let targets = project.clips.filter { conformable($0) }
-        guard !targets.isEmpty else { message = T("Нет клипов на весь кадр, которые можно вписать"); return }
-        if targets.contains(where: { isLocked($0) }) { warnLocked(); return }
+    /// only — вписать только эти клипы (сценарии); finished — вызвать по окончании (true, если что-то вписано)
+    func smartConform(size: (Int, Int)?, only: Set<UUID>? = nil, finished: ((Bool) -> Void)? = nil) {
+        guard busyText == nil || finished != nil, let tools = ToolsManager.shared.tools else { finished?(false); return }
+        let targets = project.clips.filter { conformable($0) && (only?.contains($0.id) ?? true) }
+        guard !targets.isEmpty else { message = T("Нет клипов на весь кадр, которые можно вписать"); finished?(false); return }
+        if targets.contains(where: { isLocked($0) }) { warnLocked(); finished?(false); return }
         let W = Double(size?.0 ?? project.width), H = Double(size?.1 ?? project.height)
         let dir = Self.projectDir.appendingPathComponent("conform-" + String(UUID().uuidString.prefix(6)), isDirectory: true)
         let jobs = targets.map { (c: $0, rev: $0.isRev, still: $0.kind == .image || $0.freeze == true) }
-        busyText = T("Ищу главный объект в кадре…")
+        busyText = (AISel.stepPrefix ?? "") + T("Ищу главный объект в кадре…")
         busyProgress = 0
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var found: [UUID: [(x: Double, y: Double)?]] = [:]
@@ -115,6 +116,7 @@ extension MontageModel {
                 self.busyText = nil
                 self.busyProgress = nil
                 self.applyConform(foundF, steps: stepsF, size: size, W: W, H: H)
+                finished?(true)
             }
         }
     }

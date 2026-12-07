@@ -14,6 +14,7 @@ import UniformTypeIdentifiers
 // Запущено как отдельное приложение «Монтаж» (вложенный пакет внутри «Пуска») — открывается только монтаж
 if MontageLauncher.isStandalone { MontageStandalone.run() }
 if DrawingLauncher.isStandalone { DrawingStandalone.run() }
+if ConvertLauncher.isStandalone { ConvertStandalone.run() }
 
 let allCategory = "Все приложения"
 /// Вкладка быстрого доступа к сайтам (служебное имя, как у категорий)
@@ -842,6 +843,7 @@ final class Store: ObservableObject, @unchecked Sendable {
     func beginQR() { QRWindowController.shared.show(store: self) }
     func beginTags(_ urls: [URL] = []) { ATWindowController.shared.show(store: self, urls: urls) }
     func beginAnalyzer(_ urls: [URL] = []) { MAWindowController.shared.show(store: self, urls: urls) }
+    func beginReview(_ urls: [URL] = []) { VRWindowController.shared.show(store: self, urls: urls) }
     func beginDrawing(_ urls: [URL] = []) { DrawingLauncher.open(urls) }
     func beginCompare() { CmpWindowController.shared.show(left: CmpModel.shared.left, right: CmpModel.shared.right) }
     func beginUnrar() { UnRarWindowController.shared.show(store: self) }
@@ -6824,6 +6826,7 @@ struct SettingsView: View {
     @State private var updateAuto = AppUpdater.auto
     @State private var montageIcon = MontageInstall.isInstalled
     @State private var drawingIcon = DrawingInstall.isInstalled
+    @State private var convertIcon = ConvertInstall.isInstalled
     @ObservedObject private var updater = AppUpdater.shared
 
     private func toggleRow(_ title: String, _ on: Bool, disabled: Bool = false, _ set: @escaping (Bool) -> Void) -> some View {
@@ -6846,11 +6849,12 @@ struct SettingsView: View {
     }
 
     private enum Tab: String, CaseIterable, Identifiable {
-        case interface, control, windows, finder, layout, about
+        case interface, assistant, control, windows, finder, layout, about
         var id: String { rawValue }
         var title: String {
             switch self {
             case .interface: return T("Интерфейс")
+            case .assistant: return T("Помощник ИИ")
             case .control: return T("Управление")
             case .windows: return T("Окна")
             case .finder: return T("Finder и рабочий стол")
@@ -6861,6 +6865,7 @@ struct SettingsView: View {
         var symbol: String {
             switch self {
             case .interface: return "paintbrush"
+            case .assistant: return "sparkles"
             case .control: return "keyboard"
             case .windows: return "macwindow.on.rectangle"
             case .finder: return "folder"
@@ -6904,6 +6909,12 @@ struct SettingsView: View {
         .background(Color(NSColor.windowBackgroundColor))
     }
     @ObservedObject private var nav = SettingsNavigator.shared
+
+    private var assistantTab: some View {
+        ScrollView {
+            AIAssistantSettingsView().padding(24).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
 
     private var interfaceTab: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -7009,6 +7020,22 @@ struct SettingsView: View {
                                 }
                             }
                             Text(T("Копия «Рисунка» кладётся в «Программы»: он появляется в «Графике и фото», Launchpad и поиске со своим значком, а «Рисунок» в меню «Инструменты» запускает её. При обновлении «Пуска» копия обновляется сама. Выключили — копия уходит в Корзину, и «Рисунок» снова открывается окном внутри «Пуска». Рисунок и настройки запоминаются при закрытии и не затрагиваются."))
+                                .font(.caption).foregroundColor(.secondary)
+                        }
+                        sep()
+                        section(T("Загрузка и конвертация")) {
+                            toggleRow(T("Значок «Загрузка и конвертация» в «Программах»"), convertIcon) { on in
+                                convertIcon = on
+                                ConvertInstall.setEnabled(on) { err in
+                                    convertIcon = ConvertInstall.isInstalled
+                                    if let err = err {
+                                        let al = NSAlert(); al.alertStyle = .warning
+                                        al.messageText = T("Не получилось"); al.informativeText = err
+                                        al.runModal()
+                                    }
+                                }
+                            }
+                            Text(T("«Загрузка и конвертация» работает как отдельное приложение со своим значком: долгие загрузки и конвертации не зависят от «Пуска». Копия в «Программах» появляется в «Видео», Launchpad и поиске, обновляется вместе с «Пуском» и открывается из меню «Инструменты». Выключили — копия уходит в Корзину, а приложение по-прежнему запускается из «Пуска»."))
                                 .font(.caption).foregroundColor(.secondary)
                         }
                         sep()
@@ -7438,6 +7465,7 @@ struct SettingsView: View {
     @ViewBuilder private var currentTab: some View {
         switch tab {
         case .interface: interfaceTab
+        case .assistant: assistantTab
         case .control: controlTab
         case .windows: windowsTab
         case .finder: finderTab
@@ -7611,6 +7639,7 @@ struct RootView: View {
     @State private var showTimers = false
     @ObservedObject private var clipHist = ClipboardHistory.shared
     @ObservedObject private var updater = AppUpdater.shared
+    @ObservedObject private var modelUpdates = LocalAIUpdates.shared
     @ObservedObject private var cleanDesk = CleanDesktop.shared
     @StateObject private var clipUI = ClipUI()
     @AppStorage("tools.openGroup") private var openGroup = ""        // раскрытая папка меню «Инструменты» (одна за раз); «rest» — «Передохни»
@@ -7658,6 +7687,7 @@ struct RootView: View {
             ToolEntry(title: T("Дубликаты и похожие фото"), symbol: "square.on.square", words: "дубликаты одинаковые копии похожие фото повторы duplicates similar photos") { store.beginDups() },
             ToolEntry(title: T("Сравнение папок"), symbol: "rectangle.split.2x1", words: "сравнить папки сравнение каталогов различия отличия одинаковые только слева справа новее синхронизировать копировать compare folders directories diff difference sync") { store.beginCompare() },
             ToolEntry(title: T("Анализатор медиафайлов"), symbol: "waveform.and.magnifyingglass", words: "анализ медиа файл видео аудио кодек битрейт ffprobe mediainfo информация о файле разрешение частота кадров дорожки громкость lufs пик клиппинг тишина hdr целостность ошибки метаданные analyzer media info codec loudness silence integrity") { store.beginAnalyzer() },
+            ToolEntry(title: T("Разборка медиафайлов (ИИ)"), symbol: "text.badge.checkmark", words: "разборка медиа медиафайлов фото звук оценка видео ии помощник описание главы тайм коды таймкоды пересказ заголовок теги речь расшифровка youtube ютуб chapters timestamps summary description video breakdown ai") { store.beginReview() },
             ToolEntry(title: T("Теги аудио"), symbol: "music.note.list", words: "теги mp3 flac m4a ogg opus id3 обложка альбом исполнитель название жанр год трек кодировка кракозябры windows-1251 переименовать нумерация редактор тегов tags editor cover artwork artist album title rename") { store.beginTags() },
             ToolEntry(title: T("Рисунок"), symbol: "paintbrush", words: "рисунок рисовалка рисование паинт пэйнт paint ms paint графика редактор картинок растровый кисть карандаш ластик заливка фигуры линия стрелка овал прямоугольник звезда текст пипетка выбор цвета палитра выделение обрезать повернуть отразить размер холста масштаб инвертировать png jpg bmp gif tiff скриншот пометки drawing sketch painting brush pencil eraser fill shapes picker crop rotate flip resize canvas zoom invert image editor bitmap") { store.beginDrawing() },
             ToolEntry(title: T("QR-коды"), symbol: "qrcode", words: "qr кюар куар код штрихкод генератор создать ссылка текст wifi вайфай пароль сети визитка контакт vcard почта письмо телефон sms смс событие календарь геоточка карта координаты логотип utm метки svg png pdf barcode generator link contact calendar event location") { store.beginQR() },
@@ -7665,7 +7695,7 @@ struct RootView: View {
             ToolEntry(title: T("Обслуживание"), symbol: "wrench.and.screwdriver", words: "обслуживание dns кэш перестроить spotlight launch services права диска maintenance") { store.beginMaint() },
             ToolEntry(title: T("Анализатор диска"), symbol: "chart.pie", words: "диск место занято папки размер анализ disk analyzer space usage") { store.beginDisk() },
             ToolEntry(title: T("Внешние диски"), symbol: "externaldrive", words: "флешка внешний диск форматировать стереть извлечь usb external drive format erase") { store.beginFormat() },
-            ToolEntry(title: T("Загрузка и конвертация"), symbol: "arrow.down.circle", words: "скачать видео ютуб youtube mp3 аудио конвертер конвертировать формат изображения предустановки пресеты готовые настройки киндл kindle читалка fb2 epub книга обложка книги cover точный размер вписать растянуть заполнить ширина высота word docx pdf скан распознавание ocr iphone ipad apple tv youtube telegram whatsapp почта сайт gif download convert presets ffmpeg") { DCWindowController.shared.show(store: store) },
+            ToolEntry(title: T("Загрузка и конвертация"), symbol: "arrow.down.circle", words: "скачать видео ютуб youtube mp3 аудио конвертер конвертировать формат изображения предустановки пресеты готовые настройки киндл kindle читалка fb2 epub книга обложка книги cover точный размер вписать растянуть заполнить ширина высота word docx pdf скан распознавание ocr iphone ipad apple tv youtube telegram whatsapp почта сайт gif download convert presets ffmpeg") { ConvertLauncher.open() },
             ToolEntry(title: T("Видео монтаж"), symbol: "film.stack", words: "монтаж видео редактор звёздные войны графические вставки подложка рваная бумага лента маркер плашка наклонный титр бегущая строка вдаль перспектива склеить склейка нарезка дорожки таймлайн переходы вспышка наложение растворение титры текст звук музыка громкость обрезать разрезать картинка в картинке стабилизация стоп-кадр плавная скорость замедление ускорение шумодав компрессор громкость LUFS solo mute вход выход отметки копировать свойства stabilization freeze frame speed ramp noise reduction compressor loudness дакинг приглушение музыки под голос диктор панорама баланс запись голоса озвучка микрофон ducking pan voice over record microphone предсборка просмотра прогресс сборки кеш скорость сборки аппаратное чтение preview pre-build progress build speed цветокоррекция цветокор колёса цвета тени средние света кривые lut cube таблица цвета осциллограф вектороскоп приборы вторичная коррекция выбор цвета небо кожа трава маска виньетка градиент secondary correction hsl key mask vignette gradient color grading colour wheels lift gamma gain curves waveform vectorscope scopes кеинг хромакей вырезание фона зелёный экран пипетка экспорт chroma key green screen keying свойства файла информация о файле кодек битрейт частота кадров разрешение исходник file properties media info codec bitrate frame rate окна монтажа одно два четыре окна отдельные окна панелей раздельные окна несколько мониторов второй монитор библиотека просмотр свойства монтажный стол separate windows panels multiple monitors second display dual screen detach panels video editor montage timeline tracks transitions titles cut trim merge") { MontageLauncher.open() },
             ToolEntry(title: T("Диспетчер задач"), symbol: "chart.bar.xaxis", words: "процессы завершить программу нагрузка процессор память cpu ram task manager activity monitor") { TMWindowController.shared.show() },
             ToolEntry(title: T("Пипетка и линейка"), symbol: "eyedropper", words: "цвет пипетка линейка транспортир угол пиксели hex rgb color picker ruler protractor") { ScreenToolsController.shared.show() },
@@ -7950,7 +7980,7 @@ struct RootView: View {
                         Image(systemName: "gearshape.2")
                             .padding(5).contentShape(Rectangle())
                             .overlay(alignment: .topTrailing) {
-                                if updater.availableVersion != nil { Circle().fill(Color.orange).frame(width: 8, height: 8) }
+                                if updater.availableVersion != nil || !modelUpdates.outdated.isEmpty { Circle().fill(Color.orange).frame(width: 8, height: 8) }
                             }
                     }
                     .buttonStyle(.plain)
@@ -8670,13 +8700,17 @@ struct RootView: View {
                     showTools = false
                     store.beginAnalyzer()
                 }
+                ToolRow(title: T("Разборка медиафайлов (ИИ)"), symbol: "text.badge.checkmark") {
+                    showTools = false
+                    store.beginReview()
+                }
                 ToolRow(title: T("Рисунок"), symbol: "paintbrush") {
                     showTools = false
                     store.beginDrawing()
                 }
                 ToolRow(title: T("Загрузка и конвертация"), symbol: "arrow.down.circle") {
                     showTools = false
-                    DCWindowController.shared.show(store: store)
+                    ConvertLauncher.open()
                 }
                 ToolRow(title: T("Видео монтаж"), symbol: "film.stack") {
                     showTools = false
@@ -8981,8 +9015,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setupMenu()
         TMExtras.bootstrap()
         AppUpdater.shared.start()
+        LocalAIUpdates.shared.start()
         MontageInstall.syncIfNeeded()
         DrawingInstall.syncIfNeeded()
+        ConvertInstall.syncIfNeeded()
         NotificationCenter.default.addObserver(forName: .languageChanged, object: nil, queue: .main) { [weak self] _ in
             self?.setupMenu()
         }

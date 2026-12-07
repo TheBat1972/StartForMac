@@ -257,6 +257,7 @@ final class FinderNew {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: dir, isDirectory: &isDir), isDir.boolValue else { return nil }
         let base = URL(fileURLWithPath: dir)
+        if kind == "drawing" { DispatchQueue.main.async { DrawingLauncher.open() }; return nil }      // «Рисунок»: открывает наш редактор
         if kind.contains(":") { return createImage(in: base, kind: kind) }
         let name: String, ext: String
         switch kind {

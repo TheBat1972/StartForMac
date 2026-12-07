@@ -43,6 +43,10 @@ enum NewImage {
             fi.submenu = f
             sub.addItem(fi)
         }
+        sub.addItem(.separator())
+        let draw = sub.addItem(withTitle: T("Рисунок"), action: action, keyEquivalent: "")      // ниже форматов: открывает наш редактор
+        draw.target = target
+        draw.representedObject = ["dir": dir.path, "kind": "drawing"]
         let top = NSMenuItem(title: T("Изображение"), action: nil, keyEquivalent: "")
         top.submenu = sub
         return top

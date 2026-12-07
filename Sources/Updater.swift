@@ -185,6 +185,21 @@ final class AppUpdater: ObservableObject {
         return p.terminationStatus
     }
 
+    /// Просит закрыться запущенные отдельные приложения (из «Программ» и из «Пуска»); кто не закрылся за 20 с — завершается принудительно
+    static func closeCompanions() {
+        let ids = [MontageLauncher.bundleID, DrawingLauncher.bundleID, ConvertLauncher.bundleID]
+        func running() -> [NSRunningApplication] {
+            ids.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }.filter { !$0.isTerminated }
+        }
+        let apps = running()
+        guard !apps.isEmpty else { return }
+        DispatchQueue.main.sync { apps.forEach { $0.terminate() } }
+        let deadline = Date().addingTimeInterval(20)
+        while !running().isEmpty, Date() < deadline { Thread.sleep(forTimeInterval: 0.2) }
+        running().forEach { $0.forceTerminate() }
+        Thread.sleep(forTimeInterval: 0.5)
+    }
+
     private func install(_ url: URL, version: String) {
         busy = true
         status = T("Скачиваю обновление…")
@@ -237,6 +252,8 @@ final class AppUpdater: ObservableObject {
             p.executableURL = URL(fileURLWithPath: "/bin/sh")
             p.arguments = ["-c", "nohup /bin/sh \"$0\" \"$1\" \"$2\" \"$3\" \"$4\" >/dev/null 2>&1 &", sh.path,
                            String(ProcessInfo.processInfo.processIdentifier), app.path, dst.path, work.path]
+            // «Монтаж», «Рисунок» и «Загрузка и конвертация» живут отдельно: их нужно закрыть, иначе замена не пройдёт
+            AppUpdater.closeCompanions()
             guard (try? p.run()) != nil else { self.fail(T("Не удалось установить обновление.")); return }
             p.waitUntilExit()
             DispatchQueue.main.async { NSApp.terminate(nil) }

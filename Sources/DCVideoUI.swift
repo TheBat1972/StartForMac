@@ -14,6 +14,16 @@ struct VideoView: View {
     var body: some View {
         SectionPage {
             VStack(alignment: .leading, spacing: 9) {
+                OptionRow(L("vid.merge")) {
+                    Toggle(L("vid.merge.on"), isOn: $c.mergeAll).toggleStyle(.checkbox).fixedSize()
+                }
+                if c.mergeAll {
+                    OptionRow("") {
+                        Toggle(L("vid.merge.copy"), isOn: $c.mergeCopy).toggleStyle(.checkbox).fixedSize()
+                    }
+                    OptionRow("") { HintText(c.mergeCopy ? L("vid.merge.hintCopy") : L("vid.merge.hintEnc")) }
+                }
+                Group {
                 OptionRow(L("pre.title"), alignment: .center) { PresetBar(presets: c.presets) }
                 OptionRow(L("vid.sound")) {
                     Picker("", selection: $c.sound) {
@@ -64,6 +74,28 @@ struct VideoView: View {
                         }
                         .pickerStyle(.segmented).labelsHidden().fixedSize()
                     }
+                    if c.format != .gif {
+                        OptionRow(L("vid.bitrate")) {
+                            HStack(spacing: 8) {
+                                Toggle(L("vid.bitrate.on"), isOn: $c.customBitrate).toggleStyle(.checkbox).fixedSize()
+                                if c.customBitrate {
+                                    TextField("8", text: $c.bitrateMbps).textFieldStyle(MFieldStyle()).frame(width: 60)
+                                    Text(L("vid.bitrate.unit")).foregroundColor(.secondary)
+                                }
+                            }
+                        }
+                        if c.customBitrate {
+                            OptionRow("") {
+                                if let v = c.bitrateValue {
+                                    // примерный размер на минуту: видео + звук 160 кбит/с
+                                    let mb = (v * 1000 + 160) * 60 / 8 / 1000
+                                    HintText(LF("vid.bitrate.hint", String(format: "%.0f", mb)))
+                                } else {
+                                    Text(L("vid.bitrate.bad")).font(.caption).foregroundColor(.red)
+                                }
+                            }
+                        }
+                    }
                     OptionRow(L("vid.resize")) {
                         Picker("", selection: $c.size) {
                             ForEach(VideoSize.allCases) { Text($0.title).tag($0) }
@@ -90,6 +122,9 @@ struct VideoView: View {
                         OptionRow("") { HintText(L("vid.resize.hintSide")) }
                     }
                 }
+                }
+                // без перекомпрессии настройки не применяются: результат повторяет первый файл
+                .disabled(c.mergeAll && c.mergeCopy).opacity(c.mergeAll && c.mergeCopy ? 0.45 : 1)
                 OptionRow(L("common.saveTo")) {
                     Text(L("common.toDownloads"))
                 }

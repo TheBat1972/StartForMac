@@ -198,7 +198,23 @@ struct MMedia: Identifiable, Codable, Equatable {
     var note: String? = nil       // заметка о файле целиком
     var marks: [MMark]? = nil     // закладки: что где находится в файле
     var bookmark: Data? = nil     // «закладка» файловой системы: находит файл, если его переместили или переименовали
+    var catalog: MCatalogInfo? = nil   // описание файла из каталога материала: переезжает вместе с проектом
     var hasNotes: Bool { (note?.isEmpty == false) || (marks?.isEmpty == false) }
+}
+
+/// Запись каталога материала внутри проекта (без миниатюры): после переезда проекта на другой Mac каталог восстанавливается из неё
+struct MCatalogInfo: Codable, Equatable {
+    var size: Int64 = 0            // размер файла: по нему видно, тот ли это файл
+    var duration: Double = 0
+    var resolution: String = ""
+    var scene: String = ""
+    var shot: String = ""
+    var people: String = ""
+    var objects: [String] = []
+    var mood: String = ""
+    var quality: String = ""
+    var tags: [String] = []
+    var bestTime: Double = 0
 }
 
 /// Обрезка кадра клипа: доли ширины и высоты, которые срезаются с каждой стороны
@@ -919,24 +935,29 @@ final class MontageExportSettings: ObservableObject, VideoSettingsHolder {
 
 extension VideoConverter {
     /// Видеокодек и его настройки для выбранного формата (общие для конвертера и монтажа)
-    static func videoEncodeArgs(_ f: VideoFormat, codec: Codec, quality q: VideoQuality, preset: String = "slow") -> [String] {
+    /// videoKbps — свой битрейт видео (кбит/с): вместо шкалы качества кодек держит этот средний битрейт
+    static func videoEncodeArgs(_ f: VideoFormat, codec: Codec, quality q: VideoQuality, preset: String = "slow", videoKbps: Int? = nil) -> [String] {
+        // средний битрейт с небольшим запасом на сложные места (максимум в полтора раза выше)
+        func rate(_ k: Int) -> [String] { ["-b:v", "\(k)k", "-maxrate", "\(k * 3 / 2)k", "-bufsize", "\(k * 2)k"] }
         switch f {
         case .gif:
             return ["-loop", "0"]
         case .avi:
+            if let k = videoKbps { return ["-c:v", "mpeg4", "-b:v", "\(k)k", "-vtag", "xvid"] }
             return ["-c:v", "mpeg4", "-q:v", "\(q.mpeg4Q)", "-vtag", "xvid"]
         case .webm:
+            if let k = videoKbps { return ["-c:v", "libvpx-vp9", "-b:v", "\(k)k", "-row-mt", "1", "-deadline", "good", "-cpu-used", "2"] }
             return ["-c:v", "libvpx-vp9", "-crf", "\(q.vp9CRF)", "-b:v", "0",
                     "-row-mt", "1", "-deadline", "good", "-cpu-used", "2"]
         default:
             if codec == .hevc {
-                var a = ["-c:v", "libx265", "-preset", preset, "-crf", "\(q.crf(.hevc))"]
+                var a = ["-c:v", "libx265", "-preset", preset] + (videoKbps.map { rate($0) } ?? ["-crf", "\(q.crf(.hevc))"])
                 // hvc1 — метка, без которой Apple не воспроизводит HEVC в MP4 и MOV
                 if f != .mkv { a += ["-tag:v", "hvc1"] }
                 a += ["-x265-params", "log-level=error"]
                 return a
             }
-            return ["-c:v", "libx264", "-preset", preset, "-crf", "\(q.crf(.h264))", "-profile:v", "high"]
+            return ["-c:v", "libx264", "-preset", preset] + (videoKbps.map { rate($0) } ?? ["-crf", "\(q.crf(.h264))"]) + ["-profile:v", "high"]
         }
     }
 
@@ -2413,11 +2434,26 @@ final class MontageModel: ObservableObject {
     private var pendingPlay = true
     @Published var rendering: Double?
     @Published var exporting: Double?
+    /// Прогноз при выводе: «осталось … · размер ≈ …»; считается по ходу работы, пока не набралось достаточно — пусто
+    @Published var exportInfo: String?
     @Published var exportResult: String?
     @Published var exportedURL: URL?
     @Published var message: String?
     @Published var busyProgress: Double?       // доля готового у долгой операции (nil — неизвестно, полоса бегает)
-    @Published var busyText: String?          // идёт долгая операция: окно закрыто табличкой без кнопок, пока она не кончится
+    @Published var busyText: String? {        // идёт долгая операция: окно закрыто табличкой, пока она не кончится
+        didSet { if busyText == nil { busyCancellable = false } }
+    }
+    /// У таблички есть кнопка «Отмена»: так помечены операции помощника ИИ (запрос, перевод, расшифровка)
+    @Published var busyCancellable = false
+    /// Номер «поколения» долгой операции: отмена увеличивает его, и запоздавший ответ помощника отбрасывается
+    var busyEpoch = 0
+
+    func cancelBusy() {
+        busyEpoch += 1
+        busyText = nil
+        busyProgress = nil
+        message = T("Отменено")
+    }
     @Published var compoundBusy = false     // идёт сборка составного клипа
     /// Файл, в который проект сохранён или из которого открыт (⌘S пишет сюда)
     @Published var projectURL: URL? {
@@ -4805,6 +4841,20 @@ final class MontageModel: ObservableObject {
         bulkSel = Set(all.map { $0.id })
     }
 
+    /// Выделить все клипы одной дорожки (вместе со связанными); без номера — дорожка выбранного клипа или выбранная щелчком
+    func selectTrack(_ track: Int? = nil) {
+        guard let tr = track ?? selected?.track ?? activeTrack else { message = T("Выберите клип или дорожку"); return }
+        if trackLocked(tr) { warnLocked(); return }
+        var seen = Set<UUID>()
+        let all = project.clips.filter { $0.track == tr }.sorted { $0.start < $1.start }
+            .flatMap { group(of: $0.id) }.filter { !trackLocked($0.track) && seen.insert($0.id).inserted }
+        guard let first = all.first else { message = T("На этой дорожке нет клипов"); return }
+        activeTrack = tr
+        selection = first.id
+        extra = Set(all.dropFirst().map { $0.id })
+        bulkSel = Set(all.map { $0.id })
+    }
+
     /// Только выделить клипы с указателя и правее (вместе со связанными)
     func selectRight(allTracks: Bool) {
         guard let all = rightWithLinked(allTracks: allTracks), let first = all.first else { return }
@@ -5928,6 +5978,62 @@ final class MontageModel: ObservableObject {
 
     var hasPreviewCache: Bool { !previewCache.isEmpty }
 
+    /// Прогноз размера до начала вывода по настройкам: по среднему числу бит на пиксель для кодека и качества. Время до запуска не оценивается:
+    /// оно сильно зависит от компьютера и проекта, его считает exportForecast по ходу самой работы
+    func exportEstimate(_ s: MontageExportSettings, hardware: Bool) -> String? {
+        let range = s.useRange && hasMarks ? exportRange : (0, total)
+        let dur = range.1 - range.0
+        guard dur > 0.1 else { return nil }
+        var bits = 0.0
+        if !s.soundOnly {
+            var w = Double(project.width), h = Double(project.height)
+            if let side = s.size.side, h > 0 { w = (w * Double(side) / h).rounded(); h = Double(side) }
+            let px = w * h
+            var bpp: Double
+            switch s.quality { case .best: bpp = 0.12; case .transparent: bpp = 0.07; case .small: bpp = 0.045 }
+            switch s.format {
+            case .gif: bpp = 0.35
+            case .avi: bpp *= 2.2
+            case .webm: bpp *= 0.8
+            default: if s.codec == .hevc { bpp *= 0.6 }
+            }
+            let useHW = hardware && s.hardware
+            if useHW { bpp *= 1.3 }
+            bits = px * Double(project.fps) * bpp * dur
+            if s.format.hasAudio && s.sound != .muted && s.format != .gif { bits += (s.quality == .small ? 128_000 : 160_000) * dur }
+        } else {
+            let kbps: Double
+            switch s.audioFormat {
+            case .wav, .aiff: kbps = 1411
+            case .flac: kbps = 800
+            default: kbps = Double(s.audioKbps)
+            }
+            bits = kbps * 1000 * dur
+        }
+        let size = ByteCountFormatter.string(fromByteCount: Int64(bits / 8), countStyle: .file)
+        return Tf("Размер файла ≈ %@", size)
+    }
+
+    static func exportDurationText(_ left: Int) -> String {
+        if left >= 3600 { return String(format: T("%d ч %d мин"), left / 3600, (left % 3600) / 60) }
+        if left >= 60 { return String(format: T("%d мин %d с"), left / 60, left % 60) }
+        return String(format: T("%d с"), left)
+    }
+
+    /// Оставшееся время и размер файла по доле готового: время — по скорости работы, размер — по тому, сколько уже записано
+    static func exportForecast(_ v: Double, since start: Date, temp: URL) -> String? {
+        let el = Date().timeIntervalSince(start)
+        guard v >= 0.03, v < 0.999, el >= 3 else { return nil }
+        let left = Int((el * (1 - v) / v).rounded())
+        var parts: [String] = []
+        let t = Self.exportDurationText(max(left, 1))
+        parts.append(Tf("Осталось ≈ %@", t))
+        if v >= 0.05, let sz = (try? FileManager.default.attributesOfItem(atPath: temp.path))?[.size] as? NSNumber, sz.int64Value > 0 {
+            parts.append(Tf("Размер файла ≈ %@", ByteCountFormatter.string(fromByteCount: Int64(Double(sz.int64Value) / v), countStyle: .file)))
+        }
+        return parts.joined(separator: " · ")
+    }
+
     func export(_ s: MontageExportSettings, to url: URL, only tracks: Set<Int>? = nil, toLibrary: Bool = false) {
         guard let t = ToolsManager.shared.tools, exporting == nil, rendering == nil else { return }
         guard total > 0.1 else { message = T("На дорожках пока ничего нет"); return }
@@ -5937,6 +6043,7 @@ final class MontageModel: ObservableObject {
             return
         }
         exporting = 0
+        exportInfo = nil
         exportResult = nil
         exportedURL = nil
         stopRequested = false
@@ -5947,6 +6054,7 @@ final class MontageModel: ObservableObject {
         let ext = s.ext
         let temp = url.deletingLastPathComponent().appendingPathComponent("." + url.deletingPathExtension().lastPathComponent + ".partial." + ext)
         let range = s.useRange ? exportRange : (0, total)
+        let startedAt = Date()
         guard range.1 - range.0 > 0.1 else { exporting = nil; message = T("Отрезок между «входом» и «выходом» слишком короткий"); return }
         DispatchQueue.global(qos: .userInitiated).async {
             var failure: String?
@@ -5957,7 +6065,10 @@ final class MontageModel: ObservableObject {
                 plan.args = plan.args.map { $0 == "__OUTPUT__" ? temp.path : $0 }
                 let r = FFmpegRunner.run(t.ffmpeg, args: plan.args, duration: plan.duration,
                                          register: { self.setProcess($0) },
-                                         progress: { v in DispatchQueue.main.async { self.exporting = v } })
+                                         progress: { v in DispatchQueue.main.async {
+                                             self.exporting = v
+                                             self.exportInfo = Self.exportForecast(v, since: startedAt, temp: temp)
+                                         } })
                 plan.cleanup()
                 if r.status == 0 && !self.stopRequested {
                     try? FileManager.default.removeItem(at: url)
@@ -5978,6 +6089,7 @@ final class MontageModel: ObservableObject {
             try? FileManager.default.removeItem(at: temp)
             DispatchQueue.main.async {
                 self.exporting = nil
+                self.exportInfo = nil
                 if self.stopRequested { self.exportResult = T("Вывод остановлен"); return }
                 if ok {
                     self.exportedURL = url

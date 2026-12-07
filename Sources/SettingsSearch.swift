@@ -31,6 +31,7 @@ struct SettingEntry: Identifiable {
     var tabTitle: String {
         switch tab {
         case "interface": return T("Интерфейс")
+        case "assistant": return T("Помощник ИИ")
         case "control": return T("Управление")
         case "windows": return T("Окна")
         case "finder": return T("Finder и рабочий стол")
@@ -54,6 +55,9 @@ enum SettingsIndex {
             e("interface", "Запуск", "Запускать при входе в систему", "автозапуск автозагрузка вход login startup autostart"),
             e("interface", "Запуск", "Значок в верхней панели", "строка меню трей menu bar tray status"),
             e("interface", "Видео монтаж", "Значок «Монтаж» в «Программах»", "монтаж видео значок программы приложения установить скопировать launchpad медиа категория обновление убрать install montage icon applications copy media video editor"),
+            e("assistant", "Подключение к сетям", "Настроить помощника ИИ…", "помощник ии ключ api deepseek openai openrouter модель сервис нейросеть assistant ai key model"),
+            e("assistant", "Локальная нейросеть", "Установить или удалить локальную модель…", "локальная нейросеть модель ollama оллама установить удалить скачать без интернета qwen llm local ai"),
+            e("interface", "Загрузка и конвертация", "Значок «Загрузка и конвертация» в «Программах»", "загрузка конвертация конвертер скачать видео значок программы приложения установить скопировать launchpad отдельное приложение обновление убрать install convert download icon applications copy standalone"),
             e("interface", "Рисунок", "Значок «Рисунок» в «Программах»", "рисунок рисовалка паинт paint значок программы приложения установить скопировать launchpad графика фото категория обновление убрать install drawing icon applications copy graphics image editor"),
             e("interface", "Окно «Пуска»", "Вернуть размер и положение окна по умолчанию…", "размер положение окно сбросить size position reset"),
             e("interface", "Окно «Пуска»", "Закрепить в Dock первым (справа от Finder)…", "dock закрепить первым pin"),

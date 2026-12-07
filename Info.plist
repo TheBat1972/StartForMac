@@ -8,8 +8,8 @@
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundleExecutable</key><string>StartForMac</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>21.1</string>
-    <key>CFBundleVersion</key><string>21.1</string>
+    <key>CFBundleShortVersionString</key><string>22.0</string>
+    <key>CFBundleVersion</key><string>22.0</string>
     <key>NSHumanReadableCopyright</key><string>© 2026 Andy Khristoforov</string>
     <key>CFBundleURLTypes</key>
     <array>
@@ -23,6 +23,7 @@
     <key>NSLocationUsageDescription</key><string>«Пуск» просит доступ к геолокации только для сканера Wi-Fi: без него macOS не показывает названия и каналы сетей. Место не определяется и не сохраняется. / StartForMac needs location access only for the Wi-Fi scanner: without it macOS hides network names and channels. Your location is not determined or stored.</string>
     <key>NSLocationWhenInUseUsageDescription</key><string>«Пуск» просит доступ к геолокации только для сканера Wi-Fi: без него macOS не показывает названия и каналы сетей. Место не определяется и не сохраняется. / StartForMac needs location access only for the Wi-Fi scanner: without it macOS hides network names and channels. Your location is not determined or stored.</string>
     <key>NSMicrophoneUsageDescription</key><string>«Пуск» использует микрофон только в «Видео монтаже», когда вы нажимаете «Запись»: звук ложится на звуковую дорожку проекта. / StartForMac uses the microphone only in the Video Editor when you press Record: the sound goes onto an audio track of the project.</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>«Пуск» использует распознавание речи в «Видео монтаже»: речь выбранного клипа превращается в текст для субтитров и подсказок помощника ИИ. / StartForMac uses speech recognition in the Video Editor: the speech of the selected clip becomes text for subtitles and AI assistant hints.</string>
     <key>NSLocalNetworkUsageDescription</key><string>«Пуск» обращается к устройствам вашей сети в «Сетевых инструментах»: ping, проверка портов, поиск устройств. / StartForMac contacts devices on your network in the Network tools: ping, port check, device search.</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSAppTransportSecurity</key>

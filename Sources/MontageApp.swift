@@ -146,14 +146,14 @@ final class MontageSettingsWindow: NSObject {
     static let shared = MontageSettingsWindow()
     private var window: NSWindow?
 
-    func show() {
+    func show(focusAI: Bool = false) {
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 520),
-                             styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640),
+                             styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
             w.level = .floating          // настройки всегда выше окон монтажа, даже когда те перестраиваются
             w.hidesOnDeactivate = false
-            w.contentView = NSHostingView(rootView: LangRefresh { MontageSettingsView() })
+            w.contentView = NSHostingView(rootView: LangRefresh { MontageSettingsRoot() })
             if !MWindowPlace.apply(w, "MontageSettingsWindow") { w.center() }     // открывается там, где его оставили (и на том же мониторе)
             window = w
             NotificationCenter.default.addObserver(forName: .languageChanged, object: nil, queue: .main) { [weak self] _ in
@@ -163,6 +163,31 @@ final class MontageSettingsWindow: NSObject {
         window?.title = T("Настройки")
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        if focusAI { DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { NotificationCenter.default.post(name: .montageFocusAI, object: nil) } }
+    }
+}
+
+extension Notification.Name { static let montageFocusAI = Notification.Name("montageFocusAI") }
+
+/// Настройки «Монтажа»: язык, тема, окна и ниже — «Помощник ИИ»
+struct MontageSettingsRoot: View {
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    MontageSettingsView()
+                    Divider().padding(.horizontal, 24)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(T("Помощник ИИ")).font(.title3.bold())
+                        AIAssistantSettingsView()
+                    }
+                    .padding(24).frame(width: 420, alignment: .leading).id("ai")
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .montageFocusAI)) { _ in
+                withAnimation { proxy.scrollTo("ai", anchor: .top) }
+            }
+        }
     }
 }
 

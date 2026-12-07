@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Загрузка и конвертация</string>
+    <key>CFBundleDisplayName</key><string>Загрузка и конвертация</string>
+    <key>CFBundleIdentifier</key><string>ru.local.StartMenu.Convert</string>
+    <key>CFBundleIconFile</key><string>ConvertIcon</string>
+    <key>CFBundleExecutable</key><string>Convert</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>22.0</string>
+    <key>CFBundleVersion</key><string>22.0</string>
+    <key>CFBundleDevelopmentRegion</key><string>ru</string>
+    <key>CFBundleLocalizations</key><array><string>ru</string><string>en</string></array>
+    <key>NSHumanReadableCopyright</key><string>© 2026 Andy Khristoforov</string>
+    <key>LSMinimumSystemVersion</key><string>12.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key><string>Media</string>
+            <key>CFBundleTypeExtensions</key><array><string>mp4</string><string>mov</string><string>mkv</string><string>avi</string><string>webm</string><string>m4v</string><string>mp3</string><string>m4a</string><string>flac</string><string>wav</string><string>ogg</string><string>opus</string><string>aiff</string><string>png</string><string>jpg</string><string>jpeg</string><string>heic</string><string>webp</string><string>tif</string><string>tiff</string><string>bmp</string><string>gif</string><string>epub</string><string>fb2</string></array>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>LSHandlerRank</key><string>None</string>
+        </dict>
+    </array>
+    <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
+</dict>
+</plist>

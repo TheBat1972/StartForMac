@@ -29,7 +29,6 @@ enum DCSection: String, CaseIterable, Identifiable {
 }
 
 struct DCRootView: View {
-    @ObservedObject var store: Store
     @AppStorage("dc.section") private var sectionRaw = DCSection.download.rawValue
 
     private var section: DCSection { DCSection(rawValue: sectionRaw) ?? .download }
@@ -64,7 +63,6 @@ struct DCRootView: View {
             }
         }
         .frame(minWidth: 1000, minHeight: 660)
-        .id(store.language)
     }
 }
 
@@ -164,14 +162,14 @@ final class DCWindowController: NSObject, NSWindowDelegate {
     static let shared = DCWindowController()
     private var window: NSWindow?
 
-    func show(store: Store) {
+    func show() {
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 740),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
                              backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
             w.minSize = NSSize(width: 1000, height: 660)
-            w.contentView = NSHostingView(rootView: LangRefresh { DCRootView(store: store).mToolStyle() })
+            w.contentView = NSHostingView(rootView: LangRefresh { DCRootView().mToolStyle() })
             w.delegate = self
             if !w.setFrameUsingName("DCWindow") { w.center() }
             w.setFrameAutosaveName("DCWindow")
@@ -186,6 +184,9 @@ final class DCWindowController: NSObject, NSWindowDelegate {
     }
 
     @objc private func languageChanged() { window?.title = T("Загрузка и конвертация") }
+
+    /// Красный крестик: если ещё идёт загрузка или конвертация, сначала спрашиваем
+    func windowShouldClose(_ sender: NSWindow) -> Bool { confirmQuit() }
 
     func windowWillClose(_ notification: Notification) {
         // идущие загрузки и конвертации завершаются вместе с окном

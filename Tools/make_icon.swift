@@ -138,12 +138,50 @@ func renderDrawing(_ size: Int) -> Data {
     return rep.representation(using: .png, properties: [:])!
 }
 
+/// Иконка «Загрузки и конвертации»: белая плашка, зелёно-синий значок — стрелка вниз в лоток
+func renderConvert(_ size: Int) -> Data {
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size,
+                               bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                               colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    let k = CGFloat(size) / 1024
+    NSGraphicsContext.current!.cgContext.scaleBy(x: k, y: k)
+
+    let body = NSBezierPath(roundedRect: NSRect(x: 100, y: 100, width: 824, height: 824), xRadius: 185, yRadius: 185)
+    NSGradient(colors: [NSColor(white: 0.93, alpha: 1), NSColor(white: 1.0, alpha: 1)])!.draw(in: body, angle: 90)
+
+    let cg = NSGraphicsContext.current!.cgContext
+    let path = CGMutablePath()
+    // стрелка вниз
+    path.move(to: CGPoint(x: 512, y: 800)); path.addLine(to: CGPoint(x: 512, y: 440))
+    path.move(to: CGPoint(x: 350, y: 600)); path.addLine(to: CGPoint(x: 512, y: 440)); path.addLine(to: CGPoint(x: 674, y: 600))
+    // лоток
+    path.move(to: CGPoint(x: 270, y: 380)); path.addLine(to: CGPoint(x: 270, y: 270))
+    path.addLine(to: CGPoint(x: 754, y: 270)); path.addLine(to: CGPoint(x: 754, y: 380))
+
+    cg.saveGState()
+    cg.setLineWidth(46); cg.setLineCap(.round); cg.setLineJoin(.round)
+    cg.addPath(path)
+    cg.replacePathWithStrokedPath()
+    cg.clip()
+    let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                          colors: [CGColor(red: 0.10, green: 0.68, blue: 0.42, alpha: 1),
+                                   CGColor(red: 0.00, green: 0.55, blue: 0.90, alpha: 1)] as CFArray,
+                          locations: [0, 1])!
+    cg.drawLinearGradient(grad, start: CGPoint(x: 0, y: 250), end: CGPoint(x: 0, y: 830), options: [])
+    cg.restoreGState()
+
+    NSGraphicsContext.restoreGraphicsState()
+    return rep.representation(using: .png, properties: [:])!
+}
+
 let out = URL(fileURLWithPath: CommandLine.arguments[1])
 let files: [(String, Int)] = [
     ("icon_16x16", 16), ("icon_16x16@2x", 32), ("icon_32x32", 32), ("icon_32x32@2x", 64),
     ("icon_128x128", 128), ("icon_128x128@2x", 256), ("icon_256x256", 256), ("icon_256x256@2x", 512),
     ("icon_512x512", 512), ("icon_512x512@2x", 1024)]
-for (folder, draw) in [("AppIcon.iconset", renderStart), ("MontageIcon.iconset", renderMontage), ("DrawingIcon.iconset", renderDrawing)] {
+for (folder, draw) in [("AppIcon.iconset", renderStart), ("MontageIcon.iconset", renderMontage), ("DrawingIcon.iconset", renderDrawing), ("ConvertIcon.iconset", renderConvert)] {
     let set = out.appendingPathComponent(folder)
     try FileManager.default.createDirectory(at: set, withIntermediateDirectories: true)
     for (name, px) in files {

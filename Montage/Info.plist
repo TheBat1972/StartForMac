@@ -8,14 +8,15 @@
     <key>CFBundleIconFile</key><string>MontageIcon</string>
     <key>CFBundleExecutable</key><string>Montage</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>21.1</string>
-    <key>CFBundleVersion</key><string>21.1</string>
+    <key>CFBundleShortVersionString</key><string>22.0</string>
+    <key>CFBundleVersion</key><string>22.0</string>
     <key>CFBundleDevelopmentRegion</key><string>ru</string>
     <key>CFBundleLocalizations</key><array><string>ru</string><string>en</string></array>
     <key>NSHumanReadableCopyright</key><string>© 2026 Andy Khristoforov</string>
     <key>LSMinimumSystemVersion</key><string>12.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSMicrophoneUsageDescription</key><string>«Монтаж» использует микрофон, когда вы нажимаете «Запись»: звук ложится на звуковую дорожку проекта. / Montage uses the microphone when you press Record: the sound goes onto an audio track of the project.</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>«Монтаж» использует распознавание речи: речь выбранного клипа превращается в текст для субтитров и подсказок помощника ИИ. / Montage uses speech recognition: the speech of the selected clip becomes text for subtitles and AI assistant hints.</string>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>
