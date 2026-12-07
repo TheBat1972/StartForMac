@@ -179,6 +179,9 @@ struct VideoJob: Identifiable {
     let input: URL
     let inputSize: Int64
     var duration: Double? = nil
+    var width: Int? = nil          // размер кадра с учётом поворота и частота кадров: для прогноза размера файла
+    var height: Int? = nil
+    var fps: Double? = nil
     var probed = false
     var edit = Edit()
     var state: JobState = .waiting
@@ -191,6 +194,9 @@ final class VideoConverter: ObservableObject {
 
     @Published var jobs: [VideoJob] = []
     @Published private(set) var isRunning = false
+    /// Прогноз по ходу работы, как при выводе в «Монтаже»: «Осталось ≈ … · Размер файла ≈ …»
+    @Published var forecastText: String?
+    private var runStart = Date()
 
     @Published var format: VideoFormat {
         didSet {
@@ -277,9 +283,20 @@ final class VideoConverter: ObservableObject {
         for (id, _) in targets { if let i = jobs.firstIndex(where: { $0.id == id }) { jobs[i].probed = true } }
         DispatchQueue.global(qos: .utility).async {
             for (id, url) in targets {
-                let d = MediaInfo.probe(t, url).duration
+                let info = MediaInfo.probe(t, url)
+                let d = info.duration
+                var w = info.width, h = info.height
+                if Int(abs(info.rotation).rounded()) % 180 == 90 { swap(&w, &h) }
+                var fps: Double? = nil
+                let r = capture(t.ffprobe, ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate", "-of", "default=nw=1:nk=1", url.path]).text
+                    .trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "/").compactMap { Double($0) }
+                if r.count == 2, r[1] > 0 { fps = r[0] / r[1] } else if r.count == 1 { fps = r[0] }
                 DispatchQueue.main.async {
-                    if let i = self.jobs.firstIndex(where: { $0.id == id }) { self.jobs[i].duration = d }
+                    if let i = self.jobs.firstIndex(where: { $0.id == id }) {
+                        self.jobs[i].duration = d
+                        self.jobs[i].width = w; self.jobs[i].height = h
+                        if let f = fps, f > 1, f < 241 { self.jobs[i].fps = f }
+                    }
                 }
             }
         }
@@ -350,6 +367,7 @@ final class VideoConverter: ObservableObject {
               let i = jobs.firstIndex(where: { $0.state == .waiting }) else {
             let finishedNormally = !stopRequested && convertedInRun > 0
             isRunning = false
+            forecastText = nil
             currentTemp = nil
             if finishedNormally {
                 NSSound(named: NSSound.Name("Glass"))?.play()
@@ -358,6 +376,7 @@ final class VideoConverter: ObservableObject {
             return
         }
         jobs[i].state = .running(-1)
+        runStart = Date(); forecastText = nil
         let job = jobs[i]
         let fmt = format
         let ext = (fmt.hasAudio && sound == .only) ? audioFormat.ext : fmt.ext
@@ -395,11 +414,13 @@ final class VideoConverter: ObservableObject {
     private func setProgress(_ id: UUID, _ v: Double) {
         guard let i = jobs.firstIndex(where: { $0.id == id }), jobs[i].state.isRunning else { return }
         jobs[i].state = .running(v)
+        forecastText = currentTemp.flatMap { MontageModel.exportForecast(v, since: runStart, temp: $0) }
     }
 
     private func complete(_ id: UUID, temp: URL, output: URL, status: Int32, error: String?) {
         setProcess(nil)
         currentTemp = nil
+        forecastText = nil
         let fm = FileManager.default
         let state: JobState
         if stopRequested {
@@ -601,6 +622,7 @@ extension VideoConverter {
         }
         let ids = waiting.map { $0.id }
         for id in ids { if let i = jobs.firstIndex(where: { $0.id == id }) { jobs[i].state = .running(-1) } }
+        runStart = Date(); forecastText = nil
         let inputs = waiting.map { $0.input }
         let first = inputs[0]
         let copy = mergeCopy
@@ -647,11 +669,13 @@ extension VideoConverter {
 
     private func setMergeProgress(_ ids: [UUID], _ v: Double) {
         for id in ids { if let i = jobs.firstIndex(where: { $0.id == id }), jobs[i].state.isRunning { jobs[i].state = .running(v) } }
+        forecastText = currentTemp.flatMap { MontageModel.exportForecast(v, since: runStart, temp: $0) }
     }
 
     private func completeMerge(_ ids: [UUID], temp: URL, output: URL, status: Int32, error: String?) {
         setProcess(nil)
         currentTemp = nil
+        forecastText = nil
         let fm = FileManager.default
         var state: JobState
         if stopRequested {
@@ -785,5 +809,55 @@ extension VideoConverter {
         if f == .mp4 || f == .mov { args += ["-movflags", "+faststart"] }
         args += ["-progress", "pipe:1", "-nostats", "-loglevel", "error", "-f", f.muxer, output.path]
         return Plan(args: args, duration: total > 0 ? total : nil)
+    }
+}
+
+extension VideoConverter {
+    /// Прогноз размера до начала работы по настройкам (по среднему числу бит на пиксель, как при выводе в «Монтаже»):
+    /// готовые файлы очереди, длительность берётся с учётом вырезанных кусков
+    var sizeEstimate: String? {
+        let waiting = jobs.filter { $0.state == .waiting }
+        guard !waiting.isEmpty else { return nil }
+        if mergeAll && mergeCopy {
+            let bytes = waiting.reduce(Int64(0)) { $0 + $1.inputSize }
+            return Tf("Размер файла ≈ %@", ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+        }
+        var bits = 0.0
+        var known = 0
+        for j in waiting {
+            guard let d0 = j.duration, d0 > 0 else { continue }
+            let dur = j.edit.isActive ? j.edit.keptDuration(d0) : d0
+            known += 1
+            if format.hasAudio && sound == .only {
+                let kbps: Double
+                switch audioFormat {
+                case .wav, .aiff: kbps = 1411
+                case .flac: kbps = 800
+                default: kbps = Double(audioKbps)
+                }
+                bits += kbps * 1000 * dur
+                continue
+            }
+            var w = Double(j.width ?? 1920), h = Double(j.height ?? 1080)
+            if let side = size.side, h > Double(side) { w = (w * Double(side) / h).rounded(); h = Double(side) }
+            else if size == .custom, let b = resizeBox {
+                let k = min(1, Double(b.w) / max(1, w), Double(b.h) / max(1, h))
+                w = (w * k).rounded(); h = (h * k).rounded()
+            }
+            var bpp: Double
+            switch quality { case .best: bpp = 0.12; case .transparent: bpp = 0.07; case .small: bpp = 0.045 }
+            switch format {
+            case .gif: bpp = 0.35
+            case .avi: bpp *= 2.2
+            case .webm: bpp *= 0.8
+            default: if codec == .hevc { bpp *= 0.6 }
+            }
+            var v = w * h * (j.fps ?? 30) * bpp * dur
+            if let k = videoKbps { v = Double(k) * 1000 * dur }
+            bits += v
+            if format.hasAudio && sound != .muted && format != .gif { bits += (quality == .small ? 128_000 : 160_000) * dur }
+        }
+        guard known > 0, bits > 0 else { return nil }
+        return Tf("Размер файла ≈ %@", ByteCountFormatter.string(fromByteCount: Int64(bits / 8), countStyle: .file))
     }
 }

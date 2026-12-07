@@ -125,6 +125,7 @@ struct MediaTile: View {
                 .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.22), .clear], startPoint: .top, endPoint: .center), lineWidth: 0.75).padding(0.75).allowsHitTesting(false))
                 .shadow(color: MTheme.shadow, radius: 2, x: 0, y: 1)
             Text(x.name).font(.system(size: 11, weight: selected ? .semibold : .medium))
+                .foregroundColor(MReportStyle.color(x.isImage ? 1 : (x.hasVideo ? 0 : 2)))
                 .lineLimit(2).truncationMode(.middle).multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if missing {

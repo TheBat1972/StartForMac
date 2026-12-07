@@ -906,6 +906,23 @@ final class MontageExportSettings: ObservableObject, VideoSettingsHolder {
     @Published var addToLibrary: Bool = UserDefaults.standard.object(forKey: "montageExportToLibrary") as? Bool ?? true {
         didSet { UserDefaults.standard.set(addToLibrary, forKey: "montageExportToLibrary") }
     }
+    /// Свой битрейт видео вместо трёх режимов качества (Мбит/с, можно с запятой или точкой), как в конверторе
+    @Published var customBitrate: Bool = UserDefaults.standard.bool(forKey: "montageExportCustomBitrate") {
+        didSet { UserDefaults.standard.set(customBitrate, forKey: "montageExportCustomBitrate") }
+    }
+    @Published var bitrateMbps: String = UserDefaults.standard.string(forKey: "montageExportBitrateMbps") ?? "8" {
+        didSet { UserDefaults.standard.set(bitrateMbps, forKey: "montageExportBitrateMbps") }
+    }
+    var bitrateValue: Double? {
+        let t = bitrateMbps.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+        guard let v = Double(t), v >= 0.1, v <= 200 else { return nil }
+        return v
+    }
+    /// Кбит/с для кодека; nil — битрейт не задан (работает выбранное качество). У GIF и звука без видео битрейта нет
+    var videoKbps: Int? {
+        guard customBitrate, format != .gif, !soundOnly, let v = bitrateValue else { return nil }
+        return Int((v * 1000).rounded())
+    }
     /// Выводить только отрезок между отметками «вход» и «выход» (если они стоят)
     @Published var useRange = true
     /// Сборка составного клипа: 1 — обычный файл, 2 — файл с прозрачностью (ProRes 4444); размер, формат и громкость — как у проекта
@@ -2203,7 +2220,7 @@ enum MontageRender {
             // аппаратное кодирование: качество задаётся битрейтом от размера кадра и частоты кадров
             let bpp: Double = { switch s.quality { case .best: return 0.13; case .transparent: return 0.085; case .small: return 0.055 } }()
             let k = s.codec == .hevc ? 0.65 : 1.0
-            let mbps = max(1.0, Double(W * H * fps) * bpp * k / 1_000_000)
+            let mbps = s.videoKbps.map { Double($0) / 1000 } ?? max(1.0, Double(W * H * fps) * bpp * k / 1_000_000)
             if s.codec == .hevc {
                 args += ["-c:v", "hevc_videotoolbox", "-b:v", "\(Int(mbps * 1000))k", "-allow_sw", "1"]
                 if f != .mkv { args += ["-tag:v", "hvc1"] }
@@ -2211,7 +2228,7 @@ enum MontageRender {
                 args += ["-c:v", "h264_videotoolbox", "-b:v", "\(Int(mbps * 1000))k", "-profile:v", "high", "-allow_sw", "1"]
             }
         } else {
-            args += VideoConverter.videoEncodeArgs(f, codec: s.codec, quality: s.quality, preset: s.speed.preset)
+            args += VideoConverter.videoEncodeArgs(f, codec: s.codec, quality: s.quality, preset: s.speed.preset, videoKbps: s.videoKbps)
         }
         if audio { args += VideoConverter.audioEncodeArgs(f, quality: s.quality) } else { args += ["-an"] }
         if f == .mp4 || f == .mov { args += ["-movflags", "+faststart"] }
@@ -2449,6 +2466,7 @@ final class MontageModel: ObservableObject {
     var busyEpoch = 0
 
     func cancelBusy() {
+        if compoundBusy { cancelWork() }      // сборка составного клипа: останавливаем ffmpeg
         busyEpoch += 1
         busyText = nil
         busyProgress = nil
@@ -2472,7 +2490,7 @@ final class MontageModel: ObservableObject {
     private var frameQueued = false
     private let lock = NSLock()
     private var process: Process?
-    private var stopRequested = false
+    var stopRequested = false
 
     static var projectDir: URL {
         let u = ToolsManager.supportDir.appendingPathComponent("Montage", isDirectory: true)
@@ -5531,7 +5549,7 @@ final class MontageModel: ObservableObject {
 
     // MARK: просмотр отрезка и вывод
 
-    private func setProcess(_ p: Process?) { lock.lock(); process = p; lock.unlock() }
+    func setProcess(_ p: Process?) { lock.lock(); process = p; lock.unlock() }
 
     func cancelWork() {
         stopRequested = true
@@ -6000,6 +6018,7 @@ final class MontageModel: ObservableObject {
             let useHW = hardware && s.hardware
             if useHW { bpp *= 1.3 }
             bits = px * Double(project.fps) * bpp * dur
+            if let k = s.videoKbps { bits = Double(k) * 1000 * dur }
             if s.format.hasAudio && s.sound != .muted && s.format != .gif { bits += (s.quality == .small ? 128_000 : 160_000) * dur }
         } else {
             let kbps: Double

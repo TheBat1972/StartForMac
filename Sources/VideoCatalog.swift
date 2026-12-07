@@ -505,7 +505,7 @@ struct VCPanel: View {
             .frame(width: 112, height: 63).clipped().cornerRadius(5)
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text(e.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    Text(e.name).font(.system(size: 13, weight: .semibold)).foregroundColor(MReportStyle.color(e.kindRank)).lineLimit(1)
                     if e.duration > 0 { Text(vrClock(e.duration)).font(.caption).foregroundColor(.secondary).monospacedDigit() }
                     if !e.resolution.isEmpty { Text(e.resolution).font(.caption).foregroundColor(.secondary) }
                 }

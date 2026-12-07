@@ -48,7 +48,10 @@ extension MontageModel {
         let proj = materialized(sub)
         let dir = Self.projectDir
         compoundBusy = true
+        stopRequested = false
         busyProgress = 0
+        if busyText == nil { busyText = T("Составной клип собирается…") }
+        busyCancellable = true      // «Отмена» останавливает сборку
         DispatchQueue.global(qos: .userInitiated).async {
             var ok = false, hasAudio = false
             var failure: String?
@@ -65,19 +68,20 @@ extension MontageModel {
                 hasAudio = plan.args.contains("[aout]")
                 // для разбора: какой граф ffmpeg собрался для последнего составного клипа
                 try? plan.args.joined(separator: "\n").write(to: MontageModel.compoundDir.appendingPathComponent("last-graph.txt"), atomically: true, encoding: .utf8)
-                let r = FFmpegRunner.run(t.ffmpeg, args: plan.args, duration: plan.duration, register: { _ in }, progress: { p in DispatchQueue.main.async { if self.compoundBusy { self.busyProgress = p } } })
+                let r = FFmpegRunner.run(t.ffmpeg, args: plan.args, duration: plan.duration, register: { self.setProcess($0) }, progress: { p in DispatchQueue.main.async { if self.compoundBusy, !self.stopRequested { self.busyProgress = p } } })
                 plan.cleanup()
-                if r.status == 0 {
+                if r.status == 0 && !self.stopRequested {
                     try? FileManager.default.removeItem(at: out)
                     try FileManager.default.moveItem(at: tmp, to: out)
                     ok = true
-                } else {
+                } else if !self.stopRequested {
                     failure = r.error ?? LF("vid.ffmpegError", String(r.status))
                 }
             } catch { failure = error.localizedDescription }
             try? FileManager.default.removeItem(at: tmp)
             DispatchQueue.main.async {
                 self.compoundBusy = false
+                self.busyCancellable = false
                 self.busyText = nil
                 self.busyProgress = nil
                 done(ok, hasAudio, failure)
@@ -120,7 +124,7 @@ extension MontageModel {
         let ids = Set(members.map { $0.id })
         busyText = T("Составной клип собирается…")
         renderCompound(sub, length: length, alpha: alpha, to: out) { ok, hasAudio, err in
-            guard ok else { self.message = T("Составной клип не собран") + (err.map { ": " + $0 } ?? ""); return }
+            guard ok else { self.message = self.stopRequested ? T("Сборка составного клипа отменена") : T("Составной клип не собран") + (err.map { ": " + $0 } ?? ""); return }
             guard ids.allSatisfy({ id in self.project.clips.contains { $0.id == id } }) else {
                 self.message = T("Клипы изменились, пока шла сборка: составной клип не создан")
                 try? FileManager.default.removeItem(at: out)
@@ -246,7 +250,7 @@ extension MontageModel {
                 self.project.clips[i].hasAudio = hasAudio
                 self.ensureCompounds()
             } else {
-                self.message = T("Составной клип не собран") + (err.map { ": " + $0 } ?? "")
+                self.message = self.stopRequested ? T("Сборка составного клипа отменена") : T("Составной клип не собран") + (err.map { ": " + $0 } ?? "")
             }
         }
     }

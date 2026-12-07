@@ -128,32 +128,36 @@ extension MontageModel {
         let nv = list.filter { $0.hasVideo && !$0.isImage && !VCModel.audioExt.contains(($0.path as NSString).pathExtension.lowercased()) }.count
         let np = list.filter { $0.isImage }.count
         let na = list.count - nv - np
-        out.append(String(format: T("В библиотеке: видео %d, фото %d, звук %d"), nv, np, na))
-        // каталог по файлам
-        var cat: [String] = []
-        for m in list {
-            guard let c = m.catalog else { continue }
-            var parts: [String] = []
-            if !c.scene.isEmpty { parts.append(c.scene) }
-            if !c.people.isEmpty { parts.append(T("люди") + ": " + c.people) }
-            if !c.shot.isEmpty { parts.append(c.shot) }
-            if !c.mood.isEmpty { parts.append(c.mood) }
-            if !c.quality.isEmpty { parts.append(c.quality) }
-            if !c.tags.isEmpty { parts.append(c.tags.joined(separator: ", ")) }
-            cat.append("• " + m.name + (parts.isEmpty ? "" : " — " + parts.joined(separator: "; ")))
-        }
-        out.append(T("Каталог материала") + String(format: " (%d)", cat.count) + "\n" + (cat.isEmpty ? T("пока пуст") : cat.joined(separator: "\n")))
-        // закладки «кто и где»
-        var mk: [String] = []
+        // файлы: превью и данные каталога, под ними закладки «кто и где»
+        let thumbs = Dictionary(vc.entries.compactMap { e in e.thumb.map { (e.path, $0) } }, uniquingKeysWith: { a, _ in a })
+        var files: [MReportFile] = []
+        var plain: [String] = out
         var marksAll = 0
         for m in list {
-            guard let ms = m.marks, !ms.isEmpty else { continue }
+            let isAudio = VCModel.audioExt.contains((m.path as NSString).pathExtension.lowercased())
+            let kind = m.isImage ? 1 : ((isAudio || !m.hasVideo) ? 2 : 0)
+            var lines: [String] = []
+            if let c = m.catalog {
+                if !c.scene.isEmpty { lines.append(c.scene) }
+                var more: [String] = []
+                if !c.people.isEmpty { more.append(T("люди") + ": " + c.people) }
+                if !c.shot.isEmpty { more.append(c.shot) }
+                if !c.mood.isEmpty { more.append(c.mood) }
+                if !more.isEmpty { lines.append(more.joined(separator: " · ")) }
+                if !c.quality.isEmpty { lines.append(c.quality) }
+                if !c.tags.isEmpty { lines.append("#" + c.tags.joined(separator: " #")) }
+            }
+            let ms = (m.marks ?? []).map { (time: aiClock($0.time), text: $0.text) }
             marksAll += ms.count
-            mk.append(m.name + String(format: " (%d)", ms.count) + "\n" + ms.map { "   " + aiClock($0.time) + " — " + $0.text }.joined(separator: "\n"))
+            var info: [String] = []
+            if m.duration > 0, kind != 1 { info.append(aiClock(m.duration)) }
+            if let c = m.catalog, !c.resolution.isEmpty { info.append(c.resolution) }
+            files.append(MReportFile(kind: kind, name: m.name, info: info.joined(separator: " · "), thumb: thumbs[m.path].flatMap { NSImage(data: $0) }, lines: lines, marks: ms))
+            plain.append(m.name + (lines.isEmpty ? "" : "\n   " + lines.joined(separator: "\n   ")) + (ms.isEmpty ? "" : "\n" + ms.map { "   " + $0.time + " — " + $0.text }.joined(separator: "\n")))
         }
-        out.append(T("Закладки «кто и где»") + String(format: " — %d", marksAll) + "\n" + (mk.isEmpty ? T("нет") : mk.joined(separator: "\n\n")))
-        let r = aiShowText(T("Отчёт: разбор библиотеки"), out.joined(separator: "\n\n"), buttons: [T("Закрыть"), T("Копировать")])
-        if r == 1 { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(out.joined(separator: "\n\n"), forType: .string) }
+        files.sort { $0.kind != $1.kind ? $0.kind < $1.kind : $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let counts = String(format: T("В библиотеке: видео %d, фото %d, звук %d"), nv, np, na) + " · " + String(format: T("закладок: %d"), marksAll)
+        MReportController.shared.show(MReportData(title: T("Отчёт: разбор библиотеки"), notes: out, counts: counts, files: files, plain: plain.joined(separator: "\n\n")))
         message = T("Разбор библиотеки завершён")
     }
 

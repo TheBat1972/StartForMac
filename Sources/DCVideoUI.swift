@@ -152,6 +152,12 @@ struct VideoView: View {
                 Button(L("common.clearFinished")) { c.clearFinished() }.disabled(!c.hasFinished)
                 Button(L("common.clearAll")) { c.clearAll() }.disabled(!c.jobs.contains { !$0.state.isRunning })
                 Spacer()
+                if c.isRunning, let fc = c.forecastText {
+                    Text(fc).font(.caption).monospacedDigit().foregroundColor(.secondary).lineLimit(1)
+                } else if !c.isRunning, let est = c.sizeEstimate {
+                    Text(T("Прогноз:") + " " + est).font(.caption).foregroundColor(.secondary).lineLimit(1)
+                        .help(T("Грубая оценка размера по настройкам вывода: он зависит от картинки. Во время вывода прогноз уточняется и показывается оставшееся время."))
+                }
                 Text(c.totalsText).font(.caption).foregroundColor(.secondary).lineLimit(1)
                 if c.isRunning {
                     Button(L("common.stop")) { c.stop() }

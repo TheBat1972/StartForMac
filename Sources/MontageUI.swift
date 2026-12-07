@@ -507,6 +507,8 @@ struct MontageTimelineZone: View {
                         Divider()
                         Button(T("Загрузить субтитры (SRT)…")) { m.importSRT() }
                         Button(T("Сохранить субтитры (SRT)…")) { m.exportSRT() }.disabled(m.subtitleClips.isEmpty)
+                        Button(T("Подогнать субтитры под кадр")) { m.fitSubtitlesToFrame() }.disabled(m.subtitleClips.isEmpty)
+                            .help(T("Размер и жирность подбираются так, чтобы субтитры помещались в кадр; длинные собираются в две строки"))
                     } label: { Text(T("Титры")) }
                         .menuStyle(.borderlessButton).fixedSize().mMenuIcon("textformat", .purple)
                         .help(T("Обычный титр — текст на месте указателя; «Художественные титры» открывают окно готовых шаблонов, которые можно перетащить на монтажный стол"))
@@ -859,6 +861,10 @@ struct MontageProjectBar: View {
                 Menu(T("Сценарии")) {
                     Button(T("Слайд-шоу из фото библиотеки")) { m.aiSlideshow() }
                         .help(T("Все фото библиотеки подряд, случайные переходы, наезды и панорамы, затемнение в конце и подходящая музыка (если звук разобран в каталоге)"))
+                    Button(T("Монтаж под ритм музыки…")) { m.aiBeatScenario() }
+                        .help(T("Склейки клипов ставятся на биты музыки: темп и биты находятся по самому звуку; клипы — выбранные или все на нижней видеодорожке, музыка — выбранный или самый длинный звуковой клип"))
+                    Button(T("Разрезать по закладкам")) { m.aiCutByMarksScenario() }.disabled(m.selectedClips.isEmpty)
+                        .help(T("Выбранные видеоклипы режутся по закладкам «кто и где», которые поставил помощник: в месте настоящей смены плана, точно по кадру; закладки файла заменяются закладками стола с теми же названиями"))
                     Button(T("Вертикальное видео 9:16")) { m.aiVerticalScenario() }
                         .help(T("Кадр 9:16, который следит за главным объектом, переходы и субтитры из речи; клипы — выбранные или все видео стола"))
                 }
@@ -1012,7 +1018,7 @@ struct MediaBin: View {
                                     MIconTile(icon(x), x.isImage ? .orange : (x.hasVideo ? .blue : .green))
                                 }
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text(x.name).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                                    Text(x.name).font(.system(size: 12, weight: .medium)).foregroundColor(MReportStyle.color(x.isImage ? 1 : (x.hasVideo ? 0 : 2))).lineLimit(1).truncationMode(.middle)
                                     if m.missingPaths.contains(x.path) {
                                         Text(T("файл не найден")).font(.system(size: 10.5)).foregroundColor(.red)
                                     } else {
@@ -5207,6 +5213,27 @@ struct MontageExportSheet: View {
                             ForEach(VideoQuality.allCases) { Text($0.title).tag($0) }
                         }
                         .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    }
+                    if s.format != .gif {
+                        OptionRow(L("vid.bitrate")) {
+                            HStack(spacing: 8) {
+                                Toggle(L("vid.bitrate.on"), isOn: $s.customBitrate).toggleStyle(.checkbox).fixedSize()
+                                if s.customBitrate {
+                                    TextField("8", text: $s.bitrateMbps).textFieldStyle(MFieldStyle()).frame(width: 60)
+                                    Text(L("vid.bitrate.unit")).foregroundColor(.secondary)
+                                }
+                            }
+                        }
+                        if s.customBitrate {
+                            OptionRow("") {
+                                if let v = s.bitrateValue {
+                                    let mb = (v * 1000 + 160) * 60 / 8 / 1000
+                                    HintText(LF("vid.bitrate.hint", String(format: "%.0f", mb)))
+                                } else {
+                                    Text(L("vid.bitrate.bad")).font(.caption).foregroundColor(.red)
+                                }
+                            }
+                        }
                     }
                     OptionRow(T("Скорость")) {
                         Picker("", selection: $s.speed) {

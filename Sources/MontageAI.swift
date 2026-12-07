@@ -424,7 +424,7 @@ extension MontageModel {
             AISel.scenario = nil; AISel.stepPrefix = nil
             // что именно не выполнилось, названо в итоге: видно, на каком шаге плана остановилось
             let names: [String: String] = ["assemble": T("сборка"), "transition": T("переход"), "kenburns": T("Кен Бёрнс"), "music": T("музыка"), "fadelast": T("затемнение"), "photos": T("фото к ролику"), "hide": T("размытие"),
-                                           "collage": T("коллаж"), "matchlook": T("выравнивание"), "reframe": T("кадр"), "smartfit": T("вписывание по объекту"), "duck": T("дакинг"), "run": T("функция")]
+                                           "collage": T("коллаж"), "matchlook": T("выравнивание"), "reframe": T("кадр"), "smartfit": T("вписывание по объекту"), "cutmarks": T("резка по закладкам"), "beatcut": T("склейки под ритм"), "duck": T("дакинг"), "run": T("функция")]
             let what = st.skippedKinds.map { names[$0] ?? $0 }.joined(separator: ", ")
             message = st.skipped == 0 ? String(format: T("Выполнено действий: %d"), st.done) + (AISel.reason.map { " (" + $0 + ")" } ?? "")
                                       : String(format: T("Выполнено действий: %d, пропущено: %d"), st.done, st.skipped) + " (" + what + ")" + (AISel.reason.map { ": " + $0 } ?? "")
@@ -472,6 +472,8 @@ extension MontageModel {
                 st.setTransitions = true
             }
             if op.kind == "photos" { aiPhotosForClip(topic: op.data["topic"] as? String, each: aiNum(op.data["each"]), count: aiNum(op.data["count"]).map { Int($0) }, kenburns: (op.data["kenburns"] as? Bool) == true) { ok in if ok { st.done += 1 } else { st.skipped += 1; st.skippedKinds.append(op.kind) }; next() }; return }
+            if op.kind == "beatcut" { aiBeatCut(op) { ok in if ok { st.done += 1 } else { st.skipped += 1; st.skippedKinds.append(op.kind) }; next() }; return }
+            if op.kind == "cutmarks" { aiCutByMarks { ok in if ok { st.done += 1 } else { st.skipped += 1; st.skippedKinds.append(op.kind) }; next() }; return }
             if op.kind == "smartfit" { aiSmartFit(op) { ok in if ok { st.done += 1 } else { st.skipped += 1; st.skippedKinds.append(op.kind) }; next() }; return }
             if op.kind == "fadelast" { if aiFadeLast() { st.done += 1 } else { st.skipped += 1; st.skippedKinds.append(op.kind) }; next(); return }
             if op.kind == "music" { aiPickMusic(mood: op.data["mood"] as? String, fromCommand: true, auto: (op.data["auto"] as? Bool) == true) { ok in if ok { st.done += 1 } else { st.skipped += 1; st.skippedKinds.append(op.kind) }; next() }; return }

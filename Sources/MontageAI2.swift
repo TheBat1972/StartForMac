@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import SwiftUI
 
 /// «Монтаж»: помощник ИИ, вторая часть. Главы и описание, пересказ, поиск по смыслу, разбивка субтитров, чистка речи,
 /// титры по настроению клипов, замечания по проекту и расширенные команды словами.
@@ -102,25 +103,12 @@ extension MontageModel {
     func aiShowText(_ title: String, _ text: String, buttons: [String]) -> Int {
         let al = NSAlert()
         al.messageText = title
-        // готовая связка «прокрутка + текст» настроена так, как нужно для плавной прокрутки колесом и жестами (своя сборка листала экранами)
-        let sv = NSTextView.scrollableTextView()
+        // прокрутка SwiftUI идёт плавно (колесо, жесты, инерция), в отличие от текстового поля внутри окна-вопроса
+        let sv = NSHostingView(rootView: ScrollView {
+            Text(text).font(.system(size: 12)).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+        })
         sv.frame = NSRect(x: 0, y: 0, width: 520, height: 320)
-        sv.hasVerticalScroller = true
-        sv.hasHorizontalScroller = false
-        sv.autohidesScrollers = true
-        sv.borderType = .bezelBorder
-        sv.drawsBackground = true
-        sv.verticalScrollElasticity = .allowed
-        sv.usesPredominantAxisScrolling = true
-        if let tv = sv.documentView as? NSTextView {
-            tv.isEditable = false
-            tv.isSelectable = true
-            tv.isRichText = false
-            tv.font = NSFont.systemFont(ofSize: 12)
-            tv.textContainerInset = NSSize(width: 6, height: 6)
-            tv.layoutManager?.allowsNonContiguousLayout = false
-            tv.string = text
-        }
         al.accessoryView = sv
         for b in buttons { al.addButton(withTitle: b) }
         let r = al.runModal()
@@ -643,6 +631,10 @@ extension MontageModel {
         case "matchlook":
             guard aiKenBurnsCount() >= 2 else { return nil }
             return String(format: T("Выровнять картинку между клипами: %d"), aiKenBurnsCount())
+        case "beatcut":
+            return T("Подогнать склейки клипов под биты музыки")
+        case "cutmarks":
+            return T("Разрезать клипы по закладкам «кто и где» в местах смены плана")
         case "smartfit":
             return T("Вписать клипы в кадр 9:16 по главному объекту")
         case "reframe":

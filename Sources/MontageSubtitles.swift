@@ -91,6 +91,8 @@ extension MontageModel {
             c.textSize = 0.055
             c.textPos = 7
             c.bold = true
+            let fit = subtitleFit(c)      // размер, жирность и перенос в две строки: реплика помещается в кадр
+            c.text = fit.text; c.textSize = fit.size; c.bold = fit.bold; c.textAlign = 1
             project.clips.append(c)
             if first == nil { first = c.id }
         }

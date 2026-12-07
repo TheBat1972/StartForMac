@@ -6,7 +6,7 @@ extension MontageModel {
     static let aiStepNames: [String: String] = [
         "assemble": "Собираю ролик", "transition": "Расставляю переходы", "kenburns": "Применяю наезды и панорамы",
         "fadelast": "Затемнение в конце", "music": "Подбираю музыку", "matchlook": "Выравниваю цвет клипов",
-        "smartfit": "Вписываю по главному объекту", "run": "Запускаю субтитры", "pauses": "Убираю паузы", "collage": "Собираю коллаж"]
+        "smartfit": "Вписываю по главному объекту", "cutmarks": "Режу по закладкам", "beatcut": "Подгоняю склейки под ритм", "run": "Запускаю субтитры", "pauses": "Убираю паузы", "collage": "Собираю коллаж"]
 
     /// Запуск готового сценария с общим ходом выполнения
     func aiRunScenario(_ title: String, ops: [AIOp]) {
@@ -39,5 +39,100 @@ extension MontageModel {
         let before = project.clips.filter { ids.contains($0.id) && conformable($0) }.count
         guard before > 0 else { AISel.reason = T("нет клипов на весь кадр, которые можно вписать"); done(false); return }
         smartConform(size: (1080, 1920), only: ids) { ok in done(ok) }
+    }
+}
+
+extension MontageModel {
+    /// Сценарий «Разрезать по закладкам»: у выбранных видеоклипов берутся закладки файла «кто и где» (их ставит помощник),
+    /// рядом с каждой закладкой находится настоящая смена плана и клип режется точно по кадру; закладки файла заменяются
+    /// закладками стола с теми же названиями (на месте разреза, а если смены плана рядом нет — на месте закладки)
+    func aiCutByMarksScenario() {
+        guard busyText == nil else { return }
+        let list = selectedClips.filter { $0.kind == .video && $0.freeze != true }.sorted { $0.start < $1.start }
+        guard !list.isEmpty else { message = T("Выберите на столе видеоклипы с закладками «кто и где»"); return }
+        AISel.ids = list.map { $0.id }
+        aiRunScenario(T("Разрезать по закладкам"), ops: [AIOp(kind: "cutmarks", clip: nil, data: ["op": "cutmarks"])])
+    }
+
+    func aiCutByMarks(done: @escaping (Bool) -> Void) {
+        let clips = AISel.ids.compactMap { clip($0) }.filter { $0.kind == .video && $0.freeze != true }
+        if clips.contains(where: { isLocked($0) }) { warnLocked(); AISel.reason = T("дорожка закрыта замком"); done(false); return }
+        struct Job { let id: UUID; let path: String; let lo: Double; let hi: Double; let marks: [MMark] }
+        var jobs: [Job] = []
+        var noMarks = 0
+        for c in clips {
+            let ms = (media(path: c.path)?.marks ?? []).filter { $0.time >= c.inPoint - 0.01 && $0.time <= c.outPoint + 0.01 }.sorted { $0.time < $1.time }
+            if ms.isEmpty { noMarks += 1; continue }
+            jobs.append(Job(id: c.id, path: c.path, lo: c.inPoint, hi: c.outPoint, marks: ms))
+        }
+        guard !jobs.isEmpty else {
+            AISel.reason = T("у выбранных видео нет закладок «кто и где»: сначала «Разобрать библиотеку»")
+            done(false); return
+        }
+        let tok = busyEpoch
+        busyText = (AISel.stepPrefix ?? "") + T("Ищу смены плана…")
+        busyProgress = nil
+        busyCancellable = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var cuts: [UUID: [Double]] = [:]
+            for j in jobs { cuts[j.id] = MScenes.detect(path: j.path, from: j.lo, to: j.hi, threshold: 0.15) ?? [] }
+            DispatchQueue.main.async {
+                guard let self = self, tok == self.busyEpoch else { return }
+                self.applyMarkCuts(jobs.map { ($0.id, $0.lo, $0.marks) }, cuts: cuts, noMarks: noMarks, done: done)
+            }
+        }
+    }
+
+    private func applyMarkCuts(_ jobs: [(UUID, Double, [MMark])], cuts: [UUID: [Double]], noMarks: Int, done: (Bool) -> Void) {
+        var found: [UUID: [Double]] = [:]
+        var tableMarks: [(Double, String)] = []
+        var converted: [String: Set<UUID>] = [:]
+        var noChange = 0
+        for (id, lo, marks) in jobs {
+            guard let c = clip(id) else { continue }
+            func table(_ s: Double) -> Double { c.isRev ? c.start + (c.outPoint - s) / c.speed : c.start + (s - c.inPoint) / c.speed }
+            let all = cuts[id] ?? []
+            var prev = lo
+            var chosen: [Double] = []
+            for m in marks {
+                // новый план виден в кадре закладки: его начало — последняя смена плана между прошлой закладкой и этой
+                let cand = all.filter { $0 > prev + 0.25 && $0 <= m.time + 0.25 && $0 > lo + 0.05 && $0 < c.outPoint - 0.05 }.last
+                if let cut = cand, chosen.last.map({ cut - $0 > 0.3 }) ?? true {
+                    chosen.append(cut)
+                    tableMarks.append((table(cut), m.text))
+                } else if m.time - lo < 0.5 {
+                    tableMarks.append((c.start, m.text))      // закладка в самом начале: план начинается с клипа
+                } else {
+                    noChange += 1
+                    tableMarks.append((table(m.time), m.text))
+                }
+                prev = m.time
+                converted[c.path, default: []].insert(m.id)
+            }
+            if !chosen.isEmpty { found[id] = chosen }
+        }
+        let base = undoStack.count
+        checkpoint()
+        let cutCount = found.values.reduce(0) { $0 + $1.count }
+        if cutCount > 0 { applyScenes(found, minLen: 0.3) }
+        // закладки файла заменяются закладками стола с теми же названиями
+        for (path, ids) in converted {
+            if let i = project.media.firstIndex(where: { $0.path == path }) {
+                let arr = (project.media[i].marks ?? []).filter { !ids.contains($0.id) }
+                project.media[i].marks = arr.isEmpty ? nil : arr
+            }
+        }
+        var bm = project.bookmarks ?? []
+        for (t, text) in tableMarks.sorted(by: { $0.0 < $1.0 }) where !bm.contains(where: { abs($0.time - t) < 0.02 && $0.text == text }) {
+            bm.append(MMark(time: max(0, t), text: text, color: bm.count % MMarkPalette.colors.count))
+        }
+        bm.sort { $0.time < $1.time }
+        project.bookmarks = bm
+        if undoStack.count > base + 1 { undoStack.removeLast(undoStack.count - base - 1) }
+        var parts = [String(format: T("разрезано в %d местах"), cutCount), String(format: T("закладок стола: %d"), tableMarks.count)]
+        if noChange > 0 { parts.append(String(format: T("без смены плана рядом (не режутся): %d"), noChange)) }
+        if noMarks > 0 { parts.append(String(format: T("клипов без закладок: %d"), noMarks)) }
+        AISel.reason = parts.joined(separator: ", ")
+        done(true)
     }
 }
