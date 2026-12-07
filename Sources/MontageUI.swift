@@ -827,6 +827,7 @@ struct MontageProjectBar: View {
                 Divider()
                 Button(T("Компоненты (ffmpeg)…")) { showComponents = true }
                 Button(T("Очистить кеш просмотра")) { m.clearPreviewCache(); m.schedulePrep(delay: 1) }
+                Button(T("Журнал пересборок просмотра…")) { m.showBuildLog() }
                 Toggle(T("Лёгкие копии тяжёлых видео для просмотра"), isOn: Binding(get: { proxyOn }, set: { v in
                     proxyOn = v
                     UserDefaults.standard.set(v, forKey: MProxy.settingKey)
@@ -1796,6 +1797,7 @@ struct MontagePreview: View {
                         } else {
                             Text(T("Здесь будет кадр монтажа")).foregroundColor(.gray)
                         }
+                        if m.titlesInLayer { MTitleOverlay(m: m) }       // простые титры — слоем поверх кадра, без пересборки
                     }
                     .aspectRatio(CGFloat(m.project.width) / CGFloat(max(1, m.project.height)), contentMode: .fit)
                     .padding(frameFit)
@@ -3856,7 +3858,7 @@ struct MontageInspector: View {
                 let cur = (m.project.clips.first(where: { $0.id == c.id }) ?? c).speed
                 MFrozenMenu(key: mfKey("sp\(cur)")) {
                     ForEach(presets, id: \.self) { v in
-                        Toggle("×" + String(format: "%g", v), isOn: Binding(get: { abs(cur - v) < 0.0005 }, set: { _ in bind(c, \.speed).wrappedValue = v }))
+                        Toggle("×" + String(format: "%g", v), isOn: Binding(get: { abs(cur - v) < 0.0005 }, set: { _ in m.setSpeed(v) }))
                     }
                     if !presets.contains(where: { abs($0 - cur) < 0.0005 }) {
                         Divider()
@@ -3866,7 +3868,7 @@ struct MontageInspector: View {
                     Button(T("Своя скорость…")) {
                         let txt = askMontageName(T("Скорость клипа: от 0,1 до 10 (например, 0,8 или 1,25)"), initial: String(format: "%g", cur).replacingOccurrences(of: ".", with: ","))
                         if let t = txt, let v = Double(t.replacingOccurrences(of: ",", with: ".").replacingOccurrences(of: "×", with: "").trimmingCharacters(in: .whitespaces)) {
-                            bind(c, \.speed).wrappedValue = min(10, max(0.1, (v * 1000).rounded() / 1000))
+                            m.setSpeed(min(10, max(0.1, (v * 1000).rounded() / 1000)))
                         }
                     }
                 } label: { Text("×" + String(format: "%g", cur)) }

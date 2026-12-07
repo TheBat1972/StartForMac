@@ -28,7 +28,7 @@ extension MontageModel {
             guard p.runModal() == .OK, let u = p.url else { return }
             url = u
         }
-        let proj = viewProject, dir = Self.projectDir
+        let proj = viewProjectFull, dir = Self.projectDir
         busyText = T("Снимок кадра…"); busyProgress = nil
         DispatchQueue.global(qos: .userInitiated).async {
             var ok = false

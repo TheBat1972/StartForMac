@@ -2266,7 +2266,7 @@ enum MontageRender {
 final class MontageModel: ObservableObject {
     static let shared = MontageModel()
 
-    @Published var project = MProject() { didSet { menuRev &+= 1; syncTracks(); keyCache = nil; projectChanged() } }
+    @Published var project = MProject() { didSet { menuRev &+= 1; syncTracks(); keyCache = nil; projectChanged(old: oldValue) } }
 
     func syncTracks() {
         MTracks.video = min(max(project.vTracks ?? 3, 1), MTracks.maxEach)
@@ -2301,6 +2301,15 @@ final class MontageModel: ObservableObject {
     var contentEnd: Double { project.clips.filter { $0.rec != true }.map { $0.end }.max() ?? 0 }
 
     var viewProject: MProject {
+        let p = viewProjectFull
+        return titlesInLayer ? Self.stripLayerTitles(p) : p
+    }
+
+    /// Простые титры в окне просмотра рисует слой поверх плеера (MontageTitleLayer.swift), а не ffmpeg в куске; в полноэкранном просмотре слоя нет — там титры в куске
+    var titlesInLayer: Bool { Self.titleLayerEnabled && !fullscreenOpen && !wantFullscreen }
+
+    /// Монтаж целиком, со всеми титрами (снимок кадра, полноэкранный просмотр)
+    var viewProjectFull: MProject {
         if recordingMode {
             var p = project
             p.clips = p.clips.filter { $0.rec != true }
@@ -2356,6 +2365,10 @@ final class MontageModel: ObservableObject {
     private let frameCache: NSCache<NSString, NSImage> = { let c = NSCache<NSString, NSImage>(); c.countLimit = 150; return c }()
     private var previewCache: [(key: String, from: Double, len: Double, url: URL)] = []
     static let chunkLen = 10.0
+    /// Сколько кусков просмотра собрано за сеанс (в журнале каждая сборка с отрезком): по нему видно, какая правка вызывает пересборку
+    static var chunkBuilds = 0
+    /// Последние сборки кусков с причинами (окно «Журнал пересборок просмотра»)
+    static var buildLog: [String] = []
     private var projectKey: String {
         if let k = keyCache { return k }
         let e = JSONEncoder(); e.outputFormatting = .sortedKeys
@@ -2545,7 +2558,23 @@ final class MontageModel: ObservableObject {
 
     // MARK: сохранение и отмена
 
-    private func projectChanged() {
+    /// Только то, что влияет на картинку и звук просмотра: заметки, закладки, папки библиотеки, отметки вывода, общая громкость и т. п. отброшены
+    static func previewProjection(_ p: MProject) -> MProject {
+        var q = p
+        // звуковые дорожки нумеруются после видео: добавление дорожки видео (например, под новый титр) сдвигает номера всех звуковых клипов,
+        // хотя ни картинка, ни звук не меняются; поэтому номера звуковых дорожек считаются от их начала, а число дорожек отбрасывается
+        let v = q.vTracks ?? 3
+        q.vTracks = nil; q.aTracks = nil
+        for i in q.clips.indices where q.clips[i].track >= v { q.clips[i].track = 1000 + q.clips[i].track - v }
+        q.folders = nil; q.bookmarks = nil; q.bookmarkLabels = nil; q.markIn = nil; q.markOut = nil; q.masterVolume = nil; q.lockTracks = nil
+        for i in q.media.indices {
+            q.media[i].folder = nil; q.media[i].note = nil; q.media[i].marks = nil; q.media[i].bookmark = nil
+            q.media[i].catalog = nil; q.media[i].probed = false
+        }
+        return q
+    }
+
+    private func projectChanged(old: MProject) {
         saveWork?.cancel()
         let w = DispatchWorkItem { [weak self] in
             guard let self = self else { return }
@@ -2554,6 +2583,9 @@ final class MontageModel: ObservableObject {
         }
         saveWork = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: w)
+        // Правка, не меняющая ни картинку, ни звук (заметки, закладки, папки, разбор библиотеки и т. п.), просмотр не трогает:
+        // не обрывает воспроизведение и ничего не пересобирает
+        if previewKey(old) == previewKey(project) { return }
         // Собранный просмотр больше не соответствует монтажу — убираем его, кадр обновится сам
         if rendering != nil { cancelWork() }
         if playerURL != nil { closePreview() } else { requestFrame() }
@@ -3488,6 +3520,53 @@ final class MontageModel: ObservableObject {
         lastCheckpoint = Date()
         var cl = project.clips
         for i in cl.indices where ids.contains(cl[i].id) { f(&cl[i]) }
+        project.clips = cl
+    }
+
+    /// Скорость выбранных клипов. Длительность меняется, поэтому при включённом «прилипании» всё, что правее на той же дорожке, сдвигается
+    /// вместе (если скорость меняется у нескольких клипов, сдвиги складываются): расстановка клипов сохраняется, клипы не налезают друг на друга
+    func setSpeed(_ v: Double) {
+        var ids = Set(selectedIDs)
+        guard !ids.isEmpty else { return }
+        let open = ids.filter { id in clip(id).map { !isLocked($0) } ?? false }
+        if open.count < ids.count { warnLocked() }
+        ids = open
+        guard !ids.isEmpty else { return }
+        if Date().timeIntervalSince(lastCheckpoint) > 1.0 { checkpoint() }
+        lastCheckpoint = Date()
+        var cl = project.clips
+        var old: [UUID: MClip] = [:]
+        for c in cl { old[c.id] = c }
+        var tracks = Set<Int>()
+        for i in cl.indices where ids.contains(cl[i].id) {
+            if abs(cl[i].speed - v) > 0.0001 { tracks.insert(cl[i].track) }
+            cl[i].speed = v
+        }
+        if snap {
+            // всё считается по прежним положениям (old), потом двигается: тянутся только клипы, стоявшие встык или внахлёст (переход)
+            // с изменившимся клипом, цепочкой до первого разрыва; после разрыва клипы остаются на месте
+            let eps = 0.04
+            var moved: [UUID: Double] = [:]
+            for tr in tracks {
+                let idx = cl.indices.filter { cl[$0].track == tr }.sorted { (old[cl[$0].id]?.start ?? 0) < (old[cl[$1].id]?.start ?? 0) }
+                var acc = 0.0
+                var prevEnd = -Double.infinity
+                for i in idx {
+                    guard let o = old[cl[i].id] else { continue }
+                    if o.start > prevEnd + eps { acc = 0 }          // разрыв: цепочка закончилась
+                    if abs(acc) > 0.0001 { cl[i].start = max(0, o.start + acc); moved[o.id] = cl[i].start - o.start }
+                    acc += cl[i].duration - o.duration
+                    prevEnd = max(prevEnd, o.start + o.duration)
+                }
+            }
+            // связанный звук (или картинка) стоит рядом с сдвинувшимся клипом на другой дорожке: едет с ним
+            for (id, d) in moved {
+                guard let l = old[id]?.linkID else { continue }
+                for j in cl.indices where cl[j].linkID == l && cl[j].id != id && !tracks.contains(cl[j].track) && moved[cl[j].id] == nil {
+                    cl[j].start = max(0, (old[cl[j].id]?.start ?? cl[j].start) + d)
+                }
+            }
+        }
         project.clips = cl
     }
 
@@ -5572,8 +5651,7 @@ final class MontageModel: ObservableObject {
 
     /// Ключ куска: только клипы, попадающие в его отрезок, и настройки проекта — правка в другом месте кусок не сбрасывает
     private func chunkKey(_ vp: MProject, _ from: Double, _ to: Double) -> String {
-        var p = vp
-        p.masterVolume = nil; p.markIn = nil; p.markOut = nil; p.bookmarks = nil; p.bookmarkLabels = nil
+        var p = Self.previewProjection(vp)      // заметки, закладки, папки, разбор библиотеки на сборку не влияют
         p.clips = p.clips.filter { $0.end > from - 4 && $0.start < to + 0.5 }
         let used = Set(p.clips.map { $0.path })
         p.media = p.media.filter { used.contains($0.path) }.map { var m = $0; m.bookmark = nil; return m }     // список библиотеки на сборку не влияет
@@ -5586,15 +5664,52 @@ final class MontageModel: ObservableObject {
             let a = try? FileManager.default.attributesOfItem(atPath: path)
             h.update(data: Data("lut|\(path)|\((a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)|\((a?[.size] as? NSNumber)?.int64Value ?? 0)".utf8))
         }
-        for path in used.sorted() {
-            let a = try? FileManager.default.attributesOfItem(atPath: path)
-            let mt = (a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-            let sz = (a?[.size] as? NSNumber)?.int64Value ?? 0
-            h.update(data: Data("\(path)|\(mt)|\(sz)".utf8))
-        }
+        for path in used.sorted() { h.update(data: Data(fileStamp(path).utf8)) }
         let hex = h.finalize().prefix(12).map { String(format: "%02x", $0) }.joined()
         return "\(hex)@\(from)-\(to)"
     }
+
+    /// Для журнала: что изменилось в отрезке с прошлой сборки этого же куска (клипы окна, настройки проекта или файлы)
+    private var lastBuildParts: [String: (settings: String, clips: [UUID: String], files: String)] = [:]
+
+    private func explainBuild(_ vp: MProject, _ from: Double, _ to: Double) -> String {
+        var p = Self.previewProjection(vp)
+        p.clips = p.clips.filter { $0.end > from - 4 && $0.start < to + 0.5 }
+        let used = Set(p.clips.map { $0.path })
+        let e = JSONEncoder(); e.outputFormatting = .sortedKeys
+        func hash(_ d: Data?) -> String { SHA256.hash(data: d ?? Data()).prefix(4).map { String(format: "%02x", $0) }.joined() }
+        var clips: [UUID: String] = [:]
+        for c in p.clips { clips[c.id] = hash(try? e.encode(c)) }
+        var q = p
+        q.clips = []
+        q.media = q.media.filter { used.contains($0.path) }.map { var m = $0; m.bookmark = nil; return m }
+        let parts = (settings: hash(try? e.encode(q)), clips: clips, files: used.sorted().map { fileStamp($0) }.joined(separator: ";"))
+        let span = "\(from)-\(to)"
+        defer { lastBuildParts[span] = parts }
+        guard let old = lastBuildParts[span] else { return T("первая сборка этого куска") }
+        var why: [String] = []
+        if old.settings != parts.settings { why.append(T("настройки проекта (дорожки, дакинг, размер кадра…)")) }
+        if old.files != parts.files { why.append(T("исходные файлы")) }
+        let changed = parts.clips.filter { old.clips[$0.key] != $0.value }.map { $0.key }
+        let gone = old.clips.keys.filter { parts.clips[$0] == nil }
+        if !changed.isEmpty || !gone.isEmpty {
+            let names = p.clips.filter { changed.contains($0.id) }.prefix(3).map { "\($0.kind) «\($0.name)»" }.joined(separator: ", ")
+            why.append(Tf("клипы окна: изменено %@%@, ушло из окна %@", String(changed.count), names.isEmpty ? "" : " (" + names + ")", String(gone.count)))
+        }
+        return why.isEmpty ? T("ничего не изменилось (кусок вытеснен из кеша)") : why.joined(separator: "; ")
+    }
+
+    /// Отпечаток файла (путь, время изменения, размер); читается с диска не чаще раза в 10 секунд: ключи считаются по всем кускам сразу
+    private func fileStamp(_ path: String) -> String {
+        if let c = stampCache[path], Date().timeIntervalSince(c.at) < 10 { return c.stamp }
+        let a = try? FileManager.default.attributesOfItem(atPath: path)
+        let mt = (a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let sz = (a?[.size] as? NSNumber)?.int64Value ?? 0
+        let s = "\(path)|\(mt)|\(sz)"
+        stampCache[path] = (Date(), s)
+        return s
+    }
+    private var stampCache: [String: (at: Date, stamp: String)] = [:]
 
     private func cachedChunk(_ key: String) -> (from: Double, len: Double, url: URL)? {
         guard let i = previewCache.firstIndex(where: { $0.key == key && FileManager.default.fileExists(atPath: $0.url.path) }) else { return nil }
@@ -5727,6 +5842,12 @@ final class MontageModel: ObservableObject {
         guard let t = ToolsManager.shared.tools, exporting == nil else { completion(nil, nil); return }
         if foreground { rendering = 0; stopRequested = false } else if rendering != nil { completion(nil, nil); return }
         chunkBuilding[key] = [completion]
+        Self.chunkBuilds += 1
+        let df = DateFormatter(); df.dateFormat = "HH:mm:ss"
+        let entry = Tf("%@ — кусок %@–%@ с (%@): %@", df.string(from: Date()), String(Int(from)), String(Int(to)), T(foreground ? "сразу" : "впрок"), explainBuild(vp, from, to))
+        Self.buildLog.append(entry)
+        if Self.buildLog.count > 200 { Self.buildLog.removeFirst(Self.buildLog.count - 200) }
+        NSLog("[Монтаж] %@", entry)
         let dir = Self.projectDir
         let out = Self.cacheDir.appendingPathComponent("pv-" + key.replacingOccurrences(of: "@", with: "_").replacingOccurrences(of: ".", with: "p") + ".mov")
         DispatchQueue.global(qos: foreground ? .userInitiated : .utility).async {
@@ -5774,6 +5895,7 @@ final class MontageModel: ObservableObject {
     /// Собирает отрезок в маленькое видео и показывает в окне предпросмотра
     func renderPreview(fullscreen: Bool = false, play: Bool = true) {
         guard ToolsManager.shared.tools != nil, rendering == nil, exporting == nil else { return }
+        wantFullscreen = fullscreen          // до выбора проекта: в полноэкранном просмотре титры идут в куске, а не слоем
         let vp = viewProject
         let vTotal = total
         let ph = min(max(playhead, 0), max(0, vTotal - 0.1))
@@ -5787,7 +5909,6 @@ final class MontageModel: ObservableObject {
             let to = min(vTotal, ((ph + 5) / Self.chunkLen).rounded(.up) * Self.chunkLen)
             if to - from > 0.1 { span = (from, to) }
         }
-        wantFullscreen = fullscreen
         pendingPlay = play
         // Уже собранный и не устаревший кусок, в который попадает маркер, берём из кеша — заново ничего не собираем
         if let hit = previewCache.reversed().first(where: { e in
