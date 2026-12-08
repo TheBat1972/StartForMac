@@ -115,7 +115,7 @@ final class MontageWindowController: NSObject, NSWindowDelegate {
                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
                          backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
-        w.contentMinSize = NSSize(width: 1100, height: 800)      // значки вместо подписей и в два ряда: окно сжимается сильнее     // минимум для содержимого, без заголовка окна: иначе верх содержимого уходит под заголовок
+        w.contentMinSize = NSSize(width: 1170, height: 800)      // значки вместо подписей и в два ряда: окно сжимается сильнее     // минимум для содержимого, без заголовка окна: иначе верх содержимого уходит под заголовок
         w.contentView = NSHostingView(rootView: LangRefresh { MontageRootView(m: MontageModel.shared) })
         w.delegate = self
         if !MWindowPlace.apply(w, "MontageWindow") { w.center() }      // место и монитор запоминаются
@@ -202,6 +202,10 @@ final class MontageWindowController: NSObject, NSWindowDelegate {
         // щелчок вне поля ввода снимает с него фокус — иначе ⌘C, ⌘V и другие сочетания достаются полю поиска, а не монтажу
         if clickMonitor == nil {
             clickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
+                // первый щелчок по неактивному окну монтажа не «тратится» на активацию: окно становится главным до разбора щелчка и тот сразу работает (тащит клип, ставит маркер)
+                if let self = self, let w = e.window, self.isMine(w), !w.isKeyWindow, w.canBecomeKey, NSApp.modalWindow == nil, !(w is NSPanel) {
+                    w.makeKeyAndOrderFront(nil)
+                }
                 guard let self = self, let w = e.window, self.isMine(w), w.firstResponder is NSTextView,
                       var v = w.contentView?.hitTest(e.locationInWindow) else { return e }
                 while true {
@@ -311,10 +315,10 @@ struct MontageRootView: View {
     @State private var inspStartOne: CGFloat? = nil
     @State private var topW: CGFloat = 0
     private let previewMin: CGFloat = 320
-    private var libRange: ClosedRange<CGFloat> { 250...max(250, min(520, topW > 0 ? topW - inspShown - previewMin - 32 : 520)) }
-    private var inspRange: ClosedRange<CGFloat> { 260...max(260, min(520, topW > 0 ? topW - libShown - previewMin - 32 : 520)) }
+    private var libRange: ClosedRange<CGFloat> { 250...max(250, min(720, topW > 0 ? topW - inspShown - previewMin - 32 : 520)) }
+    private var inspRange: ClosedRange<CGFloat> { 260...max(260, min(720, topW > 0 ? topW - libShown - previewMin - 32 : 520)) }
     private var libShown: CGFloat { min(max(CGFloat(libOneSaved), 250), libRange.upperBound) }
-    private var inspShown: CGFloat { min(max(CGFloat(inspOneSaved), 260), max(260, min(520, topW > 0 ? topW - CGFloat(max(250, min(libOneSaved, 520))) - previewMin - 32 : 520))) }
+    private var inspShown: CGFloat { min(max(CGFloat(inspOneSaved), 260), max(260, min(720, topW > 0 ? topW - CGFloat(max(250, min(libOneSaved, 720))) - previewMin - 32 : 520))) }
     private var libBinding: Binding<CGFloat> { Binding(get: { libShown }, set: { libOneSaved = Double($0) }) }
     private var inspBinding: Binding<CGFloat> { Binding(get: { inspShown }, set: { inspOneSaved = Double($0) }) }
     private let maxShrink: CGFloat = 80             // не меньше четырёх дорожек
@@ -363,7 +367,7 @@ struct MontageRootView: View {
             .padding(.horizontal, 6).padding(.bottom, 4)
             .frame(height: 352 + 4 - shrink)
         }
-        .frame(minWidth: 1100, minHeight: 800)
+        .frame(minWidth: 1170, minHeight: 800)
         .fileDrop(targeted: $targeted, ignoreText: true) { m.dropFiles($0) }
         .sheet(isPresented: $showComponents) { MontageComponentsSheet(close: { showComponents = false }) }
         .sheet(isPresented: $m.bookmarksOpen) { MontageBookmarksSheet(m: m, close: { m.bookmarksOpen = false }) }
@@ -691,9 +695,9 @@ struct MontageDockView: View {
                         MediaBin(m: m).frame(width: CGFloat(libWSaved)).mZone()
                             // окно не уже, чем библиотека, просмотр и свойства вместе: иначе свойства обрезаются правым краем
                             .background(MWindowMinWidth(width: CGFloat(libWSaved) + CGFloat(propWSaved) + 320 + 40, height: 460))
-                        MDivider(width: libW, range: 250...520, grow: 1, store: $libStart)
+                        MDivider(width: libW, range: 250...720, grow: 1, store: $libStart)
                         MontagePreview(m: m).frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity).mZone()
-                        MDivider(width: propW, range: 260...520, grow: -1, store: $propStart)
+                        MDivider(width: propW, range: 260...720, grow: -1, store: $propStart)
                         VStack(spacing: 6) {
                             MontageProjectBar(m: m, showExport: $showExport, showComponents: $showComponents)
                             MontageInspector(m: m).mZone()
@@ -880,8 +884,9 @@ struct MontageProjectBar: View {
             .menuStyle(.borderlessButton).fixedSize().mMenuIcon("folder", .purple)
             .help(T("Открыть и сохранить проект, размер кадра, частота кадров, вывод в файл"))
             HStack(spacing: 5) {
-            MFrozenMenu(key: mfKey("L_ai")) {
-                Button(T("Команда монтажёру…")) { m.aiCommand() }
+            MFrozenMenu(key: mfKey("L_ai\(AIClient.ready)")) {
+                let ok = AIClient.ready         // без настроенного помощника (сеть или локальная модель) пункты, которым он нужен, серые
+                Button(T("Команда монтажёру…")) { m.aiCommand() }.disabled(!ok)
                     .help(T("Опишите словами, что сделать со столом: помощник составит список действий, и вы подтвердите его"))
                 Button(T("Разобрать библиотеку")) { m.aiAnalyseLibrary() }.disabled(!AICfg.canSee || m.project.media.isEmpty)
                     .help(T("Разберёт библиотеку: каталог материала, закладки «кто и где» у видео, затем отчёт о сделанном; разобранное пропускается, «Отмена» в любой момент"))
@@ -893,8 +898,14 @@ struct MontageProjectBar: View {
                         .help(T("Все фото библиотеки подряд, случайные переходы, наезды и панорамы, затемнение в конце и подходящая музыка (если звук разобран в каталоге)"))
                     Button(T("Монтаж под ритм музыки…")) { m.aiBeatScenario() }
                         .help(T("Склейки клипов ставятся на биты музыки: темп и биты находятся по самому звуку; клипы — выбранные или все на нижней видеодорожке, музыка — выбранный или самый длинный звуковой клип"))
+                    Button(T("Случайные переходы")) { m.aiRandomTransitionsScenario() }.disabled(m.project.clips.count < 2)
+                        .help(T("На стыки выбранных клипов (или всех клипов стола) ставятся разные переходы из всего списка, соседние не повторяются; клипы втягиваются друг на друга, если включено прилипание. Нейросеть не нужна"))
+                    Button(T("Разрезать по сменам плана…")) { m.splitByScenes() }.disabled(m.selection == nil)
+                        .help(T("Выбранный клип режется в местах резкой смены кадра; нейросеть не нужна"))
                     Button(T("Разрезать по закладкам")) { m.aiCutByMarksScenario() }.disabled(m.selectedClips.isEmpty)
                         .help(T("Выбранные видеоклипы режутся по закладкам «кто и где», которые поставил помощник: в месте настоящей смены плана, точно по кадру; закладки файла заменяются закладками стола с теми же названиями"))
+                    Button(T("Найти объекты и поставить закладки…")) { m.aiObjectsScenario() }.disabled(m.project.clips.isEmpty)
+                        .help(T("Напишите словами, что искать в кадрах выбранных клипов (или всех клипов стола): люди, лица, кошки и собаки, текст, штрихкоды, номера, транспорт, вода, небо и другое. Там, где это появляется, встанут жёлтые закладки файла. Простое находится без нейросети, сложное («красная машина») ищет помощник ИИ, если он видит картинки"))
                     Button(T("Закладки стола по жёлтым")) { m.marksToTimelineScenario() }
                         .help(T("Жёлтые закладки файлов на клипах повторяются закладками на линии времени с теми же названиями; жёлтые остаются. Клипы — выбранные или все"))
                     Button(T("Вертикальное видео 9:16")) { m.aiVerticalScenario() }
@@ -903,27 +914,27 @@ struct MontageProjectBar: View {
                 Menu(T("Субтитры")) {
                     Button(T("Субтитры из речи клипа")) { m.aiSubtitlesFromSpeech() }.disabled(m.selection == nil)
                         .help(T("Речь выбранного клипа распознаётся и ложится на стол субтитрами"))
-                    Button(T("Субтитры на другом языке…")) { m.aiSubtitlesInLanguage() }.disabled(m.selection == nil)
+                    Button(T("Субтитры на другом языке…")) { m.aiSubtitlesInLanguage() }.disabled(m.selection == nil).disabled(!ok)
                         .help(T("Укажите язык речи и язык субтитров: помощник распознает речь выбранного клипа, переведёт и разобьёт по смыслу, субтитры сразу лягут на стол"))
-                    Button(T("Исправить текст субтитров")) { m.aiFixSubtitles() }
+                    Button(T("Исправить текст субтитров")) { m.aiFixSubtitles() }.disabled(!ok)
                         .help(T("Помощник исправит орфографию, пунктуацию и ошибки распознавания в субтитрах на столе"))
-                    Button(T("Перевести субтитры…")) { m.aiTranslateSubtitles() }
+                    Button(T("Перевести субтитры…")) { m.aiTranslateSubtitles() }.disabled(!ok)
                         .help(T("Помощник переведёт субтитры на столе на другой язык"))
-                    Button(T("Разбить субтитры по смыслу")) { m.aiResplitSubtitles() }
+                    Button(T("Разбить субтитры по смыслу")) { m.aiResplitSubtitles() }.disabled(!ok)
                         .help(T("Речь выбранного клипа заново делится на реплики по смыслу: не рвутся предлоги и устойчивые сочетания"))
                 }
                 Menu(T("Речь и поиск")) {
-                    Button(T("Найти лучшие моменты…")) { m.aiHighlights() }.disabled(m.selection == nil)
+                    Button(T("Найти лучшие моменты…")) { m.aiHighlights() }.disabled(m.selection == nil).disabled(!ok)
                         .help(T("Помощник прочитает расшифровку речи выбранного клипа и отметит самые яркие и важные моменты"))
-                    Button(T("Найти по смыслу…")) { m.aiSearch() }.disabled(m.selection == nil)
+                    Button(T("Найти по смыслу…")) { m.aiSearch() }.disabled(m.selection == nil).disabled(!ok)
                         .help(T("Опишите словами, что искать в речи клипа: помощник отметит места по смыслу"))
-                    Button(T("Почистить речь…")) { m.aiCleanSpeech() }.disabled(m.selection == nil)
+                    Button(T("Почистить речь…")) { m.aiCleanSpeech() }.disabled(m.selection == nil).disabled(!ok)
                         .help(T("Запинки, слова-паразиты и повторы фраз: помощник покажет список, вырежется только после подтверждения"))
                 }
                 Menu(T("Для публикации")) {
-                    Button(T("Главы и описание…")) { m.aiChapters() }.disabled(m.selection == nil)
+                    Button(T("Главы и описание…")) { m.aiChapters() }.disabled(m.selection == nil).disabled(!ok)
                         .help(T("Заголовок, описание, теги и главы с тайм-кодами по речи клипа; главы можно поставить закладками"))
-                    Button(T("Пересказ")) { m.aiSummary() }.disabled(m.selection == nil)
+                    Button(T("Пересказ")) { m.aiSummary() }.disabled(m.selection == nil).disabled(!ok)
                         .help(T("Краткий пересказ речи клипа и главные мысли"))
                 }
                 Menu(T("Разметка")) {
@@ -931,14 +942,14 @@ struct MontageProjectBar: View {
                         .help(AICfg.canSee ? T("Помощник посмотрит кадры выбранных видеоклипов и поставит закладки файла: кто или что и где находится. Работает и с моделью в сети, и с локальной.")
                                            : AICfg.cannotSeeHint)
                     Divider()
-                    Button(T("Найти по описанию…")) { m.aiFindByDescription() }
+                    Button(T("Найти по описанию…")) { m.aiFindByDescription() }.disabled(!ok)
                         .help(T("Поиск по закладкам файлов библиотеки: «человек в красной куртке», «кадры с морем». Найденное можно положить на стол или отметить закладками."))
-                    Button(T("Подобрать перебивки…")) { m.aiBroll() }.disabled(m.selection == nil)
+                    Button(T("Подобрать перебивки…")) { m.aiBroll() }.disabled(m.selection == nil).disabled(!ok)
                         .help(T("Для речи выбранного клипа помощник предложит, какие кадры других файлов положить поверх (по закладкам файлов)"))
-                    Button(T("Выбрать лучший дубль…")) { m.aiPickTake() }.disabled(m.selectedClips.count < 2)
+                    Button(T("Выбрать лучший дубль…")) { m.aiPickTake() }.disabled(m.selectedClips.count < 2).disabled(!ok)
                         .help(T("Выберите несколько дублей одной сцены: помощник сравнит речь и кадры и предложит оставить лучший"))
                     Divider()
-                    Button(T("Сводка по проекту…")) { m.aiProjectSummary() }
+                    Button(T("Сводка по проекту…")) { m.aiProjectSummary() }.disabled(!ok)
                         .help(T("О чём проект, из каких частей он состоит и чего не хватает"))
                 }
                 Menu(T("Видео обработка")) {
@@ -946,10 +957,16 @@ struct MontageProjectBar: View {
                         .help(T("Помощник найдёт лица на выбранных клипах (а без выбора — на всём столе) и поставит слои размытия, которые следуют за лицом"))
                     Button(T("Размыть номера машин")) { m.aiQuick("hide", ["what": "plates", "mode": "blur"]) }.disabled(m.project.clips.isEmpty)
                         .help(T("Помощник найдёт автомобильные номера и поставит слои размытия, которые следуют за номером; мелкие и смазанные номера могут быть пропущены"))
+                    Button(T("Размыть текст (экраны, документы, вывески)")) { m.aiQuick("hide", ["what": "text", "mode": "blur"]) }.disabled(m.project.clips.isEmpty)
+                        .help(T("Помощник найдёт текст на выбранных клипах (а без выбора — на всём столе): надписи на экранах, документах и вывесках — и поставит слои размытия, которые следуют за ним; мелкий и смазанный текст может быть пропущен"))
+                    Button(T("Размыть штрихкоды и QR-коды")) { m.aiQuick("hide", ["what": "codes", "mode": "blur"]) }.disabled(m.project.clips.isEmpty)
+                        .help(T("Помощник найдёт штрихкоды и QR-коды и поставит слои размытия, которые следуют за ними"))
+                    Button(T("Размыть животных")) { m.aiQuick("hide", ["what": "animals", "mode": "blur"]) }.disabled(m.project.clips.isEmpty)
+                        .help(T("Помощник найдёт кошек и собак (так умеет система) и поставит слои размытия, которые следуют за животным"))
                     Button(T("Закрыть лица мозаикой")) { m.aiQuick("hide", ["what": "faces", "mode": "mosaic"]) }.disabled(m.project.clips.isEmpty)
                     Button(T("Закрыть номера мозаикой")) { m.aiQuick("hide", ["what": "plates", "mode": "mosaic"]) }.disabled(m.project.clips.isEmpty)
                     Divider()
-                    Button(T("Подобрать фото к ролику…")) { m.aiPhotosMenu() }.disabled(m.selected?.kind != .video || !m.project.media.contains { $0.isImage })
+                    Button(T("Подобрать фото к ролику…")) { m.aiPhotosMenu() }.disabled(m.selected?.kind != .video || !m.project.media.contains { $0.isImage }).disabled(!ok)
                         .help(T("Выберите ролик на столе: помощник подберёт к нему фото из библиотеки и положит их поверх на свободную дорожку, поровну по времени ролика"))
                     Button(T("Коллаж из выбранных")) { m.aiQuick("collage") }.disabled(m.selectedIDs.count < 2)
                         .help(T("Выбранные клипы встают рядом в сетку и играют одновременно"))
@@ -966,12 +983,13 @@ struct MontageProjectBar: View {
                     Button(T("Титры по настроению клипов…")) { m.aiMoodTitles() }.disabled(m.selection == nil || !AICfg.canSee)
                         .help(AICfg.canSee ? T("Выберите один или несколько клипов: помощник посмотрит их кадры и подберёт к каждому шаблон художественного титра и текст")
                                            : AICfg.cannotSeeHint)
-                    Button(T("Подобрать музыку по настроению…")) { m.aiPickMusic() }.disabled(m.aiMusicState().total == 0)
+                    Button(T("Подобрать музыку по настроению…")) { m.aiPickMusic() }.disabled(m.aiMusicState().total == 0).disabled(!ok)
                         .help(T("Помощник выберет из звуковых файлов библиотеки те, что подходят по настроению; нужно, чтобы звук был разобран в каталоге материала"))
                 }
                 Button(T("Проверить проект")) { m.aiReview() }
                     .help(T("Пустые места, сломанные переходы, потерянные файлы, тихий звук; если помощник видит картинки, он ещё смотрит выборку кадров (тёмные и размытые кадры, лишние предметы); замечания можно отметить закладками и попросить совет"))
                 Divider()
+                if !ok { Text(T("Серые пункты работают с помощником ИИ — настройте его")) }
                 Button(T("Настройки помощника…")) { AIAssistant.showSettings() }
             } label: { Text(T("ИИ")) }
                 .menuStyle(.borderlessButton).fixedSize().mMenuIcon("sparkles", .blue)
@@ -1755,10 +1773,11 @@ struct MSkimOverlay: NSViewRepresentable {
         override func mouseMoved(with e: NSEvent) {
             guard let m = m else { return }
             let p = convert(e.locationInWindow, from: nil)
+            m.hoverTime = max(0, Double(p.x) / max(0.0001, m.pps))
             let nx: CGFloat? = m.skim(Double(p.x) / max(0.0001, m.pps)) ? p.x : nil
             if nx != x { x = nx; needsDisplay = true }
         }
-        override func mouseExited(with e: NSEvent) { m?.endSkim(); if x != nil { x = nil; needsDisplay = true } }
+        override func mouseExited(with e: NSEvent) { m?.hoverTime = nil; m?.endSkim(); if x != nil { x = nil; needsDisplay = true } }
         override func draw(_ dirtyRect: NSRect) {
             guard let x = x else { return }
             NSColor.systemOrange.withAlphaComponent(0.85).setFill()
@@ -3000,7 +3019,7 @@ struct MontageTimeline: View {
                                 if m.sourcePath == nil { MLevelBar(m: m, track: t, vertical: true).frame(width: 7).padding(.vertical, 5).padding(.trailing, 3) }
                             }
                                 .frame(width: labelW, height: rowH)
-                                .background(m.activeTrack == t ? Color.accentColor.opacity(0.35) : rowColor(t, 0))
+                                .background(m.litTrack == t ? Color.accentColor.opacity(0.35) : rowColor(t, 0))
                                 .contentShape(Rectangle())
                                 .onTapGesture { m.selection = nil; m.activeTrack = t }
                                 .help(T("Щелчок выбирает дорожку: туда пойдёт вставка"))
@@ -3184,11 +3203,11 @@ struct MontageTimeline: View {
         ZStack(alignment: .topLeading) {
             VStack(spacing: 0) {
                 ForEach(Array(MTracks.order.enumerated()), id: \.element) { i, t in
-                    Rectangle().fill(m.activeTrack == t ? Color.accentColor.opacity(0.18) : rowColor(t, i)).frame(width: contentWidth, height: rowH)
+                    Rectangle().fill(m.litTrack == t ? Color.accentColor.opacity(0.18) : rowColor(t, i)).frame(width: contentWidth, height: rowH)
                         .overlay(m.trackLocked(t) ? Color.orange.opacity(0.10) : Color.clear)
                         .overlay(Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1), alignment: .bottom)
                         .contentShape(Rectangle())
-                        .onTapGesture { m.selection = nil; m.activeTrack = t }
+                        .onTapGesture { m.selection = nil; m.activeTrack = t; m.markerToHover() }      // любой щелчок по дорожке — маркер сюда
                 }
             }
             .contentShape(Rectangle())
@@ -3467,13 +3486,13 @@ struct MClipView: View {
                         let frac = clip.isRev ? 1 - fr0 : fr0
                         if frac >= 0 && frac <= 1 {
                             HStack(spacing: 3) {
-                                Image(systemName: "bookmark.fill").font(.system(size: 11, weight: .medium)).foregroundColor(.yellow)
+                                Image(systemName: "bookmark.fill").font(.system(size: 11, weight: .medium)).foregroundColor(mk.pt != nil ? .cyan : .yellow)
                                     .shadow(color: .black, radius: 1)
                                 if hoverMark == mk.id {
                                     Text(mk.text.isEmpty ? mtTime(mk.time) : mk.text)
                                         .font(.system(size: 9, weight: .semibold)).foregroundColor(.black).lineLimit(1)
                                         .padding(.horizontal, 4).padding(.vertical, 1)
-                                        .background(Capsule().fill(Color.yellow))
+                                        .background(Capsule().fill(mk.pt != nil ? Color.cyan : Color.yellow))
                                         .shadow(color: .black.opacity(0.4), radius: 1)
                                 }
                             }
@@ -3485,6 +3504,11 @@ struct MClipView: View {
                                 .zIndex(hoverMark == mk.id ? 1 : 0)
                                 .offset(x: CGFloat(frac) * w - 5)
                                 .contextMenu {
+                                    // голубая закладка найденного объекта: маска по этому объекту (окно маски открывается на этом кадре с уже выбранным объектом)
+                                    if mk.pt != nil {
+                                        Button(T("Построить маску по объекту…")) { m.maskFromMark(clip, mk) }
+                                        Divider()
+                                    }
                                     // обычная закладка на линии времени в том же месте и с тем же названием; жёлтая остаётся
                                     Button(T("Сделать закладкой на линии времени")) {
                                         let t = clip.start + (clip.isRev ? (clip.outPoint - mk.time) : (mk.time - clip.inPoint)) / clip.speed
@@ -3556,6 +3580,7 @@ struct MClipView: View {
             if clip.kind == .video || clip.kind == .image { m.finishMatchColor(reference: clip, at: Double(v.location.x) / max(1, m.pps)) } else { m.cancelMatchColorPick() }
         }, including: m.matchPicking ? .all : .none)
         .onTapGesture {
+            if !m.matchPicking && m.linkingFrom == nil { m.markerToHover() }      // любой щелчок по клипу — маркер сюда (кроме выбора образца и связывания)
             if m.matchPicking {
                 // клип-образец уже выбран жестом выше
             } else if let from = m.linkingFrom, from != clip.id {      // режим «Связать»: этот клип связывается с выбранным ранее
@@ -5303,7 +5328,7 @@ struct MontageExportSheet: View {
                     }
                 }
                 OptionRow(T("Библиотека")) {
-                    Toggle(T("Добавить готовый файл в библиотеку"), isOn: $s.addToLibrary).toggleStyle(.checkbox)
+                    Toggle(T("Добавлять собранное в библиотеку"), isOn: $s.addToLibrary).toggleStyle(.checkbox)
                 }
                 OptionRow(L("vid.sound")) {
                     Picker("", selection: $s.sound) {

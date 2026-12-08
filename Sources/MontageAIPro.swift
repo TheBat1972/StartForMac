@@ -266,6 +266,8 @@ extension MontageModel {
 
     /// Разные переходы для «разных/случайных»
     private static let transitionPool: [MTransition] = [.dissolve, .slide, .push, .wipeRight, .zoom, .blur, .dip, .iris, .diagonal, .flash]
+    /// Для сценария «Случайные переходы»: все переходы из меню, кроме «по своей маске» (ему нужна картинка маски)
+    private static let transitionPoolAll: [MTransition] = MTransition.groups.flatMap { $0.items }.filter { $0 != .mask && $0 != .none }
 
     /// Переход без id клипа: любая ссылка, которой нет на столе (модель клипов ещё не видела), значит «на рабочий набор»
     func aiTransitionForSet(_ op: AIOp) -> Bool { op.clip == nil }
@@ -284,7 +286,8 @@ extension MontageModel {
             var tr = fixed ?? .dissolve
             if fixed == nil {
                 var n = 0
-                repeat { tr = Self.transitionPool.randomElement() ?? .dissolve; n += 1 } while tr == prev && n < 10
+                let pool = op.data["wide"] as? Bool == true ? Self.transitionPoolAll : Self.transitionPool
+                repeat { tr = pool.randomElement() ?? .dissolve; n += 1 } while tr == prev && n < 10
             }
             prev = tr
             selection = c.id; extra.removeAll()

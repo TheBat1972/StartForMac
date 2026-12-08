@@ -818,6 +818,8 @@ struct MMark: Identifiable, Codable, Equatable {
     var time: Double
     var text: String
     var color: Int? = nil         // цвет закладки на линии времени (номер в палитре); у закладок файла не используется
+    var obj: String? = nil        // закладка найденного объекта («Найти объекты…»): вид; такая закладка голубая
+    var pt: [Double]? = nil       // где объект стоял в кадре (доли, от левого верхнего угла): по этой точке строится маска
 }
 
 /// Папка библиотеки
@@ -2448,7 +2450,15 @@ final class MontageModel: ObservableObject {
         guard loopMarks, let a = project.markIn, let b = project.markOut, b - a > 0.2 else { return nil }
         return (a, b)
     }
+    /// Где сейчас плеер нового движка (nil — не играет): маркер берёт время прямо у плеера
+    var engineTimeNow: (() -> Double?)?
     func estimatedPlayhead(_ now: Date) -> Double {
+        // новый движок: время берётся у самого плеера — без угадывания вперёд. Угадывание (+0,25 с от последнего обновления)
+        // при пуске забегало вперёд, пока плеер ещё не тронулся, и маркер отскакивал назад, будто пуск идёт несколько раз
+        if playerURL == MEngine.liveURL {
+            if isPlaying, let t = engineTimeNow?() { return min(max(0, t), max(total, playhead)) }
+            return playhead
+        }
         let e = playhead + (restarting ? 0 : min(0.25, max(0, now.timeIntervalSince(playheadStamp))))
         return min(max(0, e), max(total, playhead))
     }
@@ -4306,7 +4316,7 @@ final class MontageModel: ObservableObject {
     }
 
     func split() {
-        let t = playhead
+        let t = (skimming ? scrubTime : nil) ?? playhead      // просмотр наведением включён и мышь над дорожками: режем по оранжевой линии, иначе по маркеру
         var ids: [UUID] = []
         if selection != nil {
             ids = expandedSelection().filter { $0.start + 0.05 < t && $0.end - 0.05 > t }.map { $0.id }
@@ -4471,7 +4481,14 @@ final class MontageModel: ObservableObject {
         if t == .none {
             // без перехода нахлёста быть не может: клип выталкивается вправо до конца левого соседа и толкает всё правее (и связанные)
             for id in ids { pushOutOverlap(id) }
-        } else if snap, ids.count == 1, let id = ids.first { snapJunction(id) }
+        } else if snap { snapJunctions(ids) }
+    }
+
+    /// Втягивает на левый клип каждый из выбранных клипов (слева направо: после каждого сдвига положения читаются заново),
+    /// так что переход, поставленный сразу на несколько кусков, не оставляет их стоять встык
+    private func snapJunctions(_ ids: [UUID]) {
+        let order = ids.compactMap { clip($0) }.filter { $0.isVisual }.sorted { ($0.track, $0.start) < ($1.track, $1.start) }.map { $0.id }
+        for id in order { snapJunction(id) }
     }
 
     // MARK: примерка перехода (новый движок)
@@ -4528,9 +4545,9 @@ final class MontageModel: ObservableObject {
 
     /// Меняет длительность перехода; при включённом прилипании клип сдвигается так, чтобы нахлёст был равен длине перехода
     func setTransitionDur(_ v: Double) {
-        let single = selectedIDs.count == 1 ? selectedIDs.first : nil
+        let ids = selectedIDs
         editSelected { $0.transitionDur = v }
-        if snap, let id = single { snapJunction(id) }
+        if snap { snapJunctions(ids) }
     }
 
     /// Ставит нахлёст клипа с левым соседом равным длине перехода: клип и всё правее него (и связанные с ним, вместе со своими дорожками) едут вместе
@@ -5128,6 +5145,15 @@ final class MontageModel: ObservableObject {
     /// Вставляет скопированное так, что самый левый клип встаёт на указатель; дорожки сохраняются
     /// Дорожка, выбранная щелчком по её названию или по пустому месту: туда пойдёт вставка
     @Published var activeTrack: Int?
+    /// Время под мышью над дорожками (nil — мышь не над дорожками): двойной щелчок по клипу или дорожке ставит сюда маркер
+    var hoverTime: Double?
+    func markerToHover() {
+        guard let t = hoverTime else { return }
+        endSkim()
+        playhead = min(max(0, t), max(0, total))
+    }
+    /// Дорожка, подсвеченная как выбранная: выбранная щелчком, а если выбран клип — его дорожка
+    var litTrack: Int? { activeTrack ?? selected?.track }
 
     /// Скопированное с дорожками, перенесёнными на выбранную дорожку (если она того же вида — видео/звук)
     /// Раскладка буфера по дорожкам: видео — от выбранной видеодорожки вверх, звук — от выбранной звуковой дальше (A1 → A2 …);
@@ -6157,11 +6183,17 @@ final class MontageModel: ObservableObject {
     @discardableResult
     func skim(_ t: Double) -> Bool {
         guard skimOn, sourcePath == nil, !(playerURL != nil && isPlaying), dragBase == nil, NSEvent.pressedMouseButtons == 0, total > 0.05 else { endSkim(); return false }
-        if playerURL != nil { playerURL = nil }        // остановленный просмотр закрывается: показывается неподвижный кадр
+        // остановленный просмотр старым путём закрывается: показывается неподвижный кадр; плеер нового движка остаётся и сам показывает кадр под мышью
+        if playerURL != nil && playerURL != MEngine.liveURL { playerURL = nil }
         skimming = true
         scrubTime = min(max(0, t), total)
         requestFrame(delay: 0.03)
         return true
+    }
+    /// Пуск при просмотре наведением: маркер встаёт на линию под мышью (как в Final Cut), и наведение заканчивается
+    func skimToPlayhead() {
+        if skimming, let t = scrubTime { playhead = min(max(0, t), max(0, total)) }
+        endSkim()
     }
     func endSkim() {
         guard skimming else { return }
@@ -6184,6 +6216,7 @@ final class MontageModel: ObservableObject {
 
     func togglePlay() {
         shuttle = 0
+        skimToPlayhead()    // как в Final Cut: мышь над дорожками при просмотре наведением — пуск с её линии, иначе — от маркера
         // повтор отрезка: пуск снаружи отрезка начинается с его начала
         if engineActive, !isPlaying, let (a, b) = loopRange, playhead < a - 0.01 || playhead >= b - 0.05 { playhead = a }
         if engineActive && playerURL != MEngine.liveURL { renderPreview(); return }

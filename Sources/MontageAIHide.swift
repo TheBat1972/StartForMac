@@ -8,6 +8,70 @@ import CoreGraphics
 /// по кадрам в дорожки, и на каждую дорожку встаёт слой «Скрытие области» с движущейся рамкой (размытие или мозаика).
 struct AIHideBox { var x: Double, y: Double, w: Double, h: Double }      // центр и размер в долях кадра, y — сверху вниз
 
+/// Что скрывать: лица, автомобильные номера, текст (вывески, экраны, документы), штрихкоды и QR-коды, животные
+enum AIHideKind {
+    case faces, plates, text, codes, animals
+    init(_ what: String?) {
+        switch (what ?? "faces").lowercased() {
+        case "plates", "plate", "number", "numbers": self = .plates
+        case "text", "texts", "sign", "signs", "screen", "screens", "document", "documents": self = .text
+        case "codes", "code", "barcode", "barcodes", "qr": self = .codes
+        case "animals", "animal", "pets", "pet", "dogs", "cats": self = .animals
+        default: self = .faces
+        }
+    }
+    /// мелкие цели: кадры крупнее и реже, дорожки терпят больше пропусков
+    var small: Bool { self != .faces && self != .animals }
+    var ellipse: Bool { self == .faces }
+    var power: Double { self == .faces ? 0.91 : 0.7 }      // лица скрываются на 30% сильнее остального (0,7 × 1,3)
+    var feather: Double { self == .faces ? 0.3 : (self == .animals ? 0.2 : 0.1) }
+    var searchTitle: String {
+        switch self {
+        case .faces: return T("Ищу лица…")
+        case .plates: return T("Ищу автомобильные номера…")
+        case .text: return T("Ищу текст…")
+        case .codes: return T("Ищу штрихкоды…")
+        case .animals: return T("Ищу животных…")
+        }
+    }
+    var notFound: String {
+        switch self {
+        case .faces: return T("Лица не найдены")
+        case .plates: return T("Автомобильные номера не найдены")
+        case .text: return T("Текст не найден")
+        case .codes: return T("Штрихкоды не найдены")
+        case .animals: return T("Животные не найдены")
+        }
+    }
+    var placedFormat: String {
+        switch self {
+        case .faces: return T("Скрыто лиц: %d")
+        case .plates: return T("Скрыто номеров: %d")
+        case .text: return T("Скрыто участков с текстом: %d")
+        case .codes: return T("Скрыто штрихкодов: %d")
+        case .animals: return T("Скрыто животных: %d")
+        }
+    }
+    var describeFormat: String {
+        switch self {
+        case .faces: return T("Скрыть лица на клипах: %d")
+        case .plates: return T("Скрыть автомобильные номера на клипах: %d")
+        case .text: return T("Скрыть текст на клипах: %d")
+        case .codes: return T("Скрыть штрихкоды на клипах: %d")
+        case .animals: return T("Скрыть животных на клипах: %d")
+        }
+    }
+    func detect(_ cg: CGImage) -> [AIHideBox] {
+        switch self {
+        case .faces: return AIHideDetect.faces(cg)
+        case .plates: return AIHideDetect.plates(cg)
+        case .text: return AIHideDetect.text(cg)
+        case .codes: return AIHideDetect.codes(cg)
+        case .animals: return AIHideDetect.animals(cg)
+        }
+    }
+}
+
 enum AIHideDetect {
     private static let plateLetters = "АВЕКМНОРСТУХABEKMHOPCTYX"
 
@@ -31,6 +95,58 @@ enum AIHideDetect {
             guard b.width > 0.012 else { return nil }
             // рамка чуть больше лица: лоб, подбородок, уши
             return AIHideBox(x: Double(b.midX), y: Double(1 - b.midY - b.height * 0.04), w: Double(b.width) * 1.4, h: Double(b.height) * 1.5)
+        }
+    }
+
+    /// Вывески, экраны, документы: строки текста сливаются в участки (соседние и перекрывающиеся строки — в один блок)
+    static func text(_ cg: CGImage) -> [AIHideBox] {
+        let req = VNRecognizeTextRequest()
+        req.recognitionLevel = .accurate
+        req.usesLanguageCorrection = false
+        req.minimumTextHeight = 0.015
+        if #available(macOS 13.0, *) {
+            req.revision = VNRecognizeTextRequestRevision3
+            req.recognitionLanguages = ["ru-RU", "en-US"]
+        }
+        try? VNImageRequestHandler(cgImage: cg, options: [:]).perform([req])
+        var rects: [CGRect] = []
+        for o in req.results ?? [] {
+            guard let c = o.topCandidates(1).first, c.confidence > 0.3, c.string.filter({ $0.isLetter || $0.isNumber }).count >= 2 else { continue }
+            let b = o.boundingBox
+            rects.append(CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height))      // y сверху вниз
+        }
+        var merged = true
+        while merged {
+            merged = false
+            outer: for i in 0..<rects.count {
+                for j in (i + 1)..<max(i + 1, rects.count) {
+                    let a = rects[i], b = rects[j]
+                    let gap = max(a.height, b.height) * 0.9
+                    if a.insetBy(dx: -gap, dy: -gap).intersects(b) {
+                        rects[i] = a.union(b); rects.remove(at: j); merged = true; break outer
+                    }
+                }
+            }
+        }
+        return rects.map { r in AIHideBox(x: Double(r.midX), y: Double(r.midY), w: Double(r.width) * 1.12 + 0.01, h: Double(r.height) * 1.2 + 0.01) }
+    }
+
+    static func codes(_ cg: CGImage) -> [AIHideBox] {
+        let req = VNDetectBarcodesRequest()
+        try? VNImageRequestHandler(cgImage: cg, options: [:]).perform([req])
+        return (req.results ?? []).map { r in
+            let b = r.boundingBox
+            return AIHideBox(x: Double(b.midX), y: Double(1 - b.midY), w: Double(b.width) * 1.2, h: Double(b.height) * 1.2)
+        }
+    }
+
+    /// Кошки и собаки (так умеет Vision)
+    static func animals(_ cg: CGImage) -> [AIHideBox] {
+        let req = VNRecognizeAnimalsRequest()
+        try? VNImageRequestHandler(cgImage: cg, options: [:]).perform([req])
+        return (req.results ?? []).filter { $0.confidence > 0.5 }.map { r in
+            let b = r.boundingBox
+            return AIHideBox(x: Double(b.midX), y: Double(1 - b.midY), w: Double(b.width) * 1.08, h: Double(b.height) * 1.08)
         }
     }
 
@@ -75,16 +191,16 @@ extension MontageModel {
     func aiHideDescribe(_ op: AIOp) -> String? {
         let n = aiVisualSelection.count
         guard n > 0, let w = op.data["what"] as? String else { return nil }
-        let plates = ["plates", "plate", "number", "numbers"].contains(w.lowercased())
-        return String(format: plates ? T("Скрыть автомобильные номера на клипах: %d") : T("Скрыть лица на клипах: %d"), n)
+        return String(format: AIHideKind(w).describeFormat, n)
     }
 
     /// Ищет лица или номера и ставит слои скрытия. done(true), если слои появились
     func aiHide(_ op: AIOp, done: @escaping (Bool) -> Void) {
         guard busyText == nil || busyCancellable, let tools = ToolsManager.shared.tools else { done(false); return }
-        let plates = ["plates", "plate", "number", "numbers"].contains(((op.data["what"] as? String) ?? "faces").lowercased())
+        let kind = AIHideKind(op.data["what"] as? String)
+        let plates = kind.small
         let mode = ((op.data["mode"] as? String) ?? "").lowercased().hasPrefix("mos") ? 1 : 0
-        let power = min(1, max(0.2, aiNum(op.data["power"]) ?? (plates ? 0.7 : 0.91)))      // лица скрываются на 30% сильнее номеров (0,7 × 1,3)
+        let power = min(1, max(0.2, aiNum(op.data["power"]) ?? kind.power))
         let targets = aiVisualSelection.filter { $0.reversed != true && $0.hide == nil }.sorted { $0.start < $1.start }
         guard !targets.isEmpty else { message = T("Нет видео и картинок для просмотра"); done(false); return }
         if targets.contains(where: { isLocked($0) }) { warnLocked(); done(false); return }
@@ -102,7 +218,7 @@ extension MontageModel {
                             crL: cr.l, crT: cr.t, cw: max(0.01, 1 - cr.l - cr.r), ch: max(0.01, 1 - cr.t - cr.b)))
         }
         // в фоне: ход и отмена слева внизу, монтаж не останавливается
-        let title = plates ? T("Ищу автомобильные номера…") : T("Ищу лица…")
+        let title = kind.searchTitle
         guard !bgBusy(title: title) else { message = T("Этот поиск уже идёт — ход слева внизу"); done(false); return }
         let task = startBg(title)
         task.progress = 0
@@ -153,13 +269,13 @@ extension MontageModel {
                         frames.append(img)
                         // распознавание сразу: кадры не копятся в памяти
                         if frames.count > 1 { frames.removeFirst(frames.count - 1) }
-                        let found = plates ? AIHideDetect.plates(img) : AIHideDetect.faces(img)
+                        let found = kind.detect(img)
                         AIHideStore.add(job: j.id, frame: i, boxes: found)
                     }
                     frames = []
                 }
                 if j.image, let img = frames.first {
-                    AIHideStore.add(job: j.id, frame: 0, boxes: plates ? AIHideDetect.plates(img) : AIHideDetect.faces(img))
+                    AIHideStore.add(job: j.id, frame: 0, boxes: kind.detect(img))
                 }
                 // кадры → дорожки (одно лицо или номер во времени)
                 let seq = AIHideStore.take(job: j.id)
@@ -233,15 +349,15 @@ extension MontageModel {
                     return abs(c.start - j.start) < 0.001 && abs(c.end - j.end) < 0.001
                 }
                 guard !found.isEmpty else {
-                    model.message = plates ? T("Автомобильные номера не найдены") : T("Лица не найдены")
+                    model.message = kind.notFound
                     done(false); return
                 }
-                done(model.aiPlaceHide(found, jobsTracks: jobList.reduce(into: [UUID: Int]()) { $0[$1.id] = $1.track }, mode: mode, ellipse: !plates, power: power, plates: plates))
+                done(model.aiPlaceHide(found, jobsTracks: jobList.reduce(into: [UUID: Int]()) { $0[$1.id] = $1.track }, mode: mode, power: power, kind: kind))
             }
         }
     }
 
-    private func aiPlaceHide(_ layers: [AIHideLayer], jobsTracks: [UUID: Int], mode: Int, ellipse: Bool, power: Double, plates: Bool) -> Bool {
+    private func aiPlaceHide(_ layers: [AIHideLayer], jobsTracks: [UUID: Int], mode: Int, power: Double, kind: AIHideKind) -> Bool {
         checkpoint()
         var placed = 0, skipped = 0
         for l in layers.sorted(by: { $0.start < $1.start }) {
@@ -260,13 +376,13 @@ extension MontageModel {
             c.start = l.start
             c.outPoint = max(0.2, l.end - l.start)
             c.adj = true
-            c.hide = MHide(mode: mode, ellipse: ellipse, power: power, feather: plates ? 0.1 : 0.3)
+            c.hide = MHide(mode: mode, ellipse: kind.ellipse, power: power, feather: kind.feather)
             c.keys = l.keys
             project.clips.append(c)
             placed += 1
         }
         guard placed > 0 else { message = T("Нет свободной дорожки для слоёв скрытия"); return false }
-        message = String(format: plates ? T("Скрыто номеров: %d") : T("Скрыто лиц: %d"), placed) + (skipped > 0 ? String(format: T(", не хватило дорожек: %d"), skipped) : "")
+        message = String(format: kind.placedFormat, placed) + (skipped > 0 ? String(format: T(", не хватило дорожек: %d"), skipped) : "")
         return true
     }
 }

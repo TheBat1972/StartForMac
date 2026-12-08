@@ -36,12 +36,22 @@ struct DCRootView: View {
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(DCSection.allCases.filter { $0 != .components }) { s in
-                    DCSidebarItem(icon: s.icon, title: s.title, selected: s == section) { sectionRaw = s.rawValue }
+                let upper = DCSection.allCases.filter { $0 != .components }
+                // подсветка рисуется здесь, в родителе, по текущему разделу — как и содержимое справа, а не внутри пунктов:
+                // пункты на новой macOS не перерисовывались, и подсветка оставалась на прежнем
+                ZStack(alignment: .topLeading) {
+                    if let i = upper.firstIndex(of: section) {
+                        DCSidebarHighlight().offset(y: CGFloat(i) * (DCSectionItem.height + 4))
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(upper) { s in DCSectionItem(section: s) }
+                    }
                 }
                 Spacer()
-                DCSidebarItem(icon: DCSection.components.icon, title: DCSection.components.title,
-                              selected: section == .components) { sectionRaw = DCSection.components.rawValue }
+                ZStack(alignment: .topLeading) {
+                    if section == .components { DCSidebarHighlight() }
+                    DCSectionItem(section: .components)
+                }
             }
             .padding(10)
             .frame(width: 210)
@@ -63,6 +73,39 @@ struct DCRootView: View {
             }
         }
         .frame(minWidth: 1000, minHeight: 660)
+    }
+}
+
+/// Рамка и заливка выбранного раздела
+struct DCSidebarHighlight: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.accentColor.opacity(0.16))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color.accentColor.opacity(0.35), lineWidth: 1))
+            .frame(height: DCSectionItem.height)
+            .allowsHitTesting(false)
+    }
+}
+
+/// Пункт левого меню «Загрузки и конвертации»: сам читает выбранный раздел из настроек, поэтому перерисовывается при любой смене
+struct DCSectionItem: View {
+    static let height: CGFloat = 34
+    let section: DCSection
+    @AppStorage("dc.section") private var raw = DCSection.download.rawValue
+    private var selected: Bool { raw == section.rawValue }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: section.icon).frame(width: 20)
+                .foregroundColor(selected ? .accentColor : .secondary)
+            Text(section.title).fontWeight(selected ? .semibold : .regular)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: Self.height)
+        .contentShape(Rectangle())
+        .onTapGesture { raw = section.rawValue }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 }
 

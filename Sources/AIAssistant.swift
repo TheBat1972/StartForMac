@@ -181,40 +181,87 @@ enum AIClient {
             }
             userContent = parts
         }
+        // Ollama: запрос идёт в его собственный адрес /api/chat — только там можно задать окно модели (num_ctx).
+        // Через совместимый адрес /v1 окно берётся из настроек сервера: если Ollama запущен не «Пуском» (своё приложение при входе),
+        // это 2–4 тысячи токенов, и длинный запрос обрезался с начала вместе с инструкцией — модель просто возвращала текст как есть
+        let native = (url.host == "localhost" || url.host == "127.0.0.1") && url.port == 11434
+        let reqURL = native ? (URL(string: "http://127.0.0.1:11434/api/chat") ?? url) : url
         // локальная модель на слабом железе думает долго (длинная расшифровка + кадры): ждём до получаса, сервису в сети хватает трёх минут
-        var req = URLRequest(url: url, timeoutInterval: (url.host == "localhost" || url.host == "127.0.0.1") ? 1800 : 180)
+        var req = URLRequest(url: reqURL, timeoutInterval: (url.host == "localhost" || url.host == "127.0.0.1") ? 1800 : 180)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let key = AIKey.read()
         if !key.isEmpty { req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization") }
+        // ответ в JSON, который не читается (оборван на пределе длины или пустой — у DeepSeek так изредка бывает),
+        // запрашивается ещё раз сам; оборванный — с пределом ответа вдвое больше
+        func run(attempt: Int, maxTok: Int) {
         var body: [String: Any] = [
             "model": images.isEmpty ? AICfg.model : AICfg.visionModelInUse,
             "messages": [["role": "system", "content": system], ["role": "user", "content": userContent]],
             "temperature": json ? 0.2 : 0.5,
             "stream": false,
-            "max_tokens": maxTokens,
+            "max_tokens": maxTok,
         ]
         if json { body["response_format"] = ["type": "json_object"] }
+        if native {
+            var um: [String: Any] = ["role": "user", "content": user]
+            if !images.isEmpty { um["images"] = images.map { $0.base64EncodedString() } }
+            body = [
+                "model": images.isEmpty ? AICfg.model : AICfg.visionModelInUse,
+                "messages": [["role": "system", "content": system], um],
+                "stream": false,
+                "options": ["temperature": json ? 0.2 : 0.5, "num_ctx": 16384, "num_predict": maxTok],
+            ]
+            if json { body["format"] = "json" }
+        }
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        let t0 = Date()
+        if native { AIClient.log("→ \(reqURL.path) попытка \(attempt + 1), предел \(maxTok)\nSYSTEM: \(system.prefix(600))\nUSER: \(user.prefix(3000))") }
         LocalAI.whenReady(for: url) { URLSession.shared.dataTask(with: req) { data, resp, err in
+            if native {
+                let raw = data.flatMap { String(data: $0, encoding: .utf8) } ?? (err?.localizedDescription ?? "—")
+                AIClient.log("← \(String(format: "%.1f", Date().timeIntervalSince(t0))) с: \(raw.prefix(4000))")
+            }
             DispatchQueue.main.async {
                 if let err = err { completion(.failure(Failure(text: err.localizedDescription))); return }
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 let obj = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
                 if code >= 300 || code == 0 {
-                    let msg = (obj?["error"] as? [String: Any])?["message"] as? String
+                    let msg = (obj?["error"] as? [String: Any])?["message"] as? String ?? obj?["error"] as? String
                     completion(.failure(Failure(text: msg ?? "HTTP \(code)")))
                     return
                 }
                 let choices = obj?["choices"] as? [[String: Any]]
-                let message = choices?.first?["message"] as? [String: Any]
-                guard let content = message?["content"] as? String else {
+                let message = (native ? obj?["message"] : choices?.first?["message"]) as? [String: Any]
+                let content = message?["content"] as? String
+                if json, attempt < 1, content.flatMap({ AIClient.parseJSON($0) }) == nil {
+                    let cut = ((native ? obj?["done_reason"] : choices?.first?["finish_reason"]) as? String) == "length"
+                    run(attempt: attempt + 1, maxTok: cut && !AIClient.isLocal ? min(maxTok * 2, 8192) : maxTok)
+                    return
+                }
+                guard let content = content else {
                     completion(.failure(Failure(text: T("Сервис вернул пустой ответ"))))
                     return
                 }
                 completion(.success(content))
             }
         }.resume() }
+        }
+        run(attempt: 0, maxTok: maxTokens)
+    }
+
+    /// Журнал запросов к локальной модели: ~/Library/Logs/Montage-AI.log (последние ~2 МБ)
+    private static let logQ = DispatchQueue(label: "montage.ai.log")
+    static func log(_ s: String) {
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs")
+        let url = dir.appendingPathComponent("Montage-AI.log")
+        let line = "[\(ISO8601DateFormatter().string(from: Date()))] " + s + "\n\n"
+        logQ.async {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            if let a = try? FileManager.default.attributesOfItem(atPath: url.path), (a[.size] as? Int ?? 0) > 2_000_000 { try? FileManager.default.removeItem(at: url) }
+            if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+            else { try? Data(line.utf8).write(to: url) }
+        }
     }
 
     /// Ответ модели → словарь JSON (модель может обернуть его в пояснения или в ```)

@@ -787,7 +787,16 @@ extension MontageModel {
     var canAutoMask: Bool { if let c = selected, c.kind == .video, c.freeze != true, !c.isRev { return true } else { return false } }
 
     /// Окно: кадр клипа, где можно щёлкнуть по нужному человеку или предмету и протянуть рамку области; потом считается маска
-    func openAutoMaskPanel() {
+    /// Правая кнопка по голубой закладке найденного объекта: клип выбирается, маркер встаёт на закладку, окно маски открывается с этим объектом
+    func maskFromMark(_ clip: MClip, _ mk: MMark) {
+        guard let pt = mk.pt, pt.count == 2 else { return }
+        guard clip.amask == nil else { message = T("У клипа уже есть маска: удалите её, чтобы выбрать другой объект"); return }
+        selection = clip.id
+        playhead = clip.start + (clip.isRev ? (clip.outPoint - mk.time) : (mk.time - clip.inPoint)) / clip.speed
+        openAutoMaskPanel(preset: (x: pt[0], y: pt[1], people: mk.obj == "people" || mk.obj == "faces"))
+    }
+
+    func openAutoMaskPanel(preset: (x: Double, y: Double, people: Bool)? = nil) {
         guard busyText == nil, let tools = ToolsManager.shared.tools, let c = selected, c.kind == .video else { return }
         if isLocked(c) { warnLocked(); return }
         if bgBusy(clip: c.id) { message = T("Для этого клипа маска уже считается — ход слева внизу"); return }
@@ -823,7 +832,8 @@ extension MontageModel {
         l.frame = NSRect(x: 0, y: 10, width: 56, height: 20)
         let pop = NSPopUpButton(frame: NSRect(x: 58, y: 6, width: 190, height: 26), pullsDown: false)
         pop.addItems(withTitles: [T("Люди и предметы"), T("Только люди")])
-        pop.selectItem(at: (c.amask?.people ?? false) ? 1 : 0)
+        pop.selectItem(at: (c.amask?.people ?? preset?.people ?? false) ? 1 : 0)
+        if let p = preset, !editing { pickView.point = CGPoint(x: p.x, y: p.y) }
         let b1 = NSButton(title: T("Сбросить объект"), target: nil, action: nil)
         b1.frame = NSRect(x: 262, y: 6, width: 140, height: 26); b1.bezelStyle = .rounded
         let b2 = NSButton(title: T("Сбросить область"), target: nil, action: nil)

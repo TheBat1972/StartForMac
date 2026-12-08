@@ -16,6 +16,17 @@ extension MontageModel {
 
     // MARK: слайд-шоу уже в MontageAISlideshow.swift (вызывает aiRunScenario)
 
+    /// Случайные переходы: на стыки выбранных клипов (а без выбора — всех клипов стола) ставятся разные переходы из всего списка,
+    /// соседние не повторяются; при включённом прилипании клипы втягиваются друг на друга. Нейросеть не нужна; одна отмена
+    func aiRandomTransitionsScenario() {
+        guard busyText == nil else { return }
+        let sel = selectedClips.filter { $0.kind == .video || $0.kind == .image }
+        let list = (sel.count >= 2 ? sel : project.clips.filter { $0.kind == .video || $0.kind == .image }).sorted { ($0.track, $0.start) < ($1.track, $1.start) }
+        guard list.count >= 2 else { message = T("Для переходов нужно хотя бы два клипа"); return }
+        AISel.ids = list.map { $0.id }
+        aiRunScenario(T("Случайные переходы"), ops: [AIOp(kind: "transition", clip: nil, data: ["op": "transition", "type": "random", "wide": true, "clip": "all"])])
+    }
+
     // MARK: вертикальное видео
 
     /// Для соцсетей: кадр 9:16 с «камерой» по центру, переходы между клипами и субтитры из речи. Клипы — выбранные, а без выбора все видео стола

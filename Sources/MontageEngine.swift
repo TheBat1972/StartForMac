@@ -826,6 +826,7 @@ extension MontageModel {
             shuttle = playingNow && r < 0 ? max(-4, shuttle * 2) : -1
         }
         if !playingNow {
+            skimToPlayhead()    // как в Final Cut: пуск с линии наведения, если мышь над дорожками
             if dir < 0 && playhead <= 0.02 { shuttle = 0; return }
             if playerURL != MEngine.liveURL {
                 let keep = playhead
@@ -876,7 +877,8 @@ extension MontageModel {
                 switch ex.status {
                 case .completed:
                     self.message = T("Черновой вывод готов")
-                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                    if (UserDefaults.standard.object(forKey: "montageExportToLibrary") as? Bool ?? true) { self.addFiles([url]); self.libraryQuery = "" }
+                    else { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                 case .cancelled:
                     try? FileManager.default.removeItem(at: url)
                     self.message = T("Черновой вывод остановлен")
@@ -939,7 +941,9 @@ struct MEngineView: NSViewRepresentable {
                    old.renderSize == b.video.renderSize, old.frameDuration == b.video.frameDuration,
                    let vc = old.mutableCopy() as? AVMutableVideoComposition {
                     oi.scene = ni.scene
-                    it.videoComposition = vc
+                    // во время проигрывания новое описание кадра подхватывается со следующего кадра само;
+                    // новая сборка у идущего плеера сбрасывала его на шаг назад — маркер дёргался
+                    if player.rate == 0 { it.videoComposition = vc }
                 } else {
                     it.videoComposition = b.video
                 }
@@ -968,8 +972,9 @@ struct MEngineView: NSViewRepresentable {
                 m.shuttle = 0
             }
             let wasPlaying = player.rate != 0
+            let cur = player.currentTime().seconds
             player.replaceCurrentItem(with: it)
-            seek(wasPlaying ? m.playhead : m.frameTime, force: true)
+            seek(wasPlaying ? (cur.isFinite ? cur : m.playhead) : m.frameTime, force: true)
             if wasPlaying { player.play() }
             // у нового элемента с роликом HDR первый кадр система иногда показывает высветленным (включили шторку, наложили эффект),
             // а после любого перехода кадр уже правильный — на паузе кадр перерисовывается ещё раз, когда элемент готов
@@ -1022,12 +1027,14 @@ struct MEngineView: NSViewRepresentable {
 
         /// Перерисовать кадр на паузе по-настоящему: переход на соседний кадр и обратно
         func nudge(_ t: Double, fps: Double) {
+            if player.rate != 0 || (m?.playerURL == MEngine.liveURL && m?.isPlaying == true) { return }        // только на паузе: при проигрывании переходы дёргали маркер назад
             let other = t + 1 / fps < (player.currentItem?.duration.seconds ?? .infinity) - 0.01 ? t + 1 / fps : max(0, t - 1 / fps)
             seeking = true
             player.seek(to: CMTime(seconds: other, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
                 DispatchQueue.main.async {
                     guard let self = self else { return }
                     self.seeking = false
+                    if self.player.rate != 0 || (self.m?.playerURL == MEngine.liveURL && self.m?.isPlaying == true) { return }     // за это время пустили проигрывание
                     self.seek(t, force: true)
                 }
             }
@@ -1109,7 +1116,7 @@ struct MEngineView: NSViewRepresentable {
         }
 
         func redraw() {
-            guard let it = player.currentItem, let vc = it.videoComposition?.mutableCopy() as? AVMutableVideoComposition else { return }
+            guard player.rate == 0, let it = player.currentItem, let vc = it.videoComposition?.mutableCopy() as? AVMutableVideoComposition else { return }
             it.videoComposition = vc
             if player.rate == 0, let m = m { seek(m.frameTime, force: true) }
         }
@@ -1138,6 +1145,11 @@ struct MEngineView: NSViewRepresentable {
         v.layer?.backgroundColor = NSColor.clear.cgColor
         m.userSeek = { [weak co] t in co?.seek(t) }
         m.engineRedraw = { [weak co] in co?.redraw() }
+        m.engineTimeNow = { [weak co] in
+            guard let co = co, co.player.rate != 0, !co.seeking, !co.jumping else { return nil }
+            let t = co.player.currentTime().seconds
+            return t.isFinite ? t : nil
+        }
         m.engineFrameNow = { [weak co] in co?.frameNow() }
         m.engineGrab = { [weak co] t, done in
             guard let co = co else { done(nil); return }
@@ -1177,6 +1189,9 @@ struct MEngineView: NSViewRepresentable {
                 if co.jumping {
                     // идёт переход повтора: скорость вернётся сама, когда плеер встанет на начало отрезка
                 } else if co.player.rate == 0 {
+                    // плеер мог стоять на кадре под мышью (просмотр наведением) — пуск от красного маркера
+                    let cur = co.player.currentTime().seconds
+                    if !co.seeking, cur.isFinite, abs(cur - playhead) > 0.02 { co.seek(playhead) }
                     co.lastPublished = playhead
                     co.player.rate = want
                 } else if co.player.rate != want {

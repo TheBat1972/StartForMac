@@ -1,5 +1,59 @@
 # Что нового / What's new
 
+### Версия 23.0
+
+**Добавлено**
+
+- «Монтаж»: сценарий «Найти объекты и поставить закладки…» (меню «ИИ» → «Сценарии»): в окне пишется словами, что искать («собаки, люди, текст, море»); в кадрах выбранных клипов (или всех клипов стола) ставятся жёлтые закладки файла там, где это появляется. Люди, лица, кошки и собаки, текст, штрихкоды, номера машин, транспорт, вода, растения, небо, здания и еда находятся без нейросети; уточнения («красная машина») ищет помощник ИИ, если он видит картинки. Закладки найденных людей, лиц и животных голубые: правой кнопкой «Построить маску по объекту…» открывает окно маски на этом кадре с уже выбранным объектом (маска строится выборочно, только для выбранной закладки).
+- «Монтаж», «ИИ» → «Видео обработка»: размытие текста (экраны, документы, вывески), штрихкодов и QR-кодов, а также кошек и собак; слои «Скрытие области» следуют за найденным, как для лиц и номеров. Команды словами тоже понимают: «размой текст», «размой штрихкоды», «размой собаку». Мозаика вместо размытия доступна командой словами.
+- «Монтаж»: вертикальные ручки по бокам окна просмотра сжимают его сильнее: библиотеку и свойства можно растянуть до 720 пикселей (было 520) в режимах одного и двух окон; окно просмотра по-прежнему не уже 320.
+- «Монтаж»: быстрый черновой вывод тоже кладётся в библиотеку проекта, как обычный вывод. Выключатель в параметрах вывода называется «Добавлять собранное в библиотеку» (по умолчанию включён) и действует на оба вывода; если выключен, черновик показывается в Finder.
+- «Монтаж»: сценарий «Случайные переходы» (меню «ИИ» → «Сценарии», нейросеть не нужна): на стыки выбранных клипов (или всех клипов стола) ставятся разные переходы из всего списка, соседние не повторяются; клипы втягиваются друг на друга, если включено прилипание. Одна отмена.
+- «Монтаж»: «Разрезать по сменам плана…» есть и в меню «ИИ» → «Сценарии» (нейросеть для него не нужна). Пункты меню «ИИ», которым нужен помощник (сервис в сети или локальная модель), серые, пока он не настроен; без него работают сценарии, субтитры из речи, размытие и мозаика лиц и номеров, коллаж, выравнивание картинки, перекадрирование и «Проверить проект».
+- «Монтаж»: любой щелчок по клипу или по дорожке ставит красный маркер в это место; выделение, ⇧-щелчок, связывание, выбор образца цвета и рамка выделения работают как раньше.
+
+**Исправлено**
+
+- «Монтаж»: разрезка (S, ⌘B) при включённом просмотре наведением режет по оранжевой линии под мышью, а не по красному маркеру; без наведения — по маркеру, как раньше.
+- «Монтаж»: первый щелчок по таймлайну после перехода из другого окна не тратился на возврат фокуса, и клип приходилось тащить со второго раза; теперь окно активируется и щелчок срабатывает сразу.
+- «Монтаж»: «Субтитры из речи клипа» работали только для первого клипа, если выделено несколько (например, ролик нарезан по сменам плана): теперь распознаются все выделенные клипы по очереди, субтитры ставятся одним действием.
+- «Монтаж»: переход (и его длительность), выбранный сразу для нескольких клипов, при включённом прилипании втягивает каждый клип на левый — раньше втягивался только при одном выбранном клипе, и нарезанные по сменам плана куски так и стояли встык.
+- «Монтаж», «Субтитры на другом языке» с локальной моделью: модель просят только перевести реплики (по одной строке), а на строки по 42 знака текст делит сама программа — по журналу запросов совмещённая задача «перевести и разбить» ей не давалась (возвращала исходный английский, путала поля, уходила в китайский). Ответы с иероглифами в переводе на язык без иероглифов, с номерами в тексте или без изменений отбрасываются, реплика запрашивается ещё раз; пачка, в которой модель слила реплики и вернула их меньше, чем получила, не принимается (перевод ложился бы на соседние реплики со сдвигом) и делится пополам, а слова из русских и латинских букв вперемешку отбрасываются. Журнал запросов к локальной модели — `~/Library/Logs/Montage-AI.log`.
+- Помощник ИИ, локальная нейросеть: запросы идут в собственный адрес Ollama с окном модели 16 тысяч токенов. Если Ollama был запущен не «Пуском» (например, своим приложением при входе в систему), окно было 2–4 тысячи, длинный запрос обрезался вместе с инструкцией, и модель возвращала текст как есть — например, субтитры оставались непереведёнными.
+- Помощник ИИ: «Не удалось разобрать ответ помощника» появляется реже — если ответ оборван на пределе длины или пустой (у DeepSeek так изредка бывает), запрос сам повторяется один раз, оборванный — с пределом ответа вдвое больше.
+- «Загрузка и конвертация»: подсветка в левом меню переходит на выбранный раздел, а не остаётся на прежнем.
+- «Монтаж», «Субтитры на другом языке» с локальной моделью: перевод больше не застревает и не падает с ошибкой про токены — реплики идут пачками поменьше с пределом ответа по размеру пачки; пачка, которая не прошла, делится пополам и отправляется снова, а не обрывает весь перевод; реплики в каждой пачке нумеруются заново с единицы — локальная модель на второй и следующих пачках сбивалась в номерах, и перевод терялся (реплики оставались на исходном языке). «Исправить текст субтитров» и «Перевести субтитры» с локальной моделью тоже идут пачками поменьше.
+- «Монтаж»: окно в режиме одного окна сужается до 1170 точек (было 1100) — в самом узком окне панели не теснятся.
+- «Монтаж»: при выборе клипа его дорожка подсвечивается как выбранная — видно, с какой дорожкой работают «Выделить всю дорожку» и вывод дорожек.
+- «Монтаж»: маркер в начале проигрывания больше не дёргается и не отскакивает назад, будто пуск идёт несколько раз. Пуск при просмотре наведением — как в Final Cut: если мышь над дорожками, маркер встаёт на линию под мышью и проигрывание идёт оттуда, иначе — от маркера.
+
+### Version 23.0
+
+**Added**
+
+- Montage: scenario "Find objects and add bookmarks…" (AI → Scenarios): type what to look for ("dogs, people, text, sea"); yellow file bookmarks are placed in the frames of the selected clips (or all timeline clips) where it appears. People, faces, cats and dogs, text, barcodes, license plates, transport, water, plants, sky, buildings and food are found without a neural network; refinements ("a red car") are searched by the AI assistant if it can see pictures. Bookmarks of found people, faces and animals are cyan: right-click → "Build a mask for this object…" opens the mask window on that frame with the object already picked (selective: only for the chosen bookmark).
+- Montage, AI → Video processing: blur for text (screens, documents, signs), barcodes and QR codes, and cats and dogs; “Hide area” layers follow what is found, as for faces and plates. Commands in words work too (“blur the text”, “blur the barcodes”, “blur the dog”). Pixelation instead of blur is available by command in words.
+- Montage: the vertical handles beside the preview squeeze it further: the library and properties can be widened up to 720 px (was 520) in the one- and two-window modes; the preview stays at least 320 wide.
+- Montage: the quick draft export is also added to the project library, like a regular export. The switch in the export options is now called "Add rendered files to the library" (on by default) and applies to both; when off, the draft is revealed in Finder.
+- Montage: “Random transitions” scenario (“AI” → “Scenarios” menu, no neural network needed): different transitions from the whole list are put on the joins of the selected clips (or of all clips on the timeline), neighbours never repeat; clips are pulled together if snapping is on. One undo.
+- Montage: “Cut at shot changes…” is also in the “AI” → “Scenarios” menu (it needs no neural network). Items of the “AI” menu that need the assistant (online service or local model) are greyed out until it is set up; without it the scenarios, subtitles from speech, blurring and pixelating faces and plates, collage, matching the picture, reframing and “Check project” work.
+- Montage: any click on a clip or a track moves the red playhead to that spot; selecting, Shift-click, linking, picking a colour sample and the selection marquee work as before.
+
+**Fixed**
+
+- Montage: split (S, ⌘B) with hover preview on cuts at the orange line under the mouse instead of the red playhead; without hovering it cuts at the playhead as before.
+- Montage: the first click on the timeline after coming from another window was spent on regaining focus, so a clip drag needed a second try; the window now activates and the click works at once.
+- Montage: "Subtitles from clip speech" handled only the first clip when several were selected (e.g. a video cut by shot changes); now every selected clip is transcribed in turn and the subtitles are placed in one step.
+- Montage: a transition (and its duration) chosen for several clips at once now pulls each clip onto the one to its left when snapping is on — before, this worked only with one clip selected, so pieces cut at shot changes stayed butt-to-butt.
+- Montage, “Subtitles in another language” with a local model: the model is asked only to translate the cues (one line each), and the program itself splits the text into 42-character lines — the request log showed the combined “translate and split” task was too much for it (it returned the original English, mixed up fields, drifted into Chinese). Replies with CJK characters in a translation to a language that doesn’t use them, with numbers in the text, or unchanged are discarded and the cue is asked again; a batch in which the model merged cues and returned fewer than it got is not accepted (the translation would land on neighbouring cues with a shift) and is split in half, and words that mix Cyrillic and Latin letters are discarded. The local-model request log is `~/Library/Logs/Montage-AI.log`.
+- AI assistant, local neural network: requests go to Ollama’s own endpoint with a 16k-token model window. If Ollama was started by something other than Start (for example its own app at login), the window was 2–4k, a long request was cut together with the instructions, and the model returned the text as is — for example, subtitles stayed untranslated.
+- AI assistant: “Could not read the assistant's reply” appears less often — when a reply is cut off at the length limit or empty (DeepSeek occasionally does this), the request is repeated once by itself, a cut-off one with twice the answer limit.
+- Download and Convert: the highlight in the left menu moves to the chosen section instead of staying on the previous one.
+- Montage, “Subtitles in another language” with a local model: translation no longer gets stuck or fails with a token error — cues go in smaller batches with an answer limit sized to the batch; a batch that fails is split in half and sent again instead of stopping the whole translation; cues in every batch are numbered from one — on the second and later batches a local model got the numbers wrong and the translation was lost (cues stayed in the original language). “Fix subtitle text” and “Translate subtitles” with a local model also use smaller batches.
+- Montage: in single-window mode the window narrows down to 1170 points (was 1100), so the panels aren’t cramped at the narrowest size.
+- Montage: selecting a clip highlights its track as the selected one — you can see which track “Select the whole track” and track export work on.
+- Montage: the playhead no longer jerks or snaps back at the start of playback as if it started several times. With hover preview (skimming) on, playback works like Final Cut: with the mouse over the tracks the playhead moves to the hover line and plays from there, otherwise from the playhead.
+
 ### Версия 22.0
 
 **Добавлено**

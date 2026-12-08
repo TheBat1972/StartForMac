@@ -22,6 +22,8 @@ enum ConvertLauncher {
             DCWindowController.shared.show()
             if !files.isEmpty { ConvertRouter.route(files) }
         }
+        // копия в «Программах» могла остаться от старой сборки: перед запуском обновляем её вложенной (если она не запущена)
+        ConvertInstall.refreshIfStale()
         guard let app = ConvertInstall.installedURL ?? nestedURL else { inProcess(); return }
         let cfg = NSWorkspace.OpenConfiguration()
         cfg.activates = true
@@ -149,6 +151,13 @@ enum ConvertInstall {
     }
 
     static var isInstalled: Bool { installedURL != nil }
+
+    /// Синхронно заменяет устаревшую копию в «Программах» вложенной. Если копия запущена, ничего не трогает
+    static func refreshIfStale() {
+        guard let dest = installedURL, let src = ConvertLauncher.nestedURL else { return }
+        guard !isCurrent(dest, src), !isRunning(dest) else { return }
+        _ = install()
+    }
 
     private static func isRunning(_ url: URL) -> Bool {
         NSRunningApplication.runningApplications(withBundleIdentifier: ConvertLauncher.bundleID)

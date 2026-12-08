@@ -148,15 +148,29 @@ extension MontageModel {
     // MARK: субтитры из речи
 
     func aiSubtitlesFromSpeech() {
-        guard let c = selected, c.kind == .video || c.kind == .audio else { message = T("Выберите клип с речью"); return }
+        var clips = selectedClips.filter { $0.kind == .video || $0.kind == .audio }
+        if clips.isEmpty, let c = selected, c.kind == .video || c.kind == .audio { clips = [c] }
+        clips.sort { $0.start < $1.start }
+        guard !clips.isEmpty else { message = T("Выберите клип с речью"); return }
         guard aiLanguageDialog(T("Субтитры из речи"), info: T("Укажите язык речи в клипе."), button: T("Продолжить")) != nil else { return }
         // распознавание идёт в фоне: окно не закрывается, ход и отмена — слева внизу
-        let task = startBg(Tf("Субтитры из речи: %@", c.name), clip: c.id)
-        aiTranscribe(c, bg: task, done: { [weak self] words in
-            guard let self = self else { return }
-            self.finishBg(task)
-            self.placeSubtitles(MSubs.group(words))
-        }, failed: { [weak self] in self?.finishBg(task) })
+        let task = startBg(Tf("Субтитры из речи: %@", clips.count > 1 ? "\(clips.count)" : clips[0].name), clip: clips[0].id)
+        var cues: [MSubs.Cue] = []
+        func next(_ i: Int) {
+            if i >= clips.count {
+                finishBg(task)
+                placeSubtitles(cues)
+                return
+            }
+            aiTranscribe(clips[i], quiet: clips.count > 1, bg: task, done: { words in
+                cues += MSubs.group(words)      // реплики каждого клипа группируются отдельно
+                next(i + 1)
+            }, failed: {
+                if task.cancelled { self.finishBg(task); return }
+                next(i + 1)
+            })
+        }
+        next(0)
     }
 
     // MARK: исправление и перевод субтитров
@@ -192,7 +206,8 @@ extension MontageModel {
         system += "Не склеивай и не дели реплики, не меняй номера, сохраняй переносы строк. Верни ТОЛЬКО JSON вида {\"items\":[{\"i\":номер,\"t\":\"новый текст\"}]} с теми же номерами."
         let ids = subs.map { $0.id }
         let texts = subs.map { $0.text }
-        let size = 40
+        let local = AIClient.isLocal          // локальной модели — пачки мельче и предел ответа по размеру пачки (окно модели небольшое)
+        let size = local ? 10 : 40
         let batches = stride(from: 0, to: texts.count, by: size).map { Array($0..<min($0 + size, texts.count)) }
         let results = AIResultBox()
         let bgt = startBg(task == "translate" ? T("Перевожу субтитры") : T("Исправляю субтитры"))
@@ -215,8 +230,10 @@ extension MontageModel {
             }
             bgt.progress = Double(k) / Double(batches.count)
             bgt.detail = String(format: T("часть %d из %d"), k + 1, batches.count)
-            let items: [[String: Any]] = batches[k].map { ["i": $0, "t": texts[$0]] }
-            AIClient.chat(system: system, user: AIClient.jsonString(["items": items]), json: true, maxTokens: 8000) { [weak self] r in
+            let idx = batches[k]
+            // номера в пачке — с 1 по порядку (локальная модель на следующих пачках начинала счёт заново, и ответы терялись)
+            let items: [[String: Any]] = idx.enumerated().map { ["i": $0.offset + 1, "t": texts[$0.element]] }
+            AIClient.chat(system: system, user: AIClient.jsonString(["items": items]), json: true, maxTokens: local ? min(4000, 400 + items.count * 120) : 8000) { [weak self] r in
                 guard let self = self else { return }
                 if bgt.cancelled { self.finishBg(bgt); return }
                 switch r {
@@ -225,8 +242,13 @@ extension MontageModel {
                     self.message = e.text
                 case .success(let s):
                     if let arr = AIClient.parseJSON(s)?["items"] as? [[String: Any]] {
-                        for it in arr {
-                            if let i = aiNum(it["i"]).map({ Int($0) }), let t = it["t"] as? String { results.items[i] = t }
+                        let nums = arr.map { aiNum($0["i"]).map { Int($0) } }
+                        let byOrder = arr.count == idx.count && !nums.allSatisfy { n in n.map { $0 >= 1 && $0 <= idx.count } ?? false }
+                        for (j, it) in arr.enumerated() {
+                            let pos = byOrder ? j : ((nums[j] ?? 0) - 1)
+                            guard pos >= 0, pos < idx.count else { continue }
+                            if let t = it["t"] as? String { results.items[idx[pos]] = t }
+                            else if let a = it["t"] as? [String] { results.items[idx[pos]] = a.joined(separator: " ") }
                         }
                     }
                     step(k + 1)
