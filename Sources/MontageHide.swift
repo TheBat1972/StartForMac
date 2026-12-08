@@ -8,8 +8,14 @@ import Vision
 struct MHide: Codable, Equatable {
     var mode: Int = 0            // 0 — размытие, 1 — мозаика
     var ellipse: Bool = false    // овал вместо прямоугольника
-    var power: Double = 0.5      // сила 0…1
+    var power: Double = 0.5      // сила 0…1; у мозаики до 2 (крупнее вдвое)
     var feather: Double = 0.2    // мягкость края 0…1
+
+    /// Размер квадрата мозаики для кадра шириной 1920: до силы 1 как было (8…64), дальше растёт до 128 при силе 2
+    static func mosaicBlock(_ power: Double) -> Double {
+        let k = max(0, min(2, power))
+        return k <= 1 ? 8 + k * 56 : 64 + (k - 1) * 64
+    }
 }
 
 extension MontageRender {
@@ -43,7 +49,7 @@ extension MontageRender {
         let k1 = max(0, min(1, h.power))
         var proc: String
         if h.mode == 1 {
-            let b = max(4, Int(((8 + k1 * 56) * Double(W) / 1920).rounded()))
+            let b = max(4, Int((MHide.mosaicBlock(h.power) * Double(W) / 1920).rounded()))
             proc = "scale=\(max(2, W / b)):\(max(2, H / b)):flags=bilinear,scale=\(W):\(H):flags=neighbor"
         } else {
             proc = "gblur=sigma=\(n((8 + k1 * 80) * Double(W) / 1920))"

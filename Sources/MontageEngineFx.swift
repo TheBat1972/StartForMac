@@ -55,7 +55,7 @@ enum MEngineFx {
         let src = under.cropped(to: full)
         let proc: CIImage
         if h.mode == 1 {
-            let b = max(4, (8 + k1 * 56) * Double(sc.RW) / 1920)
+            let b = max(4, MHide.mosaicBlock(h.power) * Double(sc.RW) / 1920)
             proc = src.clampedToExtent().applyingFilter("CIPixellate", parameters: [kCIInputScaleKey: b, kCIInputCenterKey: CIVector(x: 0, y: sc.RH)]).cropped(to: full)
         } else {
             proc = MEngineTrans.blur(src, CGFloat((8 + k1 * 80) * Double(sc.RW) / 1920))

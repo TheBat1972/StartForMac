@@ -188,6 +188,7 @@ struct MMedia: Identifiable, Codable, Equatable {
     var hasVideo = true
     var isImage = false
     var hdr = false
+    var hdrPQ: Bool? = nil        // HDR с кривой PQ (HDR10, Dolby); nil — HLG (айфон) или не HDR
     var codec: String? = nil      // видеокодек файла (для выбора: читать ли видеокартой)
     var heavy: Bool? = nil        // тяжёлый ролик: для просмотра делается лёгкая копия (прокси)
     var probed = false
@@ -674,6 +675,7 @@ struct MClip: Identifiable, Codable, Equatable {
     var srcDuration: Double = 0
     var hasAudio = false
     var hdr = false
+    var hdrPQ: Bool? = nil        // см. MMedia.hdrPQ
     var inPoint: Double = 0
     var outPoint: Double = 0
     var start: Double = 0
@@ -1302,7 +1304,8 @@ enum MontageRender {
             // HDR → обычный цвет; zscale требует чётные размеры для 4:2:0 — нечётный кадр (после обрезки или уменьшения) сначала подравнивается
             // HDR → обычный цвет как у Apple («Фото», QuickTime): опорный белый HDR (203 нита) — белый обычного видео, средние тона не трогаются,
             // сжимаются только яркие блики (mobius), насыщенность сохраняется
-            let toneMap = "scale=trunc(iw/2)*2:trunc(ih/2)*2," + MEngineHDR.ffmpegToSDR      // как системный перевод: вывод совпадает с монитором
+            // по таблице, снятой с системы: вывод совпадает с оригиналом в окне просмотра
+            func toneMap(_ c: MClip) -> String { "scale=trunc(iw/2)*2:trunc(ih/2)*2," + MEngineHDR.ffmpegToSDR(pq: c.hdrPQ == true) }
             // появление и уход титра и подложки: заезд сбоку, масштаб текста, «стирание» подложки; tv — имя времени в выражении ("t", у geq — "T")
             func animTerms(_ c: MClip, tv: String = "t") -> (dx: String, dy: String, sc: String?, wipe: String?)? {
                 guard c.animIn != nil || c.animOut != nil else { return nil }
@@ -1502,7 +1505,7 @@ enum MontageRender {
                     filters.append("deshake=rx=\(r):ry=\(r):edge=mirror")
                 }
                 var cuts: [(at: Int, make: (String, String) -> [String])] = []     // места, где цепочка клипа разветвляется (маски)
-                if c.hdr && t.hasToneMapping { filters.append(toneMap) }
+                if c.hdr && t.hasToneMapping { filters.append(toneMap(c)) }
                 if let k = c.color, k.hasFx { filters += MontageRender.sourceFx(k, video: c.kind == .video, n: n) }
                 if let k = c.color, k.hasGeo || k.hasLens {          // деформация и объектив: ветка с картами переноса пикселей (быстрый remap)
                     let gk = k, gtag = "\(step)gm"
@@ -2522,6 +2525,8 @@ final class MontageModel: ObservableObject {
     @Published var exportInfo: String?
     @Published var exportResult: String?
     @Published var exportedURL: URL?
+    var projectEpoch = 0                       // растёт, когда открыт другой проект: вывод в фоне не кладёт готовый файл в чужую библиотеку
+    var exportSheetOpen = false                // окно «Вывод в файл» открыто: итог неудачи видно в нём, иначе — табличкой
     @Published var message: String?
     @Published var busyProgress: Double?       // доля готового у долгой операции (nil — неизвестно, полоса бегает)
     @Published var busyText: String? {        // идёт долгая операция: окно закрыто табличкой, пока она не кончится
@@ -2700,6 +2705,7 @@ final class MontageModel: ObservableObject {
     }
 
     func newProject() {
+        projectEpoch &+= 1
         clearPreviewCache()
         checkpoint()
         project = MProject()
@@ -2724,6 +2730,7 @@ final class MontageModel: ObservableObject {
             message = T("Не удалось открыть проект")
             return
         }
+        projectEpoch &+= 1
         clearPreviewCache()
         checkpoint()
         project = p
@@ -2795,6 +2802,7 @@ final class MontageModel: ObservableObject {
                     self.project.media[i].duration = info.duration ?? 0
                     self.project.media[i].hasAudio = info.hasAudio
                     self.project.media[i].hdr = info.isHDR
+                    self.project.media[i].hdrPQ = info.transfer == "smpte2084" ? true : nil
                     self.project.media[i].heavy = info.isHeavy
                     self.project.media[i].codec = info.codec ?? "?"
                     if info.isHeavy { MProxy.ensure(self.project.media[i].path, duration: info.duration) }
@@ -4167,7 +4175,7 @@ final class MontageModel: ObservableObject {
         let t0 = max(0, time ?? playhead)
         let audioOnlyFile = !m.hasVideo
         var c = MClip(kind: .video, track: 0)
-        c.path = m.path; c.name = m.name; c.hdr = m.hdr
+        c.path = m.path; c.name = m.name; c.hdr = m.hdr; c.hdrPQ = m.hdrPQ
         c.start = t0
         if m.isImage {
             c.kind = .image
@@ -4953,15 +4961,100 @@ final class MontageModel: ObservableObject {
 
     // MARK: отметки «вход» и «выход»
     func setMarkIn() {
+        let had = hasZone
         project.markIn = playhead
         if let o = project.markOut, o <= playhead + 0.05 { project.markOut = nil }
+        if !had && hasZone { loopMarks = true }       // зона появилась — повтор отрезка включается сам (выключить можно кнопкой)
     }
     func setMarkOut() {
+        let had = hasZone
         project.markOut = playhead
         if let i = project.markIn, i >= playhead - 0.05 { project.markIn = nil }
+        if !had && hasZone { loopMarks = true }
+    }
+    /// Разрезает клипы, через которые проходит время t (незаблокированные; onlyIDs — только эти клипы). Левая половинка сохраняет номер,
+    /// правая получает новый. Связанные клипы режутся вместе, правые половинки связываются между собой. Возвращает пары «левая → правая».
+    @discardableResult
+    func cutAt(_ t: Double, onlyIDs: Set<UUID>?, links: inout [UUID: UUID]) -> [UUID: UUID] {
+        var rightOf: [UUID: UUID] = [:]
+        let ids = project.clips.filter { $0.start + 0.05 < t && $0.end - 0.05 > t && !isLocked($0) && (onlyIDs?.contains($0.id) ?? true) }.map { $0.id }
+        for id in ids {
+            guard let i = project.clips.firstIndex(where: { $0.id == id }) else { continue }
+            var x = project.clips[i]
+            var y = x
+            y.id = UUID()
+            if let l = x.linkID {
+                if links[l] == nil { links[l] = UUID() }
+                y.linkID = links[l]
+            }
+            let cut = (t - x.start) * x.speed
+            if x.kind == .image || x.kind == .title {
+                y.outPoint = x.outPoint - cut
+                x.outPoint = cut
+            } else if x.isRev {
+                let src = x.outPoint - cut
+                y.outPoint = src
+                x.inPoint = src
+            } else {
+                let src = x.inPoint + cut
+                y.inPoint = src
+                x.outPoint = src
+            }
+            y.start = t
+            y.fadeIn = 0; y.transition = .none
+            x.fadeOut = 0
+            if let k = splitKeys(project.clips[i], at: t - x.start) { x.keys = k.left; y.keys = k.right }
+            project.clips[i] = x
+            project.clips.append(y)
+            rightOf[id] = y.id
+        }
+        return rightOf
+    }
+
+    /// Вырезает отрезок a…b со всех незаблокированных дорожек; с прилипанием всё правее сдвигается влево на его длину
+    private func cutOut(_ a: Double, _ b: Double) {
+        let affected = project.clips.filter { $0.start < b - 0.001 && $0.end > a + 0.001 }
+        if affected.contains(where: { isLocked($0) }) { warnLocked() }
+        checkpoint()
+        for t in [b, a] { var newLinks: [UUID: UUID] = [:]; cutAt(t, onlyIDs: nil, links: &newLinks) }
+        project.clips.removeAll { c in
+            let mid = (c.start + c.end) / 2
+            return mid > a && mid < b && !isLocked(c)
+        }
+        if snap {
+            let d = b - a
+            for i in project.clips.indices where project.clips[i].start >= b - 0.05 && !isLocked(project.clips[i]) {
+                project.clips[i].start = max(0, project.clips[i].start - d)
+            }
+        }
+        selection = nil; extra = []
+    }
+    func deleteZone() {
+        guard let a = project.markIn, let b = project.markOut, b - a > 0.05 else { return }
+        cutOut(a, b)
+        project.markIn = nil; project.markOut = nil
+        playhead = min(playhead, a)
+    }
+    /// Всё, что левее «входа»: удаляется; с прилипанием остальное сдвигается к началу стола, «вход» встаёт в 0
+    func deleteBeforeZone() {
+        guard let a = project.markIn, a > 0.05 else { return }
+        cutOut(0, a)
+        if snap {
+            project.markIn = 0
+            if let o = project.markOut { project.markOut = max(0, o - a) }
+            playhead = max(0, playhead - a)
+        }
+    }
+    /// Всё, что правее «выхода»: удаляется
+    func deleteAfterZone() {
+        guard let b = project.markOut, total - b > 0.05 else { return }
+        cutOut(b, total)
+        playhead = min(playhead, b)
     }
     func clearMarks() { project.markIn = nil; project.markOut = nil }
     var hasMarks: Bool { project.markIn != nil || project.markOut != nil }
+    /// Есть зона между «входом» и «выходом» (длиннее 0,05 с)
+    var hasZone: Bool { if let a = project.markIn, let b = project.markOut { return b - a > 0.05 }; return false }
     /// Отрезок для вывода: от «входа» (или начала) до «выхода» (или конца)
     var exportRange: (from: Double, to: Double) { (max(0, project.markIn ?? 0), min(total, project.markOut ?? total)) }
 
@@ -6068,7 +6161,7 @@ final class MontageModel: ObservableObject {
 
     /// Собирает отрезок в маленькое видео и показывает в окне предпросмотра
     func renderPreview(fullscreen: Bool = false, play: Bool = true) {
-        guard ToolsManager.shared.tools != nil, rendering == nil, exporting == nil else { return }
+        guard ToolsManager.shared.tools != nil, rendering == nil else { return }
         // на весь экран новым движком: своя сборка крупнее (до 1920) и со всеми титрами — их рисует движок
         if fullscreen, MEngine.enabled, engineReason == nil, let b = MEngine.build(viewProjectFull, maxSide: 1920, split: false) {
             isPlaying = false
@@ -6077,7 +6170,8 @@ final class MontageModel: ObservableObject {
             return
         }
         wantFullscreen = fullscreen          // до выбора проекта: в полноэкранном просмотре титры идут в куске, а не слоем
-        if engineActive { startEngine(play: play); return }
+        if engineActive { startEngine(play: play); return }      // новый движок играет сам и выводу в фоне не мешает
+        if exporting != nil { wantFullscreen = false; return }   // старый просмотр кусками собирается ffmpeg: пока идёт вывод, не запускаем
         let vp = viewProject
         let vTotal = total
         let ph = min(max(playhead, 0), max(0, vTotal - 0.1))
@@ -6392,7 +6486,12 @@ final class MontageModel: ObservableObject {
         let temp = url.deletingLastPathComponent().appendingPathComponent("." + url.deletingPathExtension().lastPathComponent + ".partial." + ext)
         let range = s.useRange ? exportRange : (0, total)
         let startedAt = Date()
+        let epoch = projectEpoch
         guard range.1 - range.0 > 0.1 else { exporting = nil; message = T("Отрезок между «входом» и «выходом» слишком короткий"); return }
+        // вывод идёт в фоне: окно настроек можно закрыть, ход и прогноз видны слева внизу
+        let task = startBg(Tf("Вывод: %@", url.lastPathComponent))
+        task.progress = 0
+        task.onCancel = { [weak self] in self?.cancelWork() }
         DispatchQueue.global(qos: .userInitiated).async {
             var failure: String?
             var ok = false
@@ -6405,6 +6504,8 @@ final class MontageModel: ObservableObject {
                                          progress: { v in DispatchQueue.main.async {
                                              self.exporting = v
                                              self.exportInfo = Self.exportForecast(v, since: startedAt, temp: temp)
+                                             task.progress = v
+                                             task.detail = self.exportInfo ?? T("Считаю оставшееся время…")
                                          } })
                 plan.cleanup()
                 if r.status == 0 && !self.stopRequested {
@@ -6427,14 +6528,21 @@ final class MontageModel: ObservableObject {
             DispatchQueue.main.async {
                 self.exporting = nil
                 self.exportInfo = nil
-                if self.stopRequested { self.exportResult = T("Вывод остановлен"); return }
+                if self.stopRequested { self.exportResult = T("Вывод остановлен"); self.finishBg(task); return }
                 if ok {
+                    // готово: строка слева внизу показывает результат ещё несколько секунд, кнопка закрывает её
+                    task.progress = 1
+                    task.detail = Tf("Готово: %@", url.lastPathComponent)
+                    task.onCancel = { self.finishBg(task) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 12) { self.finishBg(task) }
                     self.exportedURL = url
-                    if toLibrary || s.addToLibrary { self.addFiles([url]); self.libraryQuery = "" }
+                    if (toLibrary || s.addToLibrary) && epoch == self.projectEpoch { self.addFiles([url]); self.libraryQuery = "" }
                     self.exportResult = Tf("Готово: %@", url.lastPathComponent)
                     NSSound(named: NSSound.Name("Glass"))?.play()
                 } else {
+                    self.finishBg(task)
                     self.exportResult = failure ?? T("Не удалось сохранить")
+                    if !self.exportSheetOpen { self.message = Tf("Вывод не удался: %@", self.exportResult ?? "") }
                 }
             }
         }

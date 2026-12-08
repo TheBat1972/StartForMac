@@ -244,6 +244,8 @@ struct MontageSettingsView: View {
     @State private var prepInfo = ""
     @State private var maskInfo = ""
     @State private var showComponents = false
+    @State private var hdrBright = MEngineHDR.bright
+    @State private var hdrSat = MEngineHDR.sat
 
     /// Сколько места занимает папка (со всем, что внутри)
     private static func folderBytes(_ u: URL) -> Int64 {
@@ -332,6 +334,31 @@ struct MontageSettingsView: View {
             HStack {
                 Button(T("Журнал просмотра…")) { MontageModel.shared.showBuildLog() }.controlSize(.small)
                 Button(T("Компоненты (ffmpeg)…")) { showComponents = true }.controlSize(.small)
+            }
+            Spacer().frame(height: 8)
+            Text(T("HDR")).font(.headline)
+            HStack {
+                Text(T("Яркость")).font(.callout).frame(width: 100, alignment: .leading)
+                Slider(value: Binding(get: { Double(hdrBright) }, set: { v in
+                    hdrBright = Int(v.rounded()); UserDefaults.standard.set(hdrBright, forKey: MEngineHDR.brightKey); MEngineHDR.tuneChanged()
+                }), in: -50...50, step: 1)
+                Text(String(format: "%+d %%", hdrBright)).font(.callout).monospacedDigit().frame(width: 56, alignment: .trailing)
+            }
+            HStack {
+                Text(T("Насыщенность")).font(.callout).frame(width: 100, alignment: .leading)
+                Slider(value: Binding(get: { Double(hdrSat) }, set: { v in
+                    hdrSat = Int(v.rounded()); UserDefaults.standard.set(hdrSat, forKey: MEngineHDR.satKey); MEngineHDR.tuneChanged()
+                }), in: -50...50, step: 1)
+                Text(String(format: "%+d %%", hdrSat)).font(.callout).monospacedDigit().frame(width: 56, alignment: .trailing)
+            }
+            HStack {
+                Text(T("Поправка к переводу HDR-роликов в обычный цвет. Действует на окно просмотра, вывод и снимок кадра только у HDR-роликов (например, с айфона); остальные файлы не меняются. 0 и 0 — как снимает система.")).font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button(T("Сбросить")) {
+                    hdrBright = 0; hdrSat = 0
+                    UserDefaults.standard.set(0, forKey: MEngineHDR.brightKey); UserDefaults.standard.set(0, forKey: MEngineHDR.satKey)
+                    MEngineHDR.tuneChanged()
+                }.controlSize(.small).disabled(hdrBright == 0 && hdrSat == 0)
             }
             Spacer().frame(height: 8)
             Text(T("Место на диске")).font(.headline)

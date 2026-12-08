@@ -44,7 +44,7 @@ extension MontageModel {
         let tr = freeTrack(true, at: t0, length: len)
         guard !trackLocked(tr), !project.clips.contains(where: { $0.track == tr && $0.start < t0 + len - 0.01 && $0.end > t0 + 0.01 }) else { return nil }
         var c = MClip(kind: .video, track: tr)
-        c.path = m.path; c.name = m.name; c.hdr = m.hdr
+        c.path = m.path; c.name = m.name; c.hdr = m.hdr; c.hdrPQ = m.hdrPQ
         c.srcDuration = m.duration
         c.inPoint = a; c.outPoint = a + len
         c.hasAudio = m.hasAudio

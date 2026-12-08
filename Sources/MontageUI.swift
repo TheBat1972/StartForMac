@@ -256,6 +256,7 @@ final class MontageWindowController: NSObject, NSWindowDelegate {
         case 53: if m.cancelCurrentDrag() { return true }; if m.matchPicking { m.cancelMatchColorPick(); return true }; if m.linkingFrom != nil { m.linkingFrom = nil; return true }; return false   // Esc отменяет «Связать»
         case 51, 117:
             if m.mediaMulti.count > 1 { m.removeMedia(m.mediaMulti); return true }     // несколько файлов выбрано в библиотеке
+            if m.selection == nil, m.extra.isEmpty, m.hasZone { m.deleteZone(); return true }                  // зона «вход»–«выход»: вырезать
             if m.mediaMulti.isEmpty, m.selection == nil, m.extra.isEmpty, let one = m.mediaSel { m.removeMedia(one); return true }   // один файл выбран в библиотеке
             shift ? m.deleteAndClose() : m.deleteSelected(); return true   // ⌫, ⌦; с ⇧ — удалить и сдвинуть остальные
         case 123:
@@ -278,6 +279,8 @@ final class MontageWindowController: NSObject, NSWindowDelegate {
         case 37: if m.engineActive { m.shuttleKey(1) } else { m.playhead = min(max(m.total, m.playhead), m.playhead + 5) }; return true
         case 34: m.setMarkIn(); return true                                                                       // I — «вход»
         case 31: m.setMarkOut(); return true                                                                      // O — «выход»
+        case 33: if e.modifierFlags.contains(.option) { m.deleteBeforeZone() } else { m.setMarkIn() }; return true   // [ — начало зоны, ⌥[ — удалить перед зоной
+        case 30: if e.modifierFlags.contains(.option) { m.deleteAfterZone() } else { m.setMarkOut() }; return true  // ] — конец зоны, ⌥] — удалить после зоны
         case 7: if m.hasMarks { m.clearMarks(); return true }; return false                                       // X — убрать отметки
         case 1: m.split(); return true                                             // S
         case 46:                                                                    // M: закладка на линии времени
@@ -619,13 +622,30 @@ struct MontageTimelineZone: View {
                             .disabled((m.project.bookmarks ?? []).isEmpty)
                         Button(T("Все закладки…")) { m.bookmarksOpen = true }
                         Divider()
-                        Button(T("Отметка «вход»") + "\tI") { m.setMarkIn() }
-                        Button(T("Отметка «выход»") + "\tO") { m.setMarkOut() }
-                        Button(T("Убрать отметки «вход» и «выход»") + "\tX") { m.clearMarks() }.disabled(!m.hasMarks)
+                        Button(T("Начало зоны") + "\t[ , I") { m.setMarkIn() }
+                        Button(T("Конец зоны") + "\t] , O") { m.setMarkOut() }
+                        Divider()
+                        Button(T("Удалить перед зоной") + "\t⌥[") { m.deleteBeforeZone() }.disabled(m.project.markIn == nil)
+                        Button(T("Удалить после зоны") + "\t⌥]") { m.deleteAfterZone() }.disabled(m.project.markOut == nil)
+                        Button(T("Убрать отметки") + "\t⌥X") { m.clearMarks() }.disabled(!m.hasMarks)
+                        Button(T("Удалить зону") + "\t⌦") { m.deleteZone() }.disabled(!m.hasZone)
                     } label: { Text("") }
                         .menuStyle(.borderlessButton).fixedSize().mMenuIcon("bookmark", .sky)
                         .help(T("Закладка") + ": " + T("Закладки на линии времени монтажа: поставить на месте маркера (M), подписи, переходы и список всех закладок"))
                     }
+                    MToolGroup {
+                    Button { m.setMarkIn() } label: { MBracketTile("[") }
+                        .buttonStyle(.borderless)
+                        .help(T("Начало диапазона ([): с положения маркера; ⌥[ — удалить всё перед зоной. Как I"))
+                    Button { m.clearMarks() } label: { MIconTile("xmark", .gray) }
+                        .buttonStyle(.borderless)
+                        .disabled(!m.hasMarks)
+                        .help(T("Убрать отметки зоны (⌥X)"))
+                    Button { m.setMarkOut() } label: { MBracketTile("]") }
+                        .buttonStyle(.borderless)
+                        .help(T("Конец диапазона (]): с положения маркера; ⌥] — удалить всё после зоны. Как O. ⌥X — убрать отметки, Del — удалить зону"))
+                    }
+                    Spacer()
                     MToolGroup {
                     Button { m.undo() } label: { MIconTile("arrow.uturn.backward", .gray) }
                         .buttonStyle(.borderless)
@@ -634,7 +654,13 @@ struct MontageTimelineZone: View {
                         .buttonStyle(.borderless)
                         .disabled(!m.canRedo).help(T("Вернуть (⇧⌘Z)"))
                     }
-                    Spacer()
+                    MToolGroup {
+                    Button { m.skimOn.toggle() } label: {
+                        Image(systemName: "cursorarrow.motionlines").foregroundColor(m.skimOn ? .accentColor : .secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(m.skimOn ? T("Просмотр наведением включён: в окне просмотра кадр под мышью, маркер стоит на месте. Нажмите, чтобы выключить") : T("Просмотр наведением выключен. Нажмите, чтобы включить: в окне просмотра будет кадр под мышью"))
+                    }
                     MToolGroup {
                     let one = MontageWindowController.layout == 1
                     Image(systemName: "arrow.up.and.down").foregroundColor(.secondary)
@@ -643,13 +669,6 @@ struct MontageTimelineZone: View {
                         .help(T("Высота дорожек. В одном окне — в небольших пределах, в двух и четырёх окнах — шире; у каждого режима своя"))
                     Button { if one { trackH1 = 46 } else { trackH = 46 } } label: { Image(systemName: "arrow.counterclockwise") }
                         .buttonStyle(.plain).foregroundColor(.secondary).help(T("Стандартная высота дорожек"))
-                    }
-                    MToolGroup {
-                    Button { m.skimOn.toggle() } label: {
-                        Image(systemName: "cursorarrow.motionlines").foregroundColor(m.skimOn ? .accentColor : .secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help(m.skimOn ? T("Просмотр наведением включён: в окне просмотра кадр под мышью, маркер стоит на месте. Нажмите, чтобы выключить") : T("Просмотр наведением выключен. Нажмите, чтобы включить: в окне просмотра будет кадр под мышью"))
                     }
                     MToolGroup {
                     Image(systemName: "minus.magnifyingglass").foregroundColor(.secondary)
@@ -2006,10 +2025,12 @@ struct MontagePreview: View {
                 // значки просмотра — в два ряда по три, маленькие: так просмотр можно сжимать сильнее
                 VStack(alignment: .trailing, spacing: 4) {
                     HStack(spacing: 6) {
-                        if m.sourcePath == nil, let c = m.selected, !c.path.isEmpty {
-                            // значком: подпись «Исходник» не помещалась и ломалась на «И…»
-                            Button { m.showSource(of: c) } label: { Image(systemName: "doc.viewfinder") }
-                                .help(T("Исходник") + ": " + T("Показать исходный файл выделенного клипа"))
+                        if m.sourcePath == nil {
+                            // значком: подпись «Исходник» не помещалась и ломалась на «И…»; без выделенного клипа кнопка неактивна, а не пропадает
+                            let src = m.selected.flatMap { $0.path.isEmpty ? nil : $0 }
+                            Button { if let c = src { m.showSource(of: c) } } label: { Image(systemName: "doc.viewfinder") }
+                                .disabled(src == nil)
+                                .help(T("Исходник") + ": " + (src == nil ? T("Выделите клип, чтобы показать его исходный файл") : T("Показать исходный файл выделенного клипа")))
                         }
                         if m.sourcePath == nil {
                         MFrozenMenu(key: mfKey("Lspeed\(m.playSpeed)")) {          // скорость в ключе: во время просмотра меню «заморожено», а подпись должна меняться сразу
@@ -2023,7 +2044,7 @@ struct MontagePreview: View {
                         // без отрезка (нет обеих меток или он короче 0,2 с) повторять нечего — кнопка неактивна
                         let hasZone = { if let a = m.project.markIn, let b = m.project.markOut { return b - a > 0.2 }; return false }()
                         Button { m.loopMarks.toggle() } label: {
-                            Image(systemName: "repeat").foregroundColor(m.loopMarks && hasZone ? .accentColor : .secondary)
+                            Image(systemName: "repeat").font(.system(size: 13, weight: .regular)).foregroundColor(m.loopMarks && hasZone ? .accentColor : .secondary)
                         }
                             .disabled(!m.engineActive || !hasZone)
                             .help(hasZone ? T("Повтор отрезка между метками «вход» (I) и «выход» (O): просмотр идёт по кругу, пока не остановите")
@@ -3239,6 +3260,14 @@ struct MontageTimeline: View {
                     .overlay(Rectangle().stroke(Color.accentColor, lineWidth: 1))
                     .frame(width: r.width, height: r.height)
                     .offset(x: r.minX, y: r.minY)
+                    .allowsHitTesting(false)
+            }
+            // границы зоны «вход»–«выход»: пунктир через весь стол
+            ForEach([m.project.markIn, m.project.markOut].compactMap { $0 }, id: \.self) { t in
+                Path { p in p.move(to: CGPoint(x: 0, y: 0)); p.addLine(to: CGPoint(x: 0, y: rowsH)) }
+                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1.2, dash: [5, 4]))
+                    .frame(width: 1, height: rowsH)
+                    .offset(x: CGFloat(t * m.pps), y: 0)
                     .allowsHitTesting(false)
             }
             ForEach(m.project.bookmarks ?? []) { mk in
@@ -5062,7 +5091,7 @@ struct MontageInspector: View {
                 }.pickerStyle(.menu).labelsHidden().fixedSize()
             }
             row(T("Сила")) {
-                Slider(value: Binding<Double>(get: { h.power }, set: { v in set { $0.power = v } }), in: 0...1)
+                Slider(value: Binding<Double>(get: { h.mode == 1 ? min(h.power, 2) : min(h.power, 1) }, set: { v in set { $0.power = v } }), in: 0...(h.mode == 1 ? 2 : 1))
                 Text("\(Int((h.power * 100).rounded()))%").mNum(10.5).frame(width: 50, alignment: .trailing)
                 Color.clear.frame(width: 16)
             }
@@ -5452,6 +5481,8 @@ struct MontageExportSheet: View {
         }
         .padding(20)
         .frame(width: 680)
+        .onAppear { m.exportSheetOpen = true }
+        .onDisappear { m.exportSheetOpen = false }
     }
 
     private func save() {
@@ -5461,6 +5492,7 @@ struct MontageExportSheet: View {
         p.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
         guard p.runModal() == .OK, let u = p.url else { return }
         m.export(s, to: u)
+        if m.exporting != nil { close() }          // вывод пошёл в фоне: окно закрываем, ход виден слева внизу
     }
 }
 
@@ -5734,5 +5766,21 @@ struct MWindowMinWidth: NSViewRepresentable {
                 w.setFrame(f, display: true, animate: false)
             }
         }
+    }
+}
+
+
+/// Кнопка-плитка со скобкой (начало и конец диапазона), в том же стиле, что MIconTile
+struct MBracketTile: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text)
+            .font(.system(size: 12, weight: .bold, design: .rounded)).foregroundColor(.white)
+            .frame(width: 18, height: 18)
+            .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(LinearGradient(colors: [MTint.sky.color, MTint.sky.color.opacity(0.78)], startPoint: .top, endPoint: .bottom)))
+            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .strokeBorder(LinearGradient(colors: [Color.white.opacity(0.32), Color.black.opacity(0.12)], startPoint: .top, endPoint: .bottom), lineWidth: 0.6))
     }
 }

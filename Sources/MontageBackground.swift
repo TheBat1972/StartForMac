@@ -12,7 +12,8 @@ final class MBgTask: ObservableObject, Identifiable, @unchecked Sendable {
     private let lock = NSLock()
     private var _cancelled = false
     var cancelled: Bool { lock.lock(); defer { lock.unlock() }; return _cancelled }
-    func cancel() { lock.lock(); _cancelled = true; lock.unlock() }
+    var onCancel: (() -> Void)?             // что сделать при отмене (например, остановить ffmpeg)
+    func cancel() { lock.lock(); _cancelled = true; lock.unlock(); onCancel?() }
     init(title: String, clip: UUID?) { self.title = title; self.clip = clip }
 }
 

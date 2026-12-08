@@ -4,6 +4,7 @@ import AppKit
 import SwiftUI
 import ImageIO
 import AVFoundation
+import UniformTypeIdentifiers
 
 final class MontageThumbs: ObservableObject {
     static let shared = MontageThumbs()
@@ -100,6 +101,79 @@ final class MontageThumbs: ObservableObject {
         kick()
     }
 
+    // MARK: быстрый значок для библиотеки
+    // Значок файла появляется сразу, как файл показан в библиотеке: не ждёт ни разбора файла, ни общей очереди кадров (она идёт по роликам по очереди,
+    // и значки последних файлов приходили с большим опозданием). Кадр берёт системный декодер, а если он не справился — ffmpeg; готовое лежит на диске
+
+    private var quickPosters: [String: NSImage] = [:]       // только главный поток
+    private var quickAsked = Set<String>()                  // только главный поток
+    private let quickOps: OperationQueue = { let q = OperationQueue(); q.maxConcurrentOperationCount = 4; q.qualityOfService = .userInitiated; return q }()
+
+    func ensureQuickPoster(_ path: String) {
+        guard !path.isEmpty, quickPosters[path] == nil, !quickAsked.contains(path) else { return }
+        quickAsked.insert(path)
+        let key = Self.stableKey(path)
+        quickOps.addOperation { [weak self] in
+            let file = key.map { Self.cacheDir.appendingPathComponent("p-\($0).jpg") }
+            var img: NSImage?
+            if let f = file, let data = try? Data(contentsOf: f) { img = NSImage(data: data) }
+            if img == nil {
+                img = Self.quickFrame(path)
+                if let im = img, let f = file, let tiff = im.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+                   let jpg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.8]) {
+                    try? FileManager.default.createDirectory(at: Self.cacheDir, withIntermediateDirectories: true)
+                    try? jpg.write(to: f)
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if let im = img { self.quickPosters[path] = im; self.bump() }
+                else { self.quickAsked.remove(path) }          // не вышло (например, нет доступа к файлу): в следующий раз попробуем снова
+            }
+        }
+    }
+
+    private static func quickFrame(_ path: String) -> NSImage? {
+        let url = URL(fileURLWithPath: path)
+        // картинка: миниатюра из самого файла
+        if UTType(filenameExtension: url.pathExtension.lowercased())?.conforms(to: .image) == true,
+           let src = CGImageSourceCreateWithURL(url as CFURL, nil) {
+            let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                         kCGImageSourceCreateThumbnailWithTransform: true,
+                                         kCGImageSourceThumbnailMaxPixelSize: 240]
+            if let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) {
+                return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+            }
+        }
+        // видео: кадр из первой четверти ролика (первые кадры часто чёрные)
+        let asset = AVURLAsset(url: url)
+        var d = asset.duration.seconds
+        if !d.isFinite || d <= 0 { d = 4 }
+        let g = AVAssetImageGenerator(asset: asset)
+        g.appliesPreferredTrackTransform = true
+        g.maximumSize = CGSize(width: 320, height: 240)
+        g.requestedTimeToleranceBefore = CMTime(seconds: 1, preferredTimescale: 600)
+        g.requestedTimeToleranceAfter = CMTime(seconds: 1, preferredTimescale: 600)
+        if let cg = try? g.copyCGImage(at: CMTime(seconds: d * 0.25, preferredTimescale: 600), actualTime: nil) {
+            return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        }
+        // системный декодер не читает кодек (например, AV1 или MKV): ffmpeg
+        if let ff = ToolsManager.shared.tools?.ffmpeg {
+            let p = Process()
+            p.executableURL = ff
+            p.arguments = ["-v", "error", "-ss", String(format: "%.3f", d * 0.25), "-i", path, "-frames:v", "1",
+                           "-vf", "scale=-2:240", "-pix_fmt", "yuvj420p", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "4", "-"]
+            let out = Pipe()
+            p.standardOutput = out; p.standardError = FileHandle.nullDevice
+            if (try? p.run()) != nil {
+                let data = out.fileHandleForReading.readDataToEndOfFile()
+                p.waitUntilExit()
+                if !data.isEmpty { return NSImage(data: data) }
+            }
+        }
+        return nil
+    }
+
     /// Файл библиотеки: заказать кадры для превью-значка (видео — после того как известна длительность)
     func ensureMedia(_ x: MMedia) {
         guard !x.path.isEmpty else { return }
@@ -111,6 +185,7 @@ final class MontageThumbs: ObservableObject {
 
     /// Кадр для значка в библиотеке: из первой четверти ролика (первые кадры часто чёрные) или готовый, какой есть
     func poster(_ path: String) -> NSImage? {
+        if let q = quickPosters[path] { return q }
         guard let a = frames[path], !a.isEmpty else { return nil }
         let i = min(a.count - 1, a.count / 4)
         return a[i] ?? a.compactMap { $0 }.first

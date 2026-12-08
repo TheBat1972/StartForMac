@@ -10,7 +10,7 @@ import CryptoKit
 enum MEnginePrep {
     /// Монтаж, в котором показываются фоновые работы (ставит модель при запуске)
     static weak var model: MontageModel?
-    private static let version = "v2"           // v2: HDR переводится как системой (MEngineHDR.sysCurve)
+    private static let version = "v3"           // v3: HDR переводится по таблице, снятой с системы (MEngineHDR)
 
     private struct Job {
         let key: String
@@ -68,17 +68,17 @@ enum MEnginePrep {
     // MARK: картинка
 
     /// HDR → обычный цвет — та же цепочка, что у вывода (MontageRender, toneMap)
-    private static let toneMap = "scale=trunc(iw/2)*2:trunc(ih/2)*2," + MEngineHDR.ffmpegToSDR
+    private static func toneMap(_ c: MClip) -> String { "scale=trunc(iw/2)*2:trunc(ih/2)*2," + MEngineHDR.ffmpegToSDR(pq: c.hdrPQ == true) }
 
     /// Готовый кусок картинки (отрезок файла от входа до выхода, в обычную скорость, уже развёрнутый и стабилизированный) или nil
     static func video(_ c: MClip, fps: Int) -> String? {
         let st = c.stab ?? 0
-        let key = hash(["video", version, c.path, n(c.inPoint), n(c.outPoint), c.isRev ? "rev" : "", "\(st)", c.hdr ? "hdr" : "", "\(fps)"].joined(separator: "|"))
+        let key = hash(["video", version, c.path, n(c.inPoint), n(c.outPoint), c.isRev ? "rev" : "", "\(st)", c.hdr ? "hdr" + MEngineHDR.tuneKey : "", "\(fps)"].joined(separator: "|"))
         let out = dir.appendingPathComponent(key + ".mp4")
         if FileManager.default.fileExists(atPath: out.path) { return touch(out) }
         let span = max(0.05, c.outPoint - c.inPoint)
         var vf: [String] = []
-        if c.hdr { vf.append(toneMap) }
+        if c.hdr { vf.append(toneMap(c)) }
         vf.append("fps=\(max(1, fps))")
         // не больше кадра движка (1280): разворот держит все кадры в памяти, а крупнее движок всё равно не показывает
         vf.append("scale=w=min(iw\\,1280):h=min(ih\\,1280):force_original_aspect_ratio=decrease:force_divisible_by=2")

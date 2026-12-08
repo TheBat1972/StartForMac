@@ -12,6 +12,16 @@
 - «Монтаж»: «Разрезать по сменам плана…» есть и в меню «ИИ» → «Сценарии» (нейросеть для него не нужна). Пункты меню «ИИ», которым нужен помощник (сервис в сети или локальная модель), серые, пока он не настроен; без него работают сценарии, субтитры из речи, размытие и мозаика лиц и номеров, коллаж, выравнивание картинки, перекадрирование и «Проверить проект».
 - «Монтаж»: любой щелчок по клипу или по дорожке ставит красный маркер в это место; выделение, ⇧-щелчок, связывание, выбор образца цвета и рамка выделения работают как раньше.
 
+**Изменено**
+
+- «Монтаж»: рядом с закладками две кнопки «[» и «]» — начало и конец диапазона (как I и O, на клавишах [ и ]); ⌥[ удаляет всё перед зоной, ⌥] — всё после зоны, ⌥X убирает отметки. Del при выбранной зоне и без выделенных клипов вырезает зону со всех дорожек: при включённом прилипании остальное сдвигается влево, без него остаётся пустое место. Кнопки «Отменить» и «Вернуть» перенесены к масштабу.
+- «Монтаж»: когда появляется зона «вход»–«выход», повтор отрезка включается сам; значок повтора чуть крупнее.
+- «Монтаж»: кнопка «Исходник» под окном просмотра не пропадает, когда нет выделенного клипа, а становится неактивной.
+- «Монтаж»: меню закладок: «Начало зоны» ([, I), «Конец зоны» (], O), «Удалить перед зоной», «Удалить после зоны» (клавиши ⌥[ и ⌥]; с прилипанием остальное сдвигается к началу), «Убрать отметки», «Удалить зону»; между кнопками «[» и «]» появилась кнопка «убрать отметки зоны».
+- «Монтаж»: границы зоны «вход»–«выход» рисуются пунктирными линиями через весь стол.
+- «Монтаж», «Скрытие области»: мозаика может быть вдвое крупнее. Ползунок «Сила» у мозаики идёт до 200 % (квадраты до 128 точек на кадр шириной 1920 вместо 64); до 100 % всё как было, уже сделанные слои не меняются.
+- «Монтаж»: вывод в файл идёт в фоне. После «Сохранить как…» окно настроек закрывается, а слева внизу, под библиотекой, идёт строка с ходом, оставшимся временем и прогнозом размера файла; крестик останавливает вывод. По окончании строка ещё несколько секунд показывает «Готово». Если вывод не удался, появляется сообщение.
+
 **Исправлено**
 
 - «Монтаж»: разрезка (S, ⌘B) при включённом просмотре наведением режет по оранжевой линии под мышью, а не по красному маркеру; без наведения — по маркеру, как раньше.
@@ -26,6 +36,8 @@
 - «Монтаж»: окно в режиме одного окна сужается до 1170 точек (было 1100) — в самом узком окне панели не теснятся.
 - «Монтаж»: при выборе клипа его дорожка подсвечивается как выбранная — видно, с какой дорожкой работают «Выделить всю дорожку» и вывод дорожек.
 - «Монтаж»: маркер в начале проигрывания больше не дёргается и не отскакивает назад, будто пуск идёт несколько раз. Пуск при просмотре наведением — как в Final Cut: если мышь над дорожками, маркер встаёт на линию под мышью и проигрывание идёт оттуда, иначе — от маркера.
+- «Монтаж»: цвет HDR-роликов (айфон, HLG, а также PQ) в окне просмотра, на столе, в выводе и в снимке кадра совпадает с оригиналом. Раньше HDR переводился в обычный цвет формулой, подобранной по одному кадру, и в просмотре получалось слишком насыщенно, а в выводе бледно. Теперь приложение один раз снимает таблицу цвета с самой системы (эталонный HDR-ролик показывает системный декодер) и применяет её везде одинаково; результат записывается в журнал просмотра. Если таблицу снять не удалось, работает прежняя формула. В настройках «Монтажа» появились ползунки «Яркость» и «Насыщенность» для HDR (от −50 до +50 %, по умолчанию 0 — как снимает система): под ваш экран и под то, как ролик выглядит в QuickTime. Они действуют только на HDR-ролики; остальные файлы не меняются.
+- «Монтаж»: значки файлов в библиотеке появляются сразу, как файл добавлен, а не после разбора файла и не в общей очереди кадров. Кадр берёт системный декодер (ffmpeg — если тот не читает кодек), готовый значок хранится на диске и при следующем открытии виден мгновенно.
 
 ### Version 23.0
 
@@ -38,6 +50,16 @@
 - Montage: “Random transitions” scenario (“AI” → “Scenarios” menu, no neural network needed): different transitions from the whole list are put on the joins of the selected clips (or of all clips on the timeline), neighbours never repeat; clips are pulled together if snapping is on. One undo.
 - Montage: “Cut at shot changes…” is also in the “AI” → “Scenarios” menu (it needs no neural network). Items of the “AI” menu that need the assistant (online service or local model) are greyed out until it is set up; without it the scenarios, subtitles from speech, blurring and pixelating faces and plates, collage, matching the picture, reframing and “Check project” work.
 - Montage: any click on a clip or a track moves the red playhead to that spot; selecting, Shift-click, linking, picking a colour sample and the selection marquee work as before.
+
+**Changed**
+
+- Montage: two buttons "[" and "]" next to bookmarks — range start and end (same as I and O, keys [ and ]); ⌥[ deletes everything before the zone, ⌥] everything after it, ⌥X clears the marks. Del with a zone set and no clips selected cuts the zone out of all tracks: with snapping on, the rest shifts left, otherwise a gap stays. Undo and Redo moved next to the zoom.
+- Montage: when an in–out zone appears, range repeat turns on by itself; the repeat icon is slightly larger.
+- Montage: the "Source" button under the preview no longer disappears when no clip is selected; it is shown inactive.
+- Montage: bookmarks menu: "Zone start" ([, I), "Zone end" (], O), "Delete before zone", "Delete after zone" (keys ⌥[ and ⌥]; with snapping the rest moves to the start), "Clear marks", "Delete zone"; a "clear zone marks" button sits between the "[" and "]" buttons.
+- Montage: the borders of the in–out zone are drawn as dashed lines across the whole timeline.
+- Montage, Hide area: the mosaic can be twice as coarse. The Strength slider for the mosaic goes up to 200 % (squares up to 128 px on a 1920-wide frame instead of 64); up to 100 % nothing changes, existing layers stay the same.
+- Montage: export runs in the background. After "Save as…" the settings window closes, and a row at the bottom left, under the library, shows progress, time left and the forecast file size; the cross stops the export. When done, the row shows "Done" for a few seconds. If the export fails, a message appears.
 
 **Fixed**
 
@@ -53,6 +75,8 @@
 - Montage: in single-window mode the window narrows down to 1170 points (was 1100), so the panels aren’t cramped at the narrowest size.
 - Montage: selecting a clip highlights its track as the selected one — you can see which track “Select the whole track” and track export work on.
 - Montage: the playhead no longer jerks or snaps back at the start of playback as if it started several times. With hover preview (skimming) on, playback works like Final Cut: with the mouse over the tracks the playhead moves to the hover line and plays from there, otherwise from the playhead.
+- Montage: the colour of HDR clips (iPhone HLG, also PQ) now matches the original in the preview, on the timeline, in the export and in the frame snapshot. Before, HDR was converted by a formula fitted on one frame, so the preview was oversaturated and the export pale. The app now measures a colour table from the system itself once (the system decoder shows a reference HDR clip) and applies it everywhere; the result is written to the build log. If the table cannot be measured, the old formula is used. Montage settings gained "Brightness" and "Saturation" sliders for HDR (−50 to +50 %, default 0 — as the system measures it) to fit your screen and how the clip looks in QuickTime. They apply only to HDR clips; other files are unchanged.
+- Montage: file icons in the library appear as soon as a file is added, not after the file is analysed or in the shared frame queue. The frame comes from the system decoder (ffmpeg if it cannot read the codec); the finished icon is kept on disk and shows instantly next time.
 
 ### Версия 22.0
 

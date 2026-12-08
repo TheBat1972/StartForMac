@@ -102,7 +102,7 @@ extension MontageModel {
             url = u
         }
         let hdr = media(path: path)?.hdr == true && t.hasToneMapping
-        let tone = "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:param=0.5:desat=0,zscale=t=bt709,format=gbrp16le," + MEngineHDR.sysCurve + ",format=rgb24"
+        let tone = MEngineHDR.ffmpegToSDR(pq: media(path: path)?.hdrPQ == true, rgb: true) + ",format=rgb24"       // та же таблица, что у вывода и окна просмотра
         var args = ["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-ss", String(format: "%.3f", max(0, at)), "-i", path, "-frames:v", "1"]
         if hdr { args += ["-vf", tone] }
         args += ["-f", "image2", "-c:v", "png", url.path]

@@ -139,7 +139,7 @@ struct MediaTile: View {
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
             .fill(selected ? Color.accentColor.opacity(0.16) : (hover ? Color.primary.opacity(0.06) : Color.clear)))
         .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
-        .onAppear { th.ensureMedia(x) }
+        .onAppear { if x.hasVideo || x.isImage { th.ensureQuickPoster(x.path) }; th.ensureMedia(x) }
         .onChange(of: x.probed) { _ in th.ensureMedia(x) }
         .modifier(MediaActions(m: m, x: x))
     }
