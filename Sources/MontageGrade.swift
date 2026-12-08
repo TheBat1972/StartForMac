@@ -176,7 +176,11 @@ struct MScopesView: View {
         }
         .onAppear { refresh() }
         .onChange(of: m.playhead) { _ in refresh() }
-        .onChange(of: token) { _ in refresh() }
+        .onChange(of: token) { _ in
+            refresh()
+            // новым движком кадр с новым цветом появляется на мониторе чуть позже — смотрим ещё раз
+            if m.engineActive { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { refresh() } }
+        }
         .onChange(of: m.project.clips.count) { _ in refresh() }
     }
 
@@ -249,7 +253,9 @@ struct MScopesView: View {
 
     private func refresh() {
         if busy { dirty = true; return }
-        if m.isPlaying && m.playerURL != nil && Date().timeIntervalSince(last) < 0.6 { return }       // при воспроизведении — не чаще двух раз в секунду
+        // при воспроизведении: новым движком — до 10 раз в секунду (кадр берётся с монитора), старым путём — не чаще двух раз
+        let gap = m.engineActive ? 0.1 : 0.6
+        if m.isPlaying && m.playerURL != nil && Date().timeIntervalSince(last) < gap { return }
         busy = true; last = Date()
         m.scopeFrame { img in
             if let img = img { compute(img) }

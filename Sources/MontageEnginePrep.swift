@@ -10,7 +10,7 @@ import CryptoKit
 enum MEnginePrep {
     /// Монтаж, в котором показываются фоновые работы (ставит модель при запуске)
     static weak var model: MontageModel?
-    private static let version = "v1"
+    private static let version = "v2"           // v2: HDR переводится как системой (MEngineHDR.sysCurve)
 
     private struct Job {
         let key: String
@@ -21,6 +21,7 @@ enum MEnginePrep {
         let out: URL
         let duration: Double
         var plan: (() -> MontageRender.Plan?)? = nil       // запекание эффектов: команда — сам вывод «Монтажа», строится уже в фоне
+        var at = Date()                                     // когда пришёл запрос: готовится только то, что не менялось полсекунды
     }
 
     private static let lock = NSLock()
@@ -28,8 +29,12 @@ enum MEnginePrep {
     private static var queuedKeys: Set<String> = []
     private static var failed: Set<String> = []
     private static var working = false
-    private static var doneCount: [UUID: Int] = [:]      // сколько раз за запуск клип уже готовился: защита от подготовки по кругу
+    private static var doneCount: [String: Int] = [:]    // сколько раз за запуск готовились одни и те же настройки: защита от подготовки по кругу
+    private static var running: (key: String, clip: UUID, proc: ProcBox)?
+    private static var superseded: Set<String> = []     // подготовка, которую сменила новая правка того же клипа
     private static let worker = DispatchQueue(label: "montage.engine.prep", qos: .utility)
+    /// Что-то ещё готовится или ждёт подготовки
+    static var busy: Bool { lock.lock(); defer { lock.unlock() }; return working || !queue.isEmpty }
 
     static var dir: URL {
         let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -56,14 +61,14 @@ enum MEnginePrep {
     /// Звуку клипа нужна подготовка: разворот, эквалайзер, голос, эффекты, панорама
     static func needsAudio(_ c: MClip) -> Bool {
         guard c.hasOwnSound else { return false }
-        let eq = [c.eqLow, c.eqMid, c.eqHigh].contains { abs($0 ?? 0) > 0.05 }
-        return c.isRev || eq || c.voice?.isActive == true || c.fx?.isActive == true || abs(c.pan ?? 0) > 0.01 || c.animEqL || c.animEqM || c.animEqH
+        // эквалайзер (и по ключам) и панорама считаются на лету в самом плеере — готовить файл нужно только для разворота, голоса и звуковых эффектов
+        return c.isRev || c.voice?.isActive == true || c.fx?.needsPrep == true
     }
 
     // MARK: картинка
 
     /// HDR → обычный цвет — та же цепочка, что у вывода (MontageRender, toneMap)
-    private static let toneMap = "scale=trunc(iw/2)*2:trunc(ih/2)*2,zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:param=0.5:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
+    private static let toneMap = "scale=trunc(iw/2)*2:trunc(ih/2)*2," + MEngineHDR.ffmpegToSDR
 
     /// Готовый кусок картинки (отрезок файла от входа до выхода, в обычную скорость, уже развёрнутый и стабилизированный) или nil
     static func video(_ c: MClip, fps: Int) -> String? {
@@ -99,10 +104,9 @@ enum MEnginePrep {
 
     /// Готовый звук клипа (как он звучит на столе: со скоростью, разворотом и обработкой, но без громкости и затуханий) или nil
     static func audio(_ c: MClip) -> String? {
-        let ks = (c.animEqL || c.animEqM || c.animEqH) ? (c.keys ?? []).map { "\(n($0.t)):\(n($0.eqL ?? 0)):\(n($0.eqM ?? 0)):\(n($0.eqH ?? 0))" }.joined(separator: ",") : ""
-        let key = hash(["audio", version, c.path, n(c.inPoint), n(c.outPoint), n(c.speed), c.isRev ? "rev" : "",
-                        js(c.voice), js(c.fx), n(c.eqLow ?? 0), n(c.eqMid ?? 0), n(c.eqHigh ?? 0), n(c.pan ?? 0),
-                        "\(c.animEqL)\(c.animEqM)\(c.animEqH)", ks].joined(separator: "|"))
+        // низкие, средние, высокие и панорама в файл не входят: их движок делает на лету, и правка не запускает подготовку заново
+        let key = hash(["audio2", version, c.path, n(c.inPoint), n(c.outPoint), n(c.speed), c.isRev ? "rev" : "",
+                        js(c.voice), c.fx?.needsPrep == true ? js(c.fx) : ""].joined(separator: "|"))
         let out = dir.appendingPathComponent(key + ".wav")
         if FileManager.default.fileExists(atPath: out.path) { return touch(out) }
         let span = max(0.05, c.outPoint - c.inPoint)
@@ -118,32 +122,10 @@ enum MEnginePrep {
                 af.append("acompressor=threshold=\(n(pow(10, [-18.0, -22.0, -26.0][i] / 20))):ratio=\([2.0, 3.0, 4.0][i]):attack=10:release=120:makeup=\([1.6, 2.2, 3.2][i])")
             }
         }
-        if let fx = c.fx, fx.isActive { af += fx.pre }
-        do {
-            let kk = c.keys ?? []
-            var cmds: [String] = []
-            let cmdAt = af.count
-            if c.animEqL {
-                af.append("bass@el=g=0:f=120")
-                cmds.append(MontageRender.cmdScript(kk, off: 0, target: "bass@el", params: [("g", 1)], base: c.eqLow ?? 0) { $0.eqL })
-            } else if let g = c.eqLow, abs(g) > 0.05 { af.append("bass=g=\(n(g)):f=120") }
-            if c.animEqM {
-                af.append("equalizer@em=f=1200:t=q:w=0.7:g=0")
-                cmds.append(MontageRender.cmdScript(kk, off: 0, target: "equalizer@em", params: [("g", 1)], base: c.eqMid ?? 0) { $0.eqM })
-            } else if let g = c.eqMid, abs(g) > 0.05 { af.append("equalizer=f=1200:t=q:w=0.7:g=\(n(g))") }
-            if c.animEqH {
-                af.append("treble@eh=g=0:f=6000")
-                cmds.append(MontageRender.cmdScript(kk, off: 0, target: "treble@eh", params: [("g", 1)], base: c.eqHigh ?? 0) { $0.eqH })
-            } else if let g = c.eqHigh, abs(g) > 0.05 { af.append("treble=g=\(n(g)):f=6000") }
-            let script = cmds.filter { !$0.isEmpty }.joined(separator: ";")
-            if !script.isEmpty { af.insert("asendcmd=c='\(script)'", at: cmdAt) }
-        }
-        if let fx = c.fx, fx.isActive { af += fx.post }
+        // звуковые эффекты — только если без подготовки не обойтись (иначе их эквалайзер считается на лету)
+        if let fx = c.fx, fx.needsPrep { af += fx.pre }
+        if let fx = c.fx, fx.needsPrep { af += fx.post }
         af.append("aformat=sample_rates=48000:channel_layouts=stereo")
-        if let pn = c.pan, abs(pn) > 0.01 {
-            let p = min(1, max(-1, pn))
-            af.append("pan=stereo|c0=\(n(min(1, 1 - p)))*c0|c1=\(n(min(1, 1 + p)))*c1")
-        }
         let tmp = dir.appendingPathComponent(key + ".part.wav")
         let args = ["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-ss", n(c.inPoint), "-t", n(span), "-i", c.path,
                     "-vn", "-af", af.joined(separator: ","), "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", tmp.path]
@@ -178,7 +160,10 @@ enum MEnginePrep {
         sc.id = UUID(uuidString: "00000000-0000-0000-0000-000000000000")!
         sc.name = ""; sc.start = 0; sc.box = nil; sc.scale = 1; sc.pos = 4; sc.posX = nil; sc.posY = nil
         sc.opacity = nil; sc.fadeIn = 0; sc.fadeOut = 0; sc.transition = .none; sc.transitionDur = nil; sc.transitionMask = nil
-        sc.blendMode = nil; sc.keying = nil; sc.amask = nil; sc.muted = true; sc.linkID = nil
+        sc.blendMode = nil; sc.keying = nil; sc.muted = true; sc.linkID = nil
+        // маска по объекту запекается вместе с эффектами (она считается на «родном» кадре, до эффектов); без эффектов её рисует сам движок
+        let mask = c.activeMask
+        if mask == nil { sc.amask = nil }
         // ключи остаются только ради цвета: место, размер, угол, обрезка, прозрачность и звук — у движка
         sc.keys = c.keys.map { ks in ks.map { k in
             var k = k
@@ -196,8 +181,17 @@ enum MEnginePrep {
         let len = sc.duration
         var j = Job(key: key, title: Tf("Готовлю эффекты: %@", c.name), clip: c.id, args: [], fallbackArgs: nil, out: out, duration: len)
         j.plan = {
-            guard let t = ToolsManager.shared.tools,
-                  var pl = try? MontageRender.plan(sub, tools: t, from: 0, to: len, mode: .preview(width: W), tempDir: MontageModel.projectDir) else { return nil }
+            guard let t = ToolsManager.shared.tools else { return nil }
+            if let mk = mask {
+                // с маской — как составной клип: фон убран → кусок с прозрачностью (ProRes 4444), иначе обычный
+                let s = MontageExportSettings()
+                s.useRange = false
+                s.size = .original
+                s.sound = .both
+                s.compoundOut = mk.mode == 0 ? 2 : 1
+                return try? MontageRender.plan(sub, tools: t, from: 0, to: len, mode: .export(s), tempDir: MontageModel.projectDir)
+            }
+            guard var pl = try? MontageRender.plan(sub, tools: t, from: 0, to: len, mode: .preview(width: W), tempDir: MontageModel.projectDir) else { return nil }
             // качество выше, чем у кусков просмотра: этот кусок смотрят долго и крупно
             for i in pl.args.indices {
                 if pl.args[i] == "ultrafast" { pl.args[i] = "veryfast" }
@@ -222,28 +216,35 @@ enum MEnginePrep {
 
     private static func enqueue(_ j: Job) {
         lock.lock()
-        if failed.contains(j.key) || queuedKeys.contains(j.key) { lock.unlock(); return }
-        // один и тот же клип готовится снова и снова (настройки «плавают» или готовое не находится) — больше не пробуем
-        if (doneCount[j.clip] ?? 0) >= 3 {
+        if failed.contains(j.key) || queuedKeys.contains(j.key) || running?.key == j.key { lock.unlock(); return }
+        // одни и те же настройки готовятся снова и снова (готовое не находится) — больше не пробуем
+        if (doneCount[j.key] ?? 0) >= 2 {
             failed.insert(j.key)
             lock.unlock()
             log(Tf("Подготовка остановлена — шла по кругу: %@ (отпечаток %@)", j.title, String(j.key.prefix(8))))
             return
         }
+        // новая правка того же клипа (ползунок ещё двигают): прежние запросы этого клипа больше не нужны, начатая подготовка останавливается
+        for o in queue where o.clip == j.clip { queuedKeys.remove(o.key) }
+        queue.removeAll { $0.clip == j.clip }
+        if let r = running, r.clip == j.clip, r.key != j.key { superseded.insert(r.key); r.proc.p?.terminate() }
         queuedKeys.insert(j.key)
         queue.append(j)
         let start = !working
         if start { working = true }
         lock.unlock()
         if start { worker.async { work() } }
-        log(Tf("Подготовка в фоне: %@ (отпечаток %@)", j.title, String(j.key.prefix(8))))
     }
 
     private static func work() {
         while true {
             lock.lock()
             guard !queue.isEmpty else { working = false; lock.unlock(); return }
-            let j = queue.removeFirst()
+            // берётся запрос, который не менялся полсекунды: пока тянут ползунок, ничего не готовится
+            guard let i = queue.firstIndex(where: { Date().timeIntervalSince($0.at) > 0.5 }) else {
+                lock.unlock(); Thread.sleep(forTimeInterval: 0.1); continue
+            }
+            let j = queue.remove(at: i)
             lock.unlock()
             run(j)
         }
@@ -253,6 +254,8 @@ enum MEnginePrep {
         guard let t = ToolsManager.shared.tools else { finish(j, ok: false); return }
         let task: MBgTask? = DispatchQueue.main.sync { model?.startBg(j.title, clip: j.clip) }
         let proc = ProcBox()
+        lock.lock(); running = (j.key, j.clip, proc); lock.unlock()
+        log(Tf("Подготовка в фоне: %@ (отпечаток %@)", j.title, String(j.key.prefix(8))))
         var job = j
         var planned: MontageRender.Plan?
         if let mk = j.plan {
@@ -273,9 +276,10 @@ enum MEnginePrep {
                 if task?.cancelled == true { proc.p?.terminate() }
                 DispatchQueue.main.async { task?.progress = f }
             })
-            guard r.status == 0, task?.cancelled != true else {
+            let replaced = { lock.lock(); defer { lock.unlock() }; return superseded.contains(j.key) }()
+            guard r.status == 0, task?.cancelled != true, !replaced else {
                 try? FileManager.default.removeItem(at: tmp)
-                lastErr = task?.cancelled == true ? T("отменено") : (r.error ?? "status \(r.status)")
+                lastErr = replaced ? T("заменено новой правкой") : task?.cancelled == true ? T("отменено") : (r.error ?? "status \(r.status)")
                 return false
             }
             try? FileManager.default.removeItem(at: j.out)
@@ -295,7 +299,9 @@ enum MEnginePrep {
     private static func finish(_ j: Job, ok: Bool) {
         lock.lock()
         queuedKeys.remove(j.key)
-        if !ok { failed.insert(j.key) } else { doneCount[j.clip, default: 0] += 1 }            // не вышло или отменили — в этот запуск больше не пробуем, клип идёт без обработки
+        if running?.key == j.key { running = nil }
+        // сменённую новой правкой не считаем неудачей: если к этим настройкам вернутся, подготовка пойдёт снова
+        if superseded.remove(j.key) != nil {} else if !ok { failed.insert(j.key) } else { doneCount[j.key, default: 0] += 1 }            // не вышло или отменили — в этот запуск больше не пробуем, клип идёт без обработки
         lock.unlock()
         if ok {
             trim()

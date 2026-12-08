@@ -143,7 +143,7 @@ extension MontageModel {
         files.sort { $0.kind != $1.kind ? $0.kind < $1.kind : $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         let counts = String(format: T("В библиотеке: видео %d, фото %d, звук %d"), nv, np, na) + " · " + String(format: T("закладок: %d"), marksAll)
         MReportController.shared.show(MReportData(title: T("Отчёт: разбор библиотеки"), notes: out, counts: counts, files: files, plain: plain.joined(separator: "\n\n")))
-        message = T("Разбор библиотеки завершён")
+        // без таблички «разбор завершён»: она выводила вперёд главное окно и закрывала отчёт — отчёт и есть итог
     }
 
     /// Язык ролика и язык закладок; выбор запоминается так же, как в «Разметить кадры»

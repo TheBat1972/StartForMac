@@ -400,6 +400,8 @@ struct MColorAdj: Codable, Equatable {
     var hasGeo: Bool {
         abs(bulge) > 0.01 || fisheye > 0.01 || abs(twirl) > 0.01 || ripple > 0.01 || wave > 0.01 || abs(keyH) > 0.005 || abs(keyV) > 0.005 || kaleido > 0.01 || mirrorMode != 0 || polar
     }
+    /// Искажение объектива («Шум, плёнка и объектив»): делается картой переноса вместе с деформацией
+    var hasLens: Bool { abs(lensK1) > 0.005 || abs(lensK2) > 0.005 }
     var hasLight: Bool { bloom > 0.01 || anamorphic > 0.01 || rays > 0.01 || flare > 0.01 || neon > 0.01 }
     var hasTiming: Bool { flash > 0.01 || strobe > 0.01 }
     var hasLook: Bool { look != 0 && lookAmount > 0.01 }
@@ -588,6 +590,8 @@ struct MAudioFx: Codable, Equatable {
     var isActive: Bool {
         !bands.isEmpty || nr != nil || profile != nil || echoMs != nil || reverb > 0 || limit != nil
     }
+    /// Нужна подготовка файла в фоне (шумоподавление, эхо, реверберация, ограничитель); один эквалайзер новый движок считает на лету
+    var needsPrep: Bool { nr != nil || profile != nil || echoMs != nil || reverb > 0 || limit != nil }
     /// Фильтры до громкости клипа: шумоподавление, эквалайзер, эхо, реверберация
     var pre: [String] {
         var a: [String] = []
@@ -1136,9 +1140,7 @@ enum MontageRender {
     /// Объектив, мерцание и шум: в самом начале цепочки клипа, пока кадр не тронут цветом и размером
     static func sourceFx(_ k: MColorAdj, video: Bool, n: (Double) -> String) -> [String] {
         var f: [String] = []
-        if abs(k.lensK1) > 0.005 || abs(k.lensK2) > 0.005 {
-            f.append("lenscorrection=cx=0.5:cy=0.5:k1=\(n(k.lensK1)):k2=\(n(k.lensK2))")
-        }
+        // искажение объектива — не здесь, а в MFx.geometryLines: картой переноса, которая всегда заполняет кадр (без чёрных краёв)
         if video, k.deflicker > 0.01 {
             f.append("deflicker=size=\(3 + Int((k.deflicker * 30).rounded())):mode=am")      // среднее по нескольким кадрам: чем больше, тем ровнее
         }
@@ -1298,7 +1300,7 @@ enum MontageRender {
             // HDR → обычный цвет; zscale требует чётные размеры для 4:2:0 — нечётный кадр (после обрезки или уменьшения) сначала подравнивается
             // HDR → обычный цвет как у Apple («Фото», QuickTime): опорный белый HDR (203 нита) — белый обычного видео, средние тона не трогаются,
             // сжимаются только яркие блики (mobius), насыщенность сохраняется
-            let toneMap = "scale=trunc(iw/2)*2:trunc(ih/2)*2,zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:param=0.5:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
+            let toneMap = "scale=trunc(iw/2)*2:trunc(ih/2)*2," + MEngineHDR.ffmpegToSDR      // как системный перевод: вывод совпадает с монитором
             // появление и уход титра и подложки: заезд сбоку, масштаб текста, «стирание» подложки; tv — имя времени в выражении ("t", у geq — "T")
             func animTerms(_ c: MClip, tv: String = "t") -> (dx: String, dy: String, sc: String?, wipe: String?)? {
                 guard c.animIn != nil || c.animOut != nil else { return nil }
@@ -1500,7 +1502,7 @@ enum MontageRender {
                 var cuts: [(at: Int, make: (String, String) -> [String])] = []     // места, где цепочка клипа разветвляется (маски)
                 if c.hdr && t.hasToneMapping { filters.append(toneMap) }
                 if let k = c.color, k.hasFx { filters += MontageRender.sourceFx(k, video: c.kind == .video, n: n) }
-                if let k = c.color, k.hasGeo {          // деформация: ветка с картами переноса пикселей (быстрый remap)
+                if let k = c.color, k.hasGeo || k.hasLens {          // деформация и объектив: ветка с картами переноса пикселей (быстрый remap)
                     let gk = k, gtag = "\(step)gm"
                     cuts.append((filters.count, { inL, outL in MFx.geometryLines(gk, tag: gtag, inL: inL, outL: outL, n: n) }))
                     filters.append("null")
@@ -2066,7 +2068,7 @@ enum MontageRender {
                     }
                 }
                 if let fx = c.fx, fx.isActive { af += fx.pre }
-                let gdb = min(0, c.normalize == true ? (c.normGain ?? 0) : 0) + min(0, c.gainDB ?? 0)     // нормализация и усиление клипа: только вниз (выше 100 % звук не поднимается — это не задача монтажа)
+                let gdb = min(0, c.normalize == true ? (c.normGain ?? 0) : 0) + min(0, c.gainDB ?? 0)     // нормализация и ослабление клипа; усиление вверх — в конце, с ограничителем
                 if abs(gdb) > 0.05 { af.append("volume=\(n(gdb))dB") }
                 do {
                     let ks = c.keys ?? []
@@ -2110,6 +2112,11 @@ enum MontageRender {
                 if let pn = c.pan, abs(pn) > 0.01 {
                     let p = min(1, max(-1, pn))
                     af.append("pan=stereo|c0=\(n(min(1, 1 - p)))*c0|c1=\(n(min(1, 1 + p)))*c1")
+                }
+                // усиление выше 100 %: в самом конце звука клипа, с ограничителем на −1 дБ — как в просмотре нового движка
+                if let gb = c.gainDB, gb > 0.05 {
+                    af.append("volume=\(n(min(12, gb)))dB")
+                    af.append("alimiter=limit=0.891:attack=1:release=80:level=0")
                 }
                 let ms = Int(max(0, v.s) * 1000)
                 af.append("adelay=\(ms)|\(ms)")
@@ -2304,6 +2311,7 @@ final class MontageModel: ObservableObject {
 
     /// Монтаж целиком, со всеми титрами (снимок кадра, полноэкранный просмотр)
     var viewProjectFull: MProject {
+        if let tp = transitionPreview { return materialized(tp) }
         if recordingMode {
             var p = project
             p.clips = p.clips.filter { $0.rec != true }
@@ -2410,6 +2418,36 @@ final class MontageModel: ObservableObject {
     var userSeek: ((Double) -> Void)?        // перемотка проигрывания на время (её выставляет плеер)
     /// Снять кадр ровно так, как его показывает окно просмотра нового движка (для «Сравнить кадр с выводом»)
     var engineGrab: ((Double, @escaping (CGImage?) -> Void) -> Void)?
+    /// Перерисовать кадр нового движка без пересборки (шторка «до и после» на паузе)
+    var engineRedraw: (() -> Void)?
+    /// Кадр, который сейчас на мониторе нового движка (без перемотки): для живых скопов
+    var engineFrameNow: (() -> CGImage?)?
+    /// J / L: направление и скорость проигрывания (0 — обычная скорость playSpeed; −1, −2, −4 — назад; 1, 2, 4 — вперёд)
+    @Published var shuttle: Double = 0
+    /// Скорость просмотра (0,5×, 1×, 1,5×, 2×) — звук без смены высоты; запоминается
+    @Published var playSpeed: Double = UserDefaults.standard.object(forKey: "montagePlaySpeed") as? Double ?? 1 {
+        didSet { UserDefaults.standard.set(playSpeed, forKey: "montagePlaySpeed") }
+    }
+    /// Повтор отрезка между метками «вход» и «выход»; запоминается
+    @Published var loopMarks: Bool = UserDefaults.standard.bool(forKey: "montageLoopMarks") {
+        didSet { UserDefaults.standard.set(loopMarks, forKey: "montageLoopMarks") }
+    }
+    /// «До и после» на мониторе: где шторка (доля ширины кадра); nil — выключено
+    @Published var splitCompare: Double? = nil {
+        didSet {
+            let was = MEngine.split != nil
+            MEngine.split = splitCompare.map { CGFloat($0) }
+            if (MEngine.split != nil) != was { engineRev &+= 1 }          // включили или выключили — новая раскладка (исходники запечённых клипов)
+            else if !isPlaying { engineRedraw?() }
+        }
+    }
+    var effectiveRate: Double { shuttle != 0 ? shuttle : playSpeed }
+    /// Отрезок повтора, если он есть
+    var loopRange: (Double, Double)? {
+        if let r = transitionLoop { return r }
+        guard loopMarks, let a = project.markIn, let b = project.markOut, b - a > 0.2 else { return nil }
+        return (a, b)
+    }
     func estimatedPlayhead(_ now: Date) -> Double {
         let e = playhead + (restarting ? 0 : min(0.25, max(0, now.timeIntervalSince(playheadStamp))))
         return min(max(0, e), max(total, playhead))
@@ -4361,27 +4399,56 @@ final class MontageModel: ObservableObject {
         }
     }
 
-    /// Два выбранных клипа идут друг за другом на одной дорожке, по одному файлу без разрыва — их можно склеить
-    private func joinPair() -> (MClip, MClip)? {
-        let sel = selectedIDs.compactMap { clip($0) }
-        guard sel.count == 2 else { return nil }
-        let (x, y) = sel[0].start <= sel[1].start ? (sel[0], sel[1]) : (sel[1], sel[0])
-        guard x.kind == y.kind, x.kind == .video || x.kind == .audio, x.freeze != true, y.freeze != true,
-              x.track == y.track, x.path == y.path, x.speed == y.speed, x.isRev == y.isRev, abs(y.start - x.end) < 0.02,
-              x.isRev ? abs(y.outPoint - x.inPoint) < 0.05 : abs(y.inPoint - x.outPoint) < 0.05 else { return nil }
-        return (x, y)
+    /// y идёт сразу за x на той же дорожке, по тому же файлу без разрыва (та же скорость и сторона) — их можно склеить
+    private func joinable(_ x: MClip, _ y: MClip) -> Bool {
+        x.kind == y.kind && (x.kind == .video || x.kind == .audio) && x.freeze != true && y.freeze != true
+            && x.track == y.track && x.path == y.path && x.speed == y.speed && x.isRev == y.isRev && abs(y.start - x.end) < 0.02
+            && (x.isRev ? abs(y.outPoint - x.inPoint) < 0.05 : abs(y.inPoint - x.outPoint) < 0.05)
     }
-    var canJoin: Bool { joinPair() != nil }
 
+    /// Цепочки кусков, которые склеятся: из выбранных клипов (если выбран один — вся непрерывная цепочка вокруг него на дорожке)
+    private func joinChains() -> [[MClip]] {
+        let sel = selectedIDs.compactMap { clip($0) }.filter { $0.kind == .video || $0.kind == .audio }
+        var pool: [MClip]
+        if sel.count == 1, let one = sel.first {
+            // один клип: ролик нарезали на куски — собираем всю цепочку соседей по тому же файлу влево и вправо
+            let same = project.clips.filter { $0.track == one.track }
+            var chain = [one]
+            while let p = same.first(where: { joinable($0, chain[0]) }) { chain.insert(p, at: 0) }
+            while let n = same.first(where: { joinable(chain[chain.count - 1], $0) }) { chain.append(n) }
+            pool = chain
+        } else {
+            pool = sel
+        }
+        var chains: [[MClip]] = []
+        for c in pool.sorted(by: { ($0.track, $0.start) < ($1.track, $1.start) }) {
+            if var last = chains.last, let tail = last.last, joinable(tail, c) { last.append(c); chains[chains.count - 1] = last }
+            else { chains.append([c]) }
+        }
+        return chains.filter { $0.count >= 2 }
+    }
+    var canJoin: Bool { !joinChains().isEmpty }
+
+    /// Склеить: два и больше выбранных куска одного ролика, стоящих встык, становятся снова одним клипом (одна отмена).
+    /// Выбран один кусок — склеивается вся непрерывная цепочка кусков того же файла вокруг него. Связанный звук склеивается так же
     func joinSelected() {
         if selLocked() { return }
-        guard let (x, y) = joinPair() else { return }
+        let chains = joinChains()
+        guard !chains.isEmpty else { return }
         checkpoint()
         var ids = Set<UUID>()
-        group(of: x.id).forEach { ids.insert($0.id) }
-        group(of: y.id).forEach { ids.insert($0.id) }
-        mergeHalves(ids)
-        selection = x.id; extra = []
+        for ch in chains { for c in ch { group(of: c.id).forEach { ids.insert($0.id) } } }
+        // склейка идёт по парам: повторяем, пока что-то склеивается (цепочка из многих кусков)
+        var before = project.clips.count
+        repeat {
+            before = project.clips.count
+            mergeHalves(ids)
+            ids = ids.filter { id in project.clips.contains { $0.id == id } }
+        } while project.clips.count < before
+        let firsts = chains.compactMap { $0.first?.id }.filter { id in project.clips.contains { $0.id == id } }
+        selection = firsts.first; extra = Set(firsts.dropFirst())
+        let pieces = chains.reduce(0) { $0 + $1.count }
+        message = String(format: T("Склеено кусков: %d → клипов: %d"), pieces, chains.count)
     }
 
     // MARK: переход на стыке клипов одной дорожки
@@ -4405,6 +4472,51 @@ final class MontageModel: ObservableObject {
             // без перехода нахлёста быть не может: клип выталкивается вправо до конца левого соседа и толкает всё правее (и связанные)
             for id in ids { pushOutOverlap(id) }
         } else if snap, ids.count == 1, let id = ids.first { snapJunction(id) }
+    }
+
+    // MARK: примерка перехода (новый движок)
+    /// Монтаж с переходом «на пробу»: его показывает просмотр, сам проект и отмена не меняются
+    @Published var transitionPreview: MProject? = nil
+    /// Отрезок вокруг стыка, который повторяется во время примерки
+    var transitionLoop: (Double, Double)?
+    private var tryPlayhead: Double?
+
+    /// Наведение на переход в списке: стык выбранного клипа сразу повторяется в просмотре с этим переходом
+    func previewTransition(_ t: MTransition) {
+        guard engineActive, selectedIDs.count == 1, let id = selectedIDs.first, let c0 = clip(id), c0.isVisual, !isLocked(c0) else { return }
+        if transitionPreview == nil { tryPlayhead = playhead }
+        let saved = project, su = undoStack, sr = redoStack, lc = lastCheckpoint
+        setTransition(t)
+        let tried = project
+        undoStack = su; redoStack = sr; lastCheckpoint = lc
+        project = saved
+        guard let c = tried.clips.first(where: { $0.id == id }) else { return }
+        let d = t == .none ? 0 : min(3, c.transitionDur ?? 0.6)
+        let end = tried.clips.map { $0.end }.max() ?? c.end
+        let a = max(0, c.start - 1.2), b = min(end, c.start + d + 1.2)
+        guard b - a > 0.3 else { return }
+        transitionLoop = (a, b)
+        transitionPreview = tried
+        updateEngine()
+        playhead = a
+        if playerURL != MEngine.liveURL { startEngine(play: true); playhead = a } else { isPlaying = true }
+    }
+
+    /// Конец примерки: просмотр снова показывает проект, маркер возвращается на место
+    func endTransitionPreview() {
+        guard transitionPreview != nil || transitionLoop != nil else { return }
+        isPlaying = false
+        transitionPreview = nil
+        transitionLoop = nil
+        updateEngine()
+        if let t = tryPlayhead { playhead = t }
+        tryPlayhead = nil
+    }
+
+    /// Щелчок в списке примерки: переход ставится по-настоящему (с отменой)
+    func applyTriedTransition(_ t: MTransition) {
+        endTransitionPreview()
+        setTransition(t)
     }
 
     /// Убирает нахлёст клипа с левым соседом по дорожке (клип и всё правее него едут вправо)
@@ -5644,6 +5756,11 @@ final class MontageModel: ObservableObject {
     /// Кадр для приборов (осциллограф, вектороскоп): то, что сейчас под маркером, уже с цветокоррекцией
     private var scopeBusy = false
     func scopeFrame(_ done: @escaping (NSImage?) -> Void) {
+        // новым движком — прямо кадр с монитора: мгновенно, во время проигрывания и пока двигают ползунки
+        if engineActive, playerURL == MEngine.liveURL || !isPlaying, let cg = engineFrameNow?() {
+            done(NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)))
+            return
+        }
         guard !scopeBusy, let t = ToolsManager.shared.tools else { return }
         scopeBusy = true
         let proj = viewProject, time = playhead, dir = Self.projectDir
@@ -5927,7 +6044,7 @@ final class MontageModel: ObservableObject {
     func renderPreview(fullscreen: Bool = false, play: Bool = true) {
         guard ToolsManager.shared.tools != nil, rendering == nil, exporting == nil else { return }
         // на весь экран новым движком: своя сборка крупнее (до 1920) и со всеми титрами — их рисует движок
-        if fullscreen, MEngine.enabled, engineReason == nil, let b = MEngine.build(viewProjectFull, maxSide: 1920) {
+        if fullscreen, MEngine.enabled, engineReason == nil, let b = MEngine.build(viewProjectFull, maxSide: 1920, split: false) {
             isPlaying = false
             fullscreenEngine = true
             MontageFullscreen.showEngine(b, start: min(max(playhead, 0), max(0, viewTotal - 0.05)), total: viewTotal, model: self)
@@ -6066,6 +6183,9 @@ final class MontageModel: ObservableObject {
     }
 
     func togglePlay() {
+        shuttle = 0
+        // повтор отрезка: пуск снаружи отрезка начинается с его начала
+        if engineActive, !isPlaying, let (a, b) = loopRange, playhead < a - 0.01 || playhead >= b - 0.05 { playhead = a }
         if engineActive && playerURL != MEngine.liveURL { renderPreview(); return }
         if playerURL == nil { renderPreview() } else { isPlaying.toggle() }
     }

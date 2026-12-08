@@ -135,4 +135,29 @@ extension MontageModel {
         AISel.reason = parts.joined(separator: ", ")
         done(true)
     }
+
+    /// Сценарий «Закладки стола по жёлтым»: закладки файлов (жёлтые на клипах) повторяются закладками на линии времени с теми же
+    /// названиями. Жёлтые остаются на месте. Клипы — выбранные или все со звуком и картинкой; закладки вне видимой части клипа пропускаются
+    func marksToTimelineScenario() {
+        let sel = selectedClips.filter { $0.kind == .video || $0.kind == .audio }
+        let clips = (sel.isEmpty ? project.clips.filter { $0.kind == .video || $0.kind == .audio } : sel).filter { $0.off != true && $0.outPoint > $0.inPoint }
+        var bm = project.bookmarks ?? []
+        var added = 0, same = 0
+        for c in clips.sorted(by: { $0.start < $1.start }) {
+            for mk in media(path: c.path)?.marks ?? [] where mk.time >= c.inPoint - 0.001 && mk.time <= c.outPoint + 0.001 {
+                let t = max(0, c.start + (c.isRev ? (c.outPoint - mk.time) : (mk.time - c.inPoint)) / c.speed)
+                if bm.contains(where: { abs($0.time - t) < 0.02 && $0.text == mk.text }) { same += 1; continue }
+                bm.append(MMark(time: t, text: mk.text, color: bm.count % MMarkPalette.colors.count))
+                added += 1
+            }
+        }
+        guard added > 0 else {
+            message = same > 0 ? T("Все жёлтые закладки уже есть на линии времени") : T("У клипов нет жёлтых закладок в видимой части")
+            return
+        }
+        checkpoint()
+        bm.sort { $0.time < $1.time }
+        project.bookmarks = bm
+        message = String(format: T("Закладок на линии времени добавлено: %d"), added) + (same > 0 ? " · " + String(format: T("уже были: %d"), same) : "")
+    }
 }

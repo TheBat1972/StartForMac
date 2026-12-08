@@ -8,6 +8,18 @@ import CoreVideo
 import ImageIO
 
 enum MEngineHDR {
+    /// Поправка после перевода HDR в обычный цвет у ffmpeg (mobius), чтобы вывод совпал с системным переводом — тем, что показывают
+    /// монитор «Монтажа» и QuickTime: кривая по каждому каналу (темнее середина, контрастнее), подобрана по кадру с айфона (HLG):
+    /// средняя разница с монитором упала с 10 до 2,5 уровня из 255. Работает на 16-битном RGB, значения 0…1
+    static let sysCurve: String = {
+        func ch(_ a: Double, _ b: Double, _ c: Double, _ d: Double) -> String {
+            "'maxval*clip(\(a)*(val/maxval)+\(b)*pow(val/maxval\\,2)\(c)*pow(val/maxval\\,3)\(d)\\,0\\,1)'"
+        }
+        return "lutrgb=r=" + ch(0.3164, 1.5207, -0.8364, -0.0143) + ":g=" + ch(0.706, 0.758, -0.4181, -0.057) + ":b=" + ch(0.4038, 1.3631, -0.7867, -0.0106)
+    }()
+    /// HDR → обычный цвет (BT.709, видео-диапазон, yuv420p) для ffmpeg: вывод, подготовка движка
+    static let ffmpegToSDR = "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:param=0.5:desat=0,zscale=t=bt709,format=gbrp16le,"
+        + sysCurve + ",zscale=m=bt709:r=tv,format=yuv420p"
     enum Kind: String { case hlg, pq }
 
     private static let lock = NSLock()
@@ -15,7 +27,7 @@ enum MEngineHDR {
     private static var working: Set<Kind> = []
     private static let queue = DispatchQueue(label: "montage.engine.hdr", qos: .userInitiated)
     static let dim = 64
-    private static let version = "v1"
+    private static let version = "v2"     // v2: с поправкой sysCurve, как у вывода
 
     /// Вид HDR кадра по меткам буфера (nil — обычный кадр)
     static func kind(_ pb: CVPixelBuffer) -> Kind? {
@@ -27,6 +39,7 @@ enum MEngineHDR {
 
     /// Кадр источника для движка: обычный — как есть (Core Image сам учтёт его цвет), HDR — через таблицу ffmpeg
     static func image(_ pb: CVPixelBuffer) -> CIImage {
+        note(pb)
         guard let k = kind(pb) else { return CIImage(cvPixelBuffer: pb) }
         guard let data = cube(k) else { return CIImage(cvPixelBuffer: pb) }       // пока таблица считается — системный перевод
         // значения буфера берутся «как есть» (HLG или PQ, цвета BT.2020) — ровно то, что получает таблица
@@ -38,6 +51,28 @@ enum MEngineHDR {
         guard let out = f.outputImage else { return CIImage(cvPixelBuffer: pb) }
         // на выходе таблицы — обычное видео BT.709: так его и понимает дальше Core Image
         return out.matchedToWorkingSpace(from: CGColorSpace(name: CGColorSpace.itur_709)!) ?? out
+    }
+
+    /// В журнал просмотра — какие кадры приходят в движок (формат и перенос яркости), по одной строке на вид: чтобы видеть, дошёл ли HDR «как есть»
+    private static var lastKey = ""
+    private static var notedCount = 0
+    private static func note(_ pb: CVPixelBuffer) {
+        let f = CVPixelBufferGetPixelFormatType(pb)
+        let cc = String([24, 16, 8, 0].map { Character(UnicodeScalar(UInt8((f >> $0) & 0xff))) })
+        let tf = (CVBufferCopyAttachment(pb, kCVImageBufferTransferFunctionKey, nil) as? String) ?? "—"
+        let pr = (CVBufferCopyAttachment(pb, kCVImageBufferColorPrimariesKey, nil) as? String) ?? "—"
+        let key = cc + "/" + tf + "/" + pr
+        // в журнал — каждая смена вида кадров (а не только первый раз): видно, приходят ли в какой-то момент кадры HDR без перевода
+        lock.lock()
+        let changed = key != lastKey && notedCount < 60
+        if changed { lastKey = key; notedCount += 1 }
+        lock.unlock()
+        guard changed else { return }
+        let hdr = kind(pb).map { $0 == .hlg ? "HDR HLG" : "HDR PQ" } ?? T("обычный")
+        DispatchQueue.main.async {
+            let df = DateFormatter(); df.dateFormat = "HH:mm:ss"
+            MontageModel.buildLog.append(df.string(from: Date()) + " — " + String(format: T("Кадры в движке: формат %@, перенос %@ (%@)"), cc, tf, hdr) + ", " + pr + (MEngine.split != nil ? " · шторка" : ""))
+        }
     }
 
     /// Готовая таблица или nil (тогда она начинает считаться; по готовности просмотр перерисуется)
@@ -78,7 +113,7 @@ enum MEngineHDR {
         defer { try? FileManager.default.removeItem(at: out) }
         let tin = k == .hlg ? "arib-std-b67" : "smpte2084"
         let vf = "zscale=tin=\(tin):pin=bt2020:min=gbr:rin=full:t=linear:npl=203:p=bt2020:m=gbr:r=full,format=gbrpf32le,zscale=p=bt709,"
-            + "tonemap=tonemap=mobius:param=0.5:desat=0,zscale=t=bt709:r=full,format=rgb24"
+            + "tonemap=tonemap=mobius:param=0.5:desat=0,zscale=t=bt709:r=full,format=gbrp16le," + sysCurve + ",format=rgb24"     // как у вывода: с поправкой под системный перевод
         let args = ["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "haldclutsrc=level=8",
                     "-vf", vf, "-frames:v", "1", out.path]
         let r = FFmpegRunner.run(t.ffmpeg, args: args, duration: nil, register: { _ in }, lowPriority: false, progress: { _ in })

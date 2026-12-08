@@ -57,7 +57,7 @@ private let aiNumProps: [AIProp] = [
     AIProp(name: "eqLow", lo: -12, hi: 12, note: "низкие частоты, дБ") { m, v in m.eqLow = v },
     AIProp(name: "eqMid", lo: -12, hi: 12, note: "средние частоты, дБ") { m, v in m.eqMid = v },
     AIProp(name: "eqHigh", lo: -12, hi: 12, note: "высокие частоты, дБ") { m, v in m.eqHigh = v },
-    AIProp(name: "gainDB", lo: -24, hi: 24, note: "усиление звука, дБ") { m, v in m.gainDB = v },
+    AIProp(name: "gainDB", lo: -24, hi: 12, note: "усиление звука, дБ") { m, v in m.gainDB = v },
     AIProp(name: "speed", lo: 0.25, hi: 4, note: "скорость (только у клипа без связанных)") { m, v in m.speed = v },
     AIProp(name: "fadeIn", lo: 0, hi: 10, note: "появление, секунды") { m, v in m.fadeIn = v },
     AIProp(name: "fadeOut", lo: 0, hi: 10, note: "затухание, секунды") { m, v in m.fadeOut = v },
@@ -413,8 +413,10 @@ extension MontageModel {
 
     // MARK: 8. титры по настроению клипов
 
+    /// Каталог шаблонов титров для помощника. Локальной модели — коротко (id и название): у неё маленькое окно запроса
     private var aiTemplateCatalog: String {
-        MTitleTemplates.all.map { "\($0.id)|\($0.name)|\($0.cat.title)|\(String($0.blurb.prefix(60)))" }.joined(separator: "\n")
+        let local = AICfg.isLocalMode
+        return MTitleTemplates.all.map { local ? "\($0.id)|\($0.name)" : "\($0.id)|\($0.name)|\($0.cat.title)|\(String($0.blurb.prefix(60)))" }.joined(separator: "\n")
     }
 
     func aiMoodTitles() {
@@ -423,40 +425,54 @@ extension MontageModel {
         let list = Array(selectedClips.filter { $0.kind == .video || $0.kind == .image || $0.kind == .audio }.sorted { $0.start < $1.start }.prefix(8))
         guard !list.isEmpty else { message = T("Выберите один или несколько клипов"); return }
         guard AICfg.canSee else { message = AICfg.cannotSeeHint; return }
+        // локальная модель держит маленький запрос (обычно 16 тысяч токенов): клипы идут частями по два,
+        // по одному маленькому кадру на клип и с коротким отрывком речи; в сети — все сразу, как раньше
+        let local = AICfg.isLocalMode
+        let batchSize = local ? 2 : 8
+        let per = local ? 1 : (list.count > 4 ? 2 : 3)
+        let side = local ? 448 : 768
+        let speechLen = local ? 400 : 1500
         var speech: [UUID: String] = [:]
-        /// Кадры клипов: до трёх на клип (два, если клипов больше четырёх); помощник смотрит их вместе с речью
-        func ask() {
+        final class OpsBox: @unchecked Sendable { var list: [AIOp] = [] }
+        let ops = OpsBox()          // общий список частей: дописывается из ответа помощника
+        let batches = stride(from: 0, to: list.count, by: batchSize).map { Array(list[$0..<min($0 + batchSize, list.count)]) }
+        func finish() {
+            guard !ops.list.isEmpty else { message = T("Помощник не подобрал титры"); return }
+            aiConfirm(ops.list, note: T("Титры встанут у начала клипов; их можно править как любые другие."))
+        }
+        func batch(_ k: Int) {
+            if k >= batches.count { finish(); return }
+            let part = batches[k]
             busyText = T("Смотрю кадры…"); busyCancellable = true
             let tok = busyEpoch
-            let per = list.count > 4 ? 2 : 3
             let speechNow = speech
-            let infos = list.map { (path: $0.path, kind: $0.kind, a: $0.inPoint, b: $0.outPoint) }
+            let infos = part.map { (path: $0.path, kind: $0.kind, a: $0.inPoint, b: $0.outPoint) }
             DispatchQueue.global(qos: .userInitiated).async {
                 var frames: [Data] = []
                 var counts: [Int] = []
                 for i in infos {
                     guard !i.path.isEmpty, i.kind != .audio else { counts.append(0); continue }
                     let ts = i.kind == .image ? [0.0] : AIFrames.evenTimes(from: i.a, to: i.b, count: per)
-                    let f = AIFrames.extract(path: i.path, times: ts)
+                    let f = AIFrames.extract(path: i.path, times: ts, side: side)
                     frames += f
                     counts.append(f.count)
                 }
                 DispatchQueue.main.async {
                     guard tok == self.busyEpoch else { return }
                     self.busyText = nil
-                    if frames.isEmpty { self.message = T("Не удалось получить кадры клипов"); return }
-                    send(frames, counts, speechNow)
+                    if frames.isEmpty && speechNow.isEmpty { batch(k + 1); return }
+                    send(part, frames, counts, speechNow, k)
                 }
             }
         }
-        func send(_ frames: [Data], _ counts: [Int], _ speech: [UUID: String]) {
+        func send(_ part: [MClip], _ frames: [Data], _ counts: [Int], _ speech: [UUID: String], _ k: Int) {
             var tags: [String: UUID] = [:]
             var desc: [[String: Any]] = []
-            for (n, c) in list.enumerated() {
+            for (n, c) in part.enumerated() {
                 let tag = "c\(n + 1)"
                 tags[tag] = c.id
                 var d: [String: Any] = ["id": tag, "kind": c.kind.rawValue, "name": String(c.name.prefix(60)), "length": aiRound1(c.duration)]
-                if let s = speech[c.id] { d["speech"] = s }
+                if let s = speech[c.id] { d["speech"] = String(s.prefix(speechLen)) }
                 d["frames"] = counts[n]
                 desc.append(d)
             }
@@ -466,20 +482,19 @@ extension MontageModel {
             Верни ТОЛЬКО JSON вида {"titles":[{"clip":"c1","template":"id шаблона из каталога","text":"Заголовок","sub":"Подзаголовок"}]}. К запросу приложены кадры клипов по порядку (сколько кадров у каждого клипа — поле frames): настроение определяй по картинке и по речи, а не по названию файла. Используй только id из каталога.
             """
             let user = "Каталог:\n" + aiTemplateCatalog + "\n\nКлипы:\n" + AIClient.jsonString(["clips": desc])
-            aiAsk(system: system, user: user, busy: T("Подбираю титры…"), maxTokens: 3000, images: frames) { [weak self] obj in
-                guard let self = self else { return }
-                var ops: [AIOp] = []
+            let busy = batches.count > 1 ? T("Подбираю титры…") + " " + String(format: T("часть %d из %d"), k + 1, batches.count) : T("Подбираю титры…")
+            aiAsk(system: system, user: user, busy: busy, maxTokens: local ? 1200 : 3000, images: frames) { [weak self] obj in
+                guard self != nil else { return }
                 for t in (obj["titles"] as? [[String: Any]]) ?? [] {
                     guard let tag = t["clip"] as? String, let id = tags[tag], let tid = t["template"] as? String, MTitleTemplates.byID[tid] != nil,
                           let text = t["text"] as? String, !text.isEmpty else { continue }
-                    ops.append(AIOp(kind: "tpl", clip: id, data: ["template": tid, "text": text, "sub": (t["sub"] as? String) ?? ""]))
+                    ops.list.append(AIOp(kind: "tpl", clip: id, data: ["template": tid, "text": text, "sub": (t["sub"] as? String) ?? ""]))
                 }
-                guard !ops.isEmpty else { self.message = T("Помощник не подобрал титры"); return }
-                self.aiConfirm(ops, note: T("Титры встанут у начала клипов; их можно править как любые другие."))
+                batch(k + 1)
             }
         }
         func gather(_ i: Int) {
-            if i >= list.count { ask(); return }
+            if i >= list.count { batch(0); return }
             let c = list[i]
             guard (c.kind == .video && c.hasAudio) || c.kind == .audio, c.duration <= 600 else { gather(i + 1); return }
             aiTranscribe(c, quiet: true, done: { [weak self] words in

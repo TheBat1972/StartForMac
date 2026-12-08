@@ -36,6 +36,37 @@ enum MontageLauncher {
 }
 
 enum MontageStandalone {
+    /// Завершает всё, что запустил «Монтаж», вместе с «внуками»: ffmpeg, а главное — локальный сервер ИИ (ollama serve), который сам
+    /// запускает llama-server. Раньше завершались только прямые потомки: llama-server оставался сиротой (ещё на 30 минут удержания модели),
+    /// и macOS 27 показывала «Монтаж» в Dock как «Работает в фоновом режиме». Сначала собирается всё дерево потомков, потом оно завершается
+    static func killChildren() {
+        let ps = Process()
+        ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+        ps.arguments = ["-axo", "pid=,ppid="]
+        let pipe = Pipe()
+        ps.standardOutput = pipe
+        ps.standardError = FileHandle.nullDevice
+        ps.standardInput = FileHandle.nullDevice
+        guard (try? ps.run()) != nil else { return }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        ps.waitUntilExit()
+        var kids: [pid_t: [pid_t]] = [:]
+        for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
+            let f = line.split(separator: " ", omittingEmptySubsequences: true)
+            guard f.count >= 2, let pid = pid_t(f[0]), let ppid = pid_t(f[1]) else { continue }
+            kids[ppid, default: []].append(pid)
+        }
+        let me = getpid()
+        var all: [pid_t] = []
+        var queue = kids[me] ?? []
+        while let p = queue.popLast() {
+            guard p != me, p != ps.processIdentifier, !all.contains(p) else { continue }
+            all.append(p)
+            queue += kids[p] ?? []
+        }
+        for p in all.reversed() { kill(p, SIGKILL) }      // сначала самые глубокие: родитель не успеет запустить замену
+    }
+
     /// Настройки, которые «Монтаж» берёт у «Пуска» при первом запуске: язык, тема и всё, что относится к монтажу
     private static func migrateSettings() {
         let d = UserDefaults.standard
@@ -65,6 +96,16 @@ final class MontageAppDelegate: NSObject, NSApplicationDelegate {
         setupMenu()
         NotificationCenter.default.addObserver(forName: .languageChanged, object: nil, queue: .main) { [weak self] _ in self?.setupMenu() }
         MontageWindowController.shared.show()
+        // запасной путь выхода: какое бы окно ни закрылось, если окон монтажа на экране не осталось — программа выходит
+        // (даже если что-то помешало обычному закрытию или в памяти висит невидимое служебное окно)
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                guard !MontageWindowController.shared.hasOpenWindows else { return }
+                MontageModel.shared.flush()
+                DispatchQueue.global().asyncAfter(deadline: .now() + 3) { MontageStandalone.killChildren(); _exit(0) }
+                NSApp.terminate(nil)
+            }
+        }
     }
 
     /// Окно закрыто — программа закрывается: монтаж выгружается из памяти, проект уже сохранён
@@ -84,6 +125,7 @@ final class MontageAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         MontageModel.shared.flush()
+        MontageStandalone.killChildren()
     }
 
     @objc private func openProjectItem() { MontageIO.open(MontageModel.shared) }
@@ -198,6 +240,23 @@ struct MontageSettingsView: View {
     @State private var proxyOn = MProxy.enabled
     @State private var proxyInfo = ""
     @State private var sizeFirst = MontageModel.sizeFromFirst
+    @State private var oldPath = !MEngine.enabled
+    @State private var prepInfo = ""
+    @State private var maskInfo = ""
+    @State private var showComponents = false
+
+    /// Сколько места занимает папка (со всем, что внутри)
+    private static func folderBytes(_ u: URL) -> Int64 {
+        guard let en = FileManager.default.enumerator(at: u, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
+        var n: Int64 = 0
+        for case let f as URL in en { n += Int64((try? f.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) }
+        return n
+    }
+    private static func mb(_ b: Int64) -> String { String(format: "%.0f ", Double(b) / 1_048_576) + T("МБ") }
+    private func refreshDiskInfo() {
+        prepInfo = Self.mb(Self.folderBytes(MEnginePrep.dir) + Self.folderBytes(MontageModel.cacheDir))
+        maskInfo = Self.mb(Self.folderBytes(MAutoMaskMaker.dir))
+    }
 
     private func languageTitle(_ l: AppLanguage) -> String {
         switch l {
@@ -262,6 +321,37 @@ struct MontageSettingsView: View {
             Text(T("Первое видео или картинка, положенные на пустой монтажный стол, задают размер и пропорции кадра проекта (например, вертикальное видео с телефона — вертикальный проект). Поменять кадр можно и потом: «Проект» → «Размер кадра»."))
                 .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             Spacer().frame(height: 8)
+            Text(T("Просмотр")).font(.headline)
+            Toggle(T("Старый путь (через ffmpeg)"), isOn: Binding(get: { oldPath }, set: { v in
+                oldPath = v
+                UserDefaults.standard.set(v, forKey: MEngine.settingKey)
+                MontageModel.shared.updateEngine()
+            })).toggleStyle(.checkbox)
+            Text(T("Новый движок показывает монтаж сразу, без сборки кусков. Включите старый путь, если в новом что-то выглядит не так"))
+                .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button(T("Журнал просмотра…")) { MontageModel.shared.showBuildLog() }.controlSize(.small)
+                Button(T("Компоненты (ffmpeg)…")) { showComponents = true }.controlSize(.small)
+            }
+            Spacer().frame(height: 8)
+            Text(T("Место на диске")).font(.headline)
+            HStack {
+                Text(T("Готовый просмотр")).font(.callout)
+                Text(prepInfo).font(.caption).foregroundColor(.secondary)
+                Spacer()
+                Button(T("Очистить")) { MontageModel.shared.clearPreviewCache(); MontageModel.shared.schedulePrep(delay: 1); refreshDiskInfo() }.controlSize(.small)
+            }
+            Text(T("Собранные куски просмотра и подготовленные в фоне разворот, стабилизация, звук и эффекты. Нужное соберётся заново"))
+                .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Text(T("Файлы масок")).font(.callout)
+                Text(maskInfo).font(.caption).foregroundColor(.secondary)
+                Spacer()
+                Button(T("Очистить")) { MAutoMaskMaker.clear(); refreshDiskInfo() }.controlSize(.small)
+            }
+            Text(T("Удаляет готовые файлы масок по человеку и предмету. Клипы с масками снова станут обычными, маску можно сделать заново."))
+                .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            Spacer().frame(height: 8)
             Text(T("Прокси-файлы")).font(.headline)
             Toggle(T("Лёгкие копии тяжёлых видео для просмотра"), isOn: Binding(get: { proxyOn }, set: { v in
                 proxyOn = v
@@ -277,7 +367,8 @@ struct MontageSettingsView: View {
             Text(T("4K, HEVC, ProRes и другие тяжёлые ролики копируются в фоне в уменьшенный вид, и просмотр идёт по ним — на слабом Mac заметно легче. Вывод в файл всегда берёт исходники. Копии лежат в папке приложения, их можно очистить: они сделаются заново."))
                 .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
         }
-        .onAppear { refreshProxyInfo() }
+        .onAppear { refreshProxyInfo(); refreshDiskInfo(); oldPath = !MEngine.enabled }
+        .sheet(isPresented: $showComponents) { MontageComponentsSheet(close: { showComponents = false }) }
         .onReceive(NotificationCenter.default.publisher(for: .montageProxyChanged)) { _ in refreshProxyInfo() }
         .onReceive(NotificationCenter.default.publisher(for: .montageSplitChanged)) { _ in layout = MontageWindowController.layout }
         .padding(24)

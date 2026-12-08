@@ -1,5 +1,8 @@
 import AppKit
 import UniformTypeIdentifiers
+import AVFoundation
+import CoreImage
+import ImageIO
 
 // Снимок кадра: то, что сейчас под маркером (все слои, титры, цвет), в размере проекта.
 // Либо сохраняется в PNG, либо ложится на дорожку как картинка. Файл — рядом с файлом проекта; если проекта нет, спрашиваем куда.
@@ -7,6 +10,7 @@ import UniformTypeIdentifiers
 extension MontageModel {
     func snapshotFrame(toTimeline: Bool) {
         guard busyText == nil, let t = ToolsManager.shared.tools else { return }
+        if let sp = sourcePath { snapshotSource(sp, toTimeline: toTimeline, tools: t); return }
         let time = playhead
         // куда писать — спрашиваем до сборки, пока пользователь у окна
         let url: URL
@@ -29,6 +33,33 @@ extension MontageModel {
             url = u
         }
         let proj = viewProjectFull, dir = Self.projectDir
+        // новым движком — сразу, в размере проекта: тот же кадр, что на мониторе (с титрами). Клипы, которые движок показывает «запечёнными»
+        // (эффекты), в запечённом куске меньше кадра — тогда снимок, как раньше, собирает ffmpeg в полном размере
+        if engineActive, !proj.clips.contains(where: { MEnginePrep.needsBake($0) }),
+           let b = MEngine.build(proj, maxSide: CGFloat(max(proj.width, proj.height)), split: false) {
+            let fps = Double(max(1, proj.fps))
+            let at = (time * fps).rounded(.down) / fps
+            DispatchQueue.global(qos: .userInitiated).async {
+                let gen = AVAssetImageGenerator(asset: b.comp)
+                gen.videoComposition = b.video
+                gen.requestedTimeToleranceBefore = .zero
+                gen.requestedTimeToleranceAfter = .zero
+                var ok = false
+                // кадр снимается тем же путём, что и на мониторе (выход сборки → обычный цвет), а не генератором картинок:
+                // тот переводил ролики HDR по-своему, и снимок выходил светлее и тусклее; генератор — запасной путь
+                if let cg = Self.engineStill(b, at: at) ?? (try? gen.copyCGImage(at: CMTime(seconds: at, preferredTimescale: 600), actualTime: nil)),
+                   let dst = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) {
+                    CGImageDestinationAddImage(dst, cg, nil)
+                    ok = CGImageDestinationFinalize(dst)
+                }
+                DispatchQueue.main.async {
+                    guard ok else { self.message = T("Снимок не получился"); return }
+                    if toTimeline { self.placeSnapshot(url, at: time) }
+                    else { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                }
+            }
+            return
+        }
         busyText = T("Снимок кадра…"); busyProgress = nil
         DispatchQueue.global(qos: .userInitiated).async {
             var ok = false
@@ -46,6 +77,75 @@ extension MontageModel {
                 else { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             }
         }
+    }
+
+    /// Снимок кадра открытого исходного файла (в его полном размере, HDR — в обычный цвет той же формулой, что у вывода)
+    private func snapshotSource(_ path: String, toTimeline: Bool, tools t: FFTools) {
+        guard !sourceIsImage else { return }
+        let at = sourceTime
+        let base = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent + " " + Self.snapshotStamp(at) + ".png"
+        let url: URL
+        if toTimeline, let pu = projectURL {
+            var u = pu.deletingLastPathComponent().appendingPathComponent(base)
+            var i = 2
+            while FileManager.default.fileExists(atPath: u.path) {
+                u = pu.deletingLastPathComponent().appendingPathComponent((base as NSString).deletingPathExtension + " \(i).png"); i += 1
+            }
+            url = u
+        } else {
+            let p = NSSavePanel()
+            p.allowedContentTypes = [.png]
+            p.nameFieldStringValue = base
+            p.message = toTimeline ? T("Куда положить снимок кадра?") : T("Сохранить кадр в PNG")
+            if let d = projectURL?.deletingLastPathComponent() { p.directoryURL = d }
+            guard p.runModal() == .OK, let u = p.url else { return }
+            url = u
+        }
+        let hdr = media(path: path)?.hdr == true && t.hasToneMapping
+        let tone = "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:param=0.5:desat=0,zscale=t=bt709,format=gbrp16le," + MEngineHDR.sysCurve + ",format=rgb24"
+        var args = ["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-ss", String(format: "%.3f", max(0, at)), "-i", path, "-frames:v", "1"]
+        if hdr { args += ["-vf", tone] }
+        args += ["-f", "image2", "-c:v", "png", url.path]
+        let time = playhead
+        busyText = T("Снимок кадра…"); busyProgress = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            let p = Process()
+            p.executableURL = t.ffmpeg
+            p.arguments = args
+            p.standardInput = FileHandle.nullDevice
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = FileHandle.nullDevice
+            var ok = false
+            if (try? p.run()) != nil { p.waitUntilExit(); ok = p.terminationStatus == 0 && FileManager.default.fileExists(atPath: url.path) }
+            DispatchQueue.main.async {
+                self.busyText = nil
+                guard ok else { self.message = T("Снимок не получился"); return }
+                if toTimeline { self.placeSnapshot(url, at: time) }
+                else { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            }
+        }
+    }
+
+    /// Кадр сборки движка на время at в полном размере — как его получает монитор
+    static func engineStill(_ b: MEngine.Build, at: Double) -> CGImage? {
+        guard let r = try? AVAssetReader(asset: b.comp) else { return nil }
+        let tracks = b.comp.tracks(withMediaType: .video)
+        guard !tracks.isEmpty else { return nil }
+        let out = AVAssetReaderVideoCompositionOutput(videoTracks: tracks, videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        out.videoComposition = b.video
+        out.alwaysCopiesSampleData = false
+        guard r.canAdd(out) else { return nil }
+        r.add(out)
+        let fd = b.video.frameDuration
+        r.timeRange = CMTimeRange(start: CMTime(seconds: max(0, at), preferredTimescale: 600), duration: CMTimeMultiply(fd, multiplier: 2))
+        guard r.startReading() else { return nil }
+        defer { r.cancelReading() }
+        while let sb = out.copyNextSampleBuffer() {
+            guard let pb = CMSampleBufferGetImageBuffer(sb) else { continue }
+            let ci = CIImage(cvPixelBuffer: pb)
+            return CIContext().createCGImage(ci, from: ci.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        }
+        return nil
     }
 
     private func placeSnapshot(_ url: URL, at time: Double) {

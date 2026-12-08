@@ -126,6 +126,10 @@ final class MReportController: NSObject, NSWindowDelegate {
         w.center()
         windows.append(w)
         w.makeKeyAndOrderFront(nil)
+        // отчёт фоновой работы приходит, когда вы, может быть, уже в другой программе или окне: окно выходит вперёд в любом случае,
+        // а значок в Dock подпрыгивает, если программа не на переднем плане
+        w.orderFrontRegardless()
+        if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
         NSApp.activate(ignoringOtherApps: true)
     }
 
