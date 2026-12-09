@@ -143,6 +143,138 @@ enum MEngine {
         return CMTimeRange(start: s, end: e)
     }
 
+    /// Клипы, которые рисуются (видео, картинки, титры на видимых дорожках), в порядке наложения:
+    /// как у ffmpeg — по дорожкам снизу вверх; клип с переходом поверх клипа с дорожки выше рисуется сразу после того клипа
+    static func visibleClips(_ p: MProject) -> [MClip] {
+        let hidden = Set(p.hideTracks ?? []), soloV = Set(p.soloVideoTracks ?? [])
+        func visible(_ c: MClip) -> Bool {
+            let tn = MTracks.name(c.track)
+            return soloV.isEmpty ? !hidden.contains(tn) : soloV.contains(tn)
+        }
+        func drawKey(_ c: MClip) -> (Int, Double, Int) {
+            if c.transition != .none, let pr = MontageRender.transitionPrev(c, among: p.clips), pr.track > c.track { return (pr.track, pr.start, 1) }
+            return (c.track, c.start, 0)
+        }
+        return p.clips.filter { ($0.kind == .video || $0.kind == .image || $0.kind == .title) && $0.off != true && visible($0) }
+            .sorted { drawKey($0) < drawKey($1) }
+    }
+
+    /// Переход в начале клипа, переход следующего клипа поверх его конца и слои перехода поверх всего
+    static func transInfo(_ c: MClip, _ p: MProject) -> (tin: (type: MTransition, d: Double)?, tout: (type: MTransition, next: Double, d: Double)?, extras: [MEngineExtra]) {
+        var tin: (type: MTransition, d: Double)?
+        var extras: [MEngineExtra] = []
+        if let ti = MontageRender.transitionIn(c, among: p.clips) {
+            let d = min(ti.d, c.duration)
+            tin = (ti.type, d)
+            switch ti.type {
+            case .dip: extras.append(MEngineExtra(kind: .dip, s: c.start, d: d))
+            case .flash: extras.append(MEngineExtra(kind: .flash, s: c.start, d: d))
+            case .filmDissolve: extras.append(MEngineExtra(kind: .tint(CIColor(red: 1, green: 0xF1 / 255.0, blue: 0xD6 / 255.0), inFrac: 0.5, outFrac: 0.5, mul: 0.35), s: c.start, d: d))
+            case .lightLeak: extras.append(MEngineExtra(kind: .tint(CIColor(red: 1, green: 0x8A / 255.0, blue: 0x2B / 255.0), inFrac: 0.4, outFrac: 0.6, mul: 0.8), s: c.start, d: d))
+            case .pageTurn: extras.append(MEngineExtra(kind: .pageShadow, s: c.start, d: d))
+            default: break
+            }
+        }
+        var tout: (type: MTransition, next: Double, d: Double)?
+        if let to = MontageRender.transitionOut(c, among: p.clips) { tout = (to.type, to.next.start, to.d) }
+        return (tin, tout, extras)
+    }
+
+    /// Слой титра (текст, подложка или корректирующий слой); nil — титр ничего не рисует
+    static func titleLayer(_ c: MClip, _ p: MProject) -> MEngineLayer? {
+        var L = MEngineLayer(trackID: kCMPersistentTrackID_Invalid, clip: c, imagePath: nil, orient: .up)
+        let tr = transInfo(c, p)
+        L.tin = tr.tin; L.tout = tr.tout; L.extras = tr.extras
+        if c.adj != true {
+            if let ps = c.plate, let st = MPlateStyle(rawValue: ps) {
+                let pw = max(32, Int((Double(p.width) * (c.plateW ?? 0.8)).rounded())), ph = max(32, Int((Double(p.height) * (c.plateH ?? 0.2)).rounded()))
+                guard let f = mtPlateFile(st, w: pw, h: ph, look: c.plateLook) else { return nil }
+                L.platePath = f.path
+            } else {
+                guard !c.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      let fp = MFonts.file(family: c.fontName, bold: c.bold == true, italic: c.italic == true) ?? MontageRender.fontPath() else { return nil }
+                L.fontPath = fp
+            }
+        }
+        return L
+    }
+
+    static func sceneSize(_ p: MProject, maxSide: CGFloat) -> (CGFloat, CGFloat) {
+        let k = min(1, maxSide / CGFloat(max(1, max(p.width, p.height))))
+        return (CGFloat(max(2, Int((CGFloat(p.width) * k / 2).rounded()) * 2)), CGFloat(max(2, Int((CGFloat(p.height) * k / 2).rounded()) * 2)))
+    }
+
+    /// Отпечаток всего, от чего зависит сборка плеера (раскладка дорожек, звук, подготовленные файлы), без того, что только рисуется поверх:
+    /// цвет, место, размер, поворот, отражение, обрезка, прозрачность, режим наложения, движение по ключам, оформление титров.
+    /// Если отпечаток тот же — сборку не строим, меняем только описание кадра (sceneOnly)
+    static func compSig(_ p0: MProject, split: Bool) -> String {
+        var p = p0
+        var extra = "s\(split ? 1 : 0)\(MEngine.split != nil ? 1 : 0)"        // шторка «до и после» добавляет в сборку дорожки исходников
+        for i in p.clips.indices {
+            let c = p0.clips[i]
+            // готовность подготовленных файлов: появился файл — меняется сборка
+            if c.kind == .video || c.kind == .image {
+                if MEnginePrep.needsBake(c) { extra += "|b\(c.id):" + (MEnginePrep.baked(c, p0)?.path ?? "-") }
+                else if c.kind == .video {
+                    extra += "|v\(c.id):" + (source(c.path, video: true) ?? "-")
+                    if MEnginePrep.needsVideo(c) { extra += ":" + (MEnginePrep.video(c, fps: p0.fps) ?? "-") }
+                }
+            }
+            if c.hasOwnSound {
+                let a = c.kind == .video ? (source(c.path, video: true) ?? source(c.path, video: false)) : source(c.path, video: false)
+                extra += "|a\(c.id):" + (a ?? "-")
+                if MEnginePrep.needsAudio(c) || a == nil { extra += ":" + (MEnginePrep.audio(c) ?? "-") }
+            }
+            var q = c
+            q.color = nil; q.vignette = nil; q.box = nil; q.scale = 1; q.pos = 4; q.posX = nil; q.posY = nil; q.crop = nil
+            q.angle = nil; q.rot = nil; q.flipH = nil; q.flipV = nil; q.opacity = nil; q.blendMode = nil; q.tx = nil; q.ty = nil
+            q.keyEase = nil; q.pathSpline = nil; q.animKind = nil; q.linearKeys = nil
+            if !(c.animVol || c.animEqL || c.animEqM || c.animEqH) { q.keys = nil }
+            q.text = ""; q.textSize = 0; q.textColor = ""; q.textPos = 0; q.fontName = nil; q.bold = nil; q.italic = nil; q.shadow = nil
+            q.textAlign = nil; q.outline = nil; q.outlineColor = nil; q.boxColor = nil
+            q.plate = nil; q.plateW = nil; q.plateColor = nil; q.plateOpacity = nil; q.plateImage = nil; q.plateSolid = nil; q.plateFit = nil
+            q.plateRough = nil; q.plateBorder = nil; q.plateBorderColor = nil; q.plateShadow = nil; q.plateFeather = nil; q.plateH = nil
+            q.crawl = nil; q.animIn = nil; q.animOut = nil; q.animDur = nil; q.hide = nil; q.name = ""
+            q.keying = nil                 // вырезание фона по цвету рисует сам движок (MEngineFx.key), в запекание не входит
+            p.clips[i] = q
+        }
+        let total = p0.clips.map { $0.end }.max() ?? 0
+        if let d = MEngineDuck.envelope(p0, total: total) { extra += "|d\(d.count)" }
+        let enc = JSONEncoder()
+        enc.outputFormatting = .sortedKeys
+        let body = (try? enc.encode(MontageModel.previewProjection(p))).map { String(decoding: $0, as: UTF8.self) } ?? UUID().uuidString
+        return body + extra
+    }
+
+    /// Новое описание кадра для той же сборки: дорожки видео берутся у прежних слоев тех же клипов, остальное считается заново.
+    /// nil — так нельзя (новый клип с видео, которого в сборке нет): нужна полная сборка
+    static func sceneOnly(_ p: MProject, prev: [MEngineLayer], maxSide: CGFloat = 1280, split: Bool = true) -> MEngineScene? {
+        var byClip: [UUID: MEngineLayer] = [:]
+        for L in prev where L.trackID != kCMPersistentTrackID_Invalid { byClip[L.clip.id] = L }
+        var layers: [MEngineLayer] = []
+        for c in visibleClips(p) {
+            if c.kind == .title {
+                if let L = titleLayer(c, p) { layers.append(L) }
+                continue
+            }
+            let tr = transInfo(c, p)
+            if var L = byClip[c.id] {
+                L.clip = c; L.tin = tr.tin; L.tout = tr.tout; L.extras = tr.extras
+                layers.append(L)
+            } else if c.kind == .image, !MEnginePrep.needsBake(c) {
+                layers.append(MEngineLayer(trackID: kCMPersistentTrackID_Invalid, clip: c, imagePath: c.path, orient: .up, origMax: MEngineImages.origMax(c.path),
+                                           tin: tr.tin, tout: tr.tout, extras: tr.extras))
+            } else if prev.contains(where: { $0.clip.id == c.id }) || source(c.path, video: true) != nil || MEnginePrep.needsBake(c) {
+                return nil
+            }
+            // клип с видео, которого в сборке нет и не будет (файл не читается): пропускается, как в полной сборке
+        }
+        let (rw, rh) = sceneSize(p, maxSide: maxSide)
+        let sc = MEngineScene(RW: rw, RH: rh, k: rw / CGFloat(max(1, p.width)), layers: layers)
+        sc.split = split
+        return sc
+    }
+
     static func build(_ p: MProject, maxSide: CGFloat = 1280, split: Bool = true, meters: Bool = false) -> Build? {
         let total = p.clips.map { $0.end }.max() ?? 0
         guard total > 0.05, let baseURL = baseMovie(), let bt = asset(baseURL.path).tracks(withMediaType: .video).first else { return nil }
@@ -153,58 +285,14 @@ enum MEngine {
         base.scaleTimeRange(CMTimeRange(start: .zero, duration: bt.timeRange.duration), toDuration: ct(total))
         var structure = "\(total)"
 
-        let hidden = Set(p.hideTracks ?? []), soloV = Set(p.soloVideoTracks ?? [])
-        func visible(_ c: MClip) -> Bool {
-            let tn = MTracks.name(c.track)
-            return soloV.isEmpty ? !hidden.contains(tn) : soloV.contains(tn)
-        }
-        // картинка: дорожки снизу вверх, на дорожке — по времени
-        // порядок наложения как у ffmpeg: по дорожкам снизу вверх; клип с переходом поверх клипа с дорожки выше рисуется сразу после того клипа
-        func drawKey(_ c: MClip) -> (Int, Double, Int) {
-            if c.transition != .none, let pr = MontageRender.transitionPrev(c, among: p.clips), pr.track > c.track { return (pr.track, pr.start, 1) }
-            return (c.track, c.start, 0)
-        }
-        let vis = p.clips.filter { ($0.kind == .video || $0.kind == .image || $0.kind == .title) && $0.off != true && visible($0) }
-            .sorted { drawKey($0) < drawKey($1) }
-        func trans(_ c: MClip) -> (tin: (type: MTransition, d: Double)?, tout: (type: MTransition, next: Double, d: Double)?, extras: [MEngineExtra]) {
-            var tin: (type: MTransition, d: Double)?
-            var extras: [MEngineExtra] = []
-            if let ti = MontageRender.transitionIn(c, among: p.clips) {
-                let d = min(ti.d, c.duration)
-                tin = (ti.type, d)
-                switch ti.type {
-                case .dip: extras.append(MEngineExtra(kind: .dip, s: c.start, d: d))
-                case .flash: extras.append(MEngineExtra(kind: .flash, s: c.start, d: d))
-                case .filmDissolve: extras.append(MEngineExtra(kind: .tint(CIColor(red: 1, green: 0xF1 / 255.0, blue: 0xD6 / 255.0), inFrac: 0.5, outFrac: 0.5, mul: 0.35), s: c.start, d: d))
-                case .lightLeak: extras.append(MEngineExtra(kind: .tint(CIColor(red: 1, green: 0x8A / 255.0, blue: 0x2B / 255.0), inFrac: 0.4, outFrac: 0.6, mul: 0.8), s: c.start, d: d))
-                case .pageTurn: extras.append(MEngineExtra(kind: .pageShadow, s: c.start, d: d))
-                default: break
-                }
-            }
-            var tout: (type: MTransition, next: Double, d: Double)?
-            if let to = MontageRender.transitionOut(c, among: p.clips) { tout = (to.type, to.next.start, to.d) }
-            return (tin, tout, extras)
-        }
+        let vis = visibleClips(p)
+        func trans(_ c: MClip) -> (tin: (type: MTransition, d: Double)?, tout: (type: MTransition, next: Double, d: Double)?, extras: [MEngineExtra]) { transInfo(c, p) }
         var vTracks: [AVMutableCompositionTrack] = []
         var vEnds: [Double] = []
         var layers: [MEngineLayer] = []
         for c in vis {
             if c.kind == .title {
-                var L = MEngineLayer(trackID: kCMPersistentTrackID_Invalid, clip: c, imagePath: nil, orient: .up)
-                let tr = trans(c)
-                L.tin = tr.tin; L.tout = tr.tout; L.extras = tr.extras
-                if c.adj != true {
-                    if let ps = c.plate, let st = MPlateStyle(rawValue: ps) {
-                        let pw = max(32, Int((Double(p.width) * (c.plateW ?? 0.8)).rounded())), ph = max(32, Int((Double(p.height) * (c.plateH ?? 0.2)).rounded()))
-                        guard let f = mtPlateFile(st, w: pw, h: ph, look: c.plateLook) else { continue }
-                        L.platePath = f.path
-                    } else {
-                        guard !c.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                              let fp = MFonts.file(family: c.fontName, bold: c.bold == true, italic: c.italic == true) ?? MontageRender.fontPath() else { continue }
-                        L.fontPath = fp
-                    }
-                }
-                layers.append(L)
+                if let L = titleLayer(c, p) { layers.append(L) }
                 continue
             }
             // эффекты: кусок, «запечённый» самим выводом (цвет, эффекты, разворот, скорость, отражение, поворот, обрезка — уже внутри)
@@ -332,6 +420,10 @@ enum MEngine {
             if c.kind == .video {
                 if let ti = MontageRender.transitionIn(c, among: p.clips), ti.prev != nil { tinD = min(ti.d, d) }
                 if let to = MontageRender.transitionOut(c, among: p.clips) { toutAt = to.next.start - c.start; toutD = to.d }
+            } else if let ao = MontageRender.audioOverlap(c, among: p.clips) {
+                // звук заехал на соседний звук той же дорожки (звук клипа с переходом): плавная смена по нахлёсту
+                if ao.inD > 0.01 { tinD = min(ao.inD, d) }
+                if ao.outD > 0.01 { toutAt = ao.outAt; toutD = ao.outD }
             }
             // дакинг: звук не с дорожки диктора притухает, пока диктор говорит
             let duckEnv = (duck != nil && !MEngineDuck.isVoice(c, p) && !silent) ? duck : nil
@@ -352,6 +444,21 @@ enum MEngine {
                         if j >= 0 && j < e.count { v *= Double(e[j]) }
                     }
                     return Float(min(1, max(0, v)))
+                }
+                // только затухания переходов: плоская громкость и две короткие кривые у стыков (а не сотни кусочков на весь клип — миксер тормозил)
+                if !c.animVol, duckEnv == nil, fi <= 0.01, fo <= 0.01, tinD <= 0.01 || toutAt < 0 || toutAt >= tinD {
+                    let lvl = Float(min(1, max(0, c.volume * g)))
+                    pr.setVolume(tinD > 0.01 ? 0 : lvl, at: at)
+                    if tinD > 0.01 { pr.setVolumeRamp(fromStartVolume: 0, toEndVolume: lvl, timeRange: CMTimeRange(start: at, duration: ct(min(tinD, d)))) }
+                    if toutAt >= 0 {
+                        let e0 = min(d, toutAt + toutD)
+                        if e0 > toutAt + 0.0001 {
+                            let endV = Float(min(1, max(0, env(e0))))
+                            pr.setVolumeRamp(fromStartVolume: lvl, toEndVolume: endV, timeRange: CMTimeRange(start: CMTimeAdd(at, ct(toutAt)), duration: ct(e0 - toutAt)))
+                            if e0 < d { pr.setVolume(endV, at: CMTimeAdd(at, ct(e0))) }
+                        }
+                    }
+                    continue
                 }
                 let step = 0.05
                 var x = 0.0
@@ -397,8 +504,7 @@ enum MEngine {
         let mix = AVMutableAudioMix()
         mix.inputParameters = params
 
-        let k = min(1, maxSide / CGFloat(max(1, max(p.width, p.height))))
-        let rw = CGFloat(max(2, Int((CGFloat(p.width) * k / 2).rounded()) * 2)), rh = CGFloat(max(2, Int((CGFloat(p.height) * k / 2).rounded()) * 2))
+        let (rw, rh) = sceneSize(p, maxSide: maxSide)
         let scene = MEngineScene(RW: rw, RH: rh, k: rw / CGFloat(max(1, p.width)), layers: layers)
         scene.split = split
         let vc = AVMutableVideoComposition()
@@ -461,7 +567,7 @@ enum MEngine {
 
 struct MEngineLayer {
     let trackID: CMPersistentTrackID
-    let clip: MClip
+    var clip: MClip                   // меняется в sceneOnly: правка цвета, места, титра — без новой сборки
     let imagePath: String?
     let orient: CGImagePropertyOrientation
     var origMax: CGFloat = 0          // бо́льшая сторона исходного файла (0 — неизвестна): размытие и резкость ffmpeg считает в его точках
@@ -940,17 +1046,66 @@ struct MEngineView: NSViewRepresentable {
         var endObs: NSObjectProtocol?
         var tapSig = ""
         var mixSig = ""
+        var compSig = ""
+        var loopPrev: Double?             // время плеера на прошлом шаге: повтор отрезка — только при пересечении края по ходу проигрывания                  // отпечаток сборки (MEngine.compSig): тот же — меняется только описание кадра
         var statusObs: NSKeyValueObservation?
 
-        func reload() {
+        /// Полная сборка, пока зажата кнопка мыши (любой ползунок, перетаскивание клипа или рамки), — не чаще 4 раз в секунду;
+        /// последняя — сразу после отпускания (таймер). Правка только картинки кадра идёт без задержки (короткий путь)
+        private var lastFull = Date.distantPast
+        private var fullTimer = false
+        /// Любая правка просмотра, пока зажата кнопка мыши (перетаскивание, ползунок), — не чаще 4 раз в секунду; последняя — по таймеру
+        private var lastAny = Date.distantPast
+        private var anyTimer = false
+        func reload(force: Bool = false) {
             guard let m = m else { return }
             rev = m.engineRev
+            if !force, player.currentItem != nil, NSEvent.pressedMouseButtons & 1 != 0, Date().timeIntervalSince(lastAny) < 0.25 {
+                if !anyTimer {
+                    anyTimer = true
+                    let wait = max(0.02, 0.25 - Date().timeIntervalSince(lastAny))
+                    DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                        guard let self = self else { return }
+                        self.anyTimer = false
+                        self.reload(force: true)
+                    }
+                }
+                return
+            }
+            lastAny = Date()
             // без обработчиков звука ради индикаторов (как в полноэкранном просмотре): с ними звуковой поток при пуске часто не стартовал,
             // часы элемента стояли на нуле — плеер «играл» на месте. Индикаторы уровня берут уровень по форме волны клипов.
             // Обработчик остаётся только у клипов с эквалайзером, панорамой и усилением выше 100 %
-            guard let b = MEngine.build(m.viewProject, meters: false) else {
-                player.replaceCurrentItem(with: nil); structure = ""; return
+            let vp = m.viewProject
+            let sig = MEngine.compSig(vp, split: true)
+            // правка только того, что рисуется поверх (цвет, место, размер, поворот, прозрачность, титры): сборку не строим —
+            // в прежнюю инструкцию подставляется новое описание кадра (раньше каждое движение ползунка пересобирало и картинку, и звук)
+            if sig == compSig, let it = player.currentItem, let old = it.videoComposition, old.instructions.count == 1,
+               let oi = old.instructions.first as? MEngineInstruction, let sc = MEngine.sceneOnly(vp, prev: oi.scene.layers) {
+                oi.scene = sc
+                if player.rate == 0 && !starting && m.isPlaying != true, let vc = old.mutableCopy() as? AVMutableVideoComposition {
+                    it.videoComposition = vc
+                    seek(m.frameTime, force: true)
+                }
+                return
             }
+            if !force, player.currentItem != nil, NSEvent.pressedMouseButtons & 1 != 0, Date().timeIntervalSince(lastFull) < 0.25 {
+                if !fullTimer {
+                    fullTimer = true
+                    let wait = max(0.02, 0.25 - Date().timeIntervalSince(lastFull))
+                    DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                        guard let self = self else { return }
+                        self.fullTimer = false
+                        self.reload(force: true)
+                    }
+                }
+                return
+            }
+            lastFull = Date()
+            guard let b = MEngine.build(vp, meters: false) else {
+                player.replaceCurrentItem(with: nil); structure = ""; compSig = ""; return
+            }
+            compSig = sig
             if b.structure == structure, let it = player.currentItem {
                 // раскладка та же: меняются только картинка и звук, без нового элемента и без паузы
                 let mixChanged = b.mixSig != mixSig || b.tapSig != tapSig
@@ -1041,6 +1196,7 @@ struct MEngineView: NSViewRepresentable {
         func startAt(_ t0: Double, rate: Float) {
             if starting { return }
             starting = true
+            loopPrev = nil
             let t = clampT(t0)
             player.currentItem?.cancelPendingSeeks()
             pendingSeek = nil
@@ -1080,6 +1236,7 @@ struct MEngineView: NSViewRepresentable {
         var jumping = false
         func loopJump(_ t: Double) {
             let rate = player.rate
+            loopPrev = nil
             jumping = true
             player.pause()
             lastPublished = t
@@ -1126,6 +1283,7 @@ struct MEngineView: NSViewRepresentable {
 
         func seek(_ t0: Double, force: Bool = false) {
             let t = clampT(t0)
+            loopPrev = nil
             lastTarget = t
             if seeking { pendingSeek = t; return }
             seeking = true
@@ -1176,7 +1334,7 @@ struct MEngineView: NSViewRepresentable {
             revTimer = Timer.scheduledTimer(withTimeInterval: dt, repeats: true) { [weak self] _ in
                 guard let self = self, let m = self.m else { return }
                 var t = m.playhead - self.revSpeed * dt
-                if let (a, b) = m.loopRange, t < a { t = b - 0.04 }
+                if let (a, b) = m.loopRange, t < a, m.playhead >= a { t = b - 0.04 }
                 if t <= 0 { t = 0; m.isPlaying = false; m.shuttle = 0 }
                 m.setPlayheadQuietly(t)
                 self.lastPublished = t
@@ -1214,10 +1372,13 @@ struct MEngineView: NSViewRepresentable {
                 guard let co = self, let m = co.m, !co.seeking, co.player.rate != 0 else { return }
                 let pos = time.seconds
                 guard pos.isFinite else { return }
-                // повтор отрезка между метками: дошли до края — обратно к другому краю, проигрывание не останавливается
-                if let (a, b) = m.loopRange {
-                    if co.player.rate > 0, pos >= b - 0.05 { m.playhead = a; co.loopJump(a); return }
-                    if co.player.rate < 0, pos <= a + 0.05 { m.playhead = b - 0.04; co.loopJump(b - 0.04); return }
+                // повтор отрезка между метками: проигрывание само дошло до края — обратно к другому краю, проигрывание не останавливается.
+                // Только при пересечении края по ходу проигрывания: маркер, перенесённый за зону рукой, остаётся там, где его поставили
+                let prev = co.loopPrev
+                co.loopPrev = pos
+                if let (a, b) = m.loopRange, let pv = prev {
+                    if co.player.rate > 0, pv < b - 0.05, pos >= b - 0.05 { m.playhead = a; co.loopJump(a); return }
+                    if co.player.rate < 0, pv > a + 0.05, pos <= a + 0.05 { m.playhead = b - 0.04; co.loopJump(b - 0.04); return }
                 }
                 if co.player.rate < 0, pos <= 0.02 { m.isPlaying = false; m.shuttle = 0 }       // назад до самого начала
                 co.lastPublished = pos

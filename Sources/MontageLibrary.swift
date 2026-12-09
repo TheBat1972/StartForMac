@@ -11,7 +11,7 @@ struct MediaActions: ViewModifier {
         content
                             .id(x.id)
                             .contentShape(Rectangle())
-                            .onTapGesture(count: 2) { m.add(x, track: nil, at: nil) }
+                            .onTapGesture(count: 2) { m.addAtEnd(x) }
                             .onTapGesture {
                                 let f = NSEvent.modifierFlags
                                 m.mediaClick(x, additive: f.contains(.shift) || f.contains(.command))
@@ -21,10 +21,10 @@ struct MediaActions: ViewModifier {
                               if m.mediaMulti.count > 1 && m.mediaMulti.contains(x.id) {
                                 Button(String(format: T("Убрать выбранные из библиотеки (%d)"), m.mediaMulti.count)) { m.removeMedia(m.mediaMulti) }
                               } else {
-                                Button(T("Добавить на дорожку по месту указателя")) { m.add(x, track: nil, at: nil) }
+                                Button(T("Добавить на дорожку по месту указателя")) { m.addAtMarker(x) }
                                 Divider()
                                 ForEach(MTracks.order, id: \.self) { t in
-                                    Button(T("Добавить на") + " " + MTracks.name(t)) { m.add(x, track: t, at: nil) }
+                                    Button(T("Добавить на") + " " + MTracks.name(t)) { m.addAtEnd(x, track: t) }
                                 }
                                 Divider()
                                 Menu(T("Переместить в папку")) {
@@ -141,6 +141,7 @@ struct MediaTile: View {
         .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
         .onAppear { if x.hasVideo || x.isImage { th.ensureQuickPoster(x.path) }; th.ensureMedia(x) }
         .onChange(of: x.probed) { _ in th.ensureMedia(x) }
+        .onChange(of: x.path) { _ in if x.hasVideo || x.isImage { th.ensureQuickPoster(x.path) }; th.ensureMedia(x) }      // файл нашёлся на новом месте
         .modifier(MediaActions(m: m, x: x))
     }
 }

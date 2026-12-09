@@ -140,7 +140,7 @@ struct MTitleOverlay: View {
     @ObservedObject var m: MontageModel
     var body: some View {
         GeometryReader { g in
-            let t = m.playhead
+          MLive(m: m) { t in
             let base = m.layerBaseProject
             let ids = MontageModel.layerTitleIDs(base)
             let act = base.clips.filter { ids.contains($0.id) && $0.start <= t + 0.001 && t < $0.end - 0.001 }
@@ -149,6 +149,7 @@ struct MTitleOverlay: View {
                 ForEach(act) { c in MTitleOverlayItem(c: c, m: m, t: t, size: g.size) }
             }
             .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
+          }
         }
         .allowsHitTesting(false)
     }

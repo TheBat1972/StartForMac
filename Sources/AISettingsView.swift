@@ -16,6 +16,22 @@ struct AIAssistantSettingsView: View {
     @State private var result = ""
     @State private var resultOK: Bool?
 
+    /// Подсказка в пустом поле ключа: у кого его взять — по адресу сервиса
+    private var keyHint: String {
+        let h = (URL(string: url.trimmingCharacters(in: .whitespacesAndNewlines))?.host ?? "").lowercased()
+        let name: String?
+        if h.contains("deepseek") { name = "DeepSeek" }
+        else if h.contains("openai") { name = "ChatGPT (OpenAI)" }
+        else if h.contains("openrouter") { name = "OpenRouter" }
+        else if h.contains("anthropic") { name = "Claude (Anthropic)" }
+        else if h.contains("googleapis") || h.contains("gemini") { name = "Gemini (Google)" }
+        else if h.contains("mistral") { name = "Mistral" }
+        else if h.contains("groq") { name = "Groq" }
+        else if h.contains("x.ai") { name = "Grok (xAI)" }
+        else { name = nil }
+        return name.map { Tf("Спросите ключ у %@", $0) } ?? T("Спросите ключ у своего сервиса")
+    }
+
     private func reload() {
         mode = AICfg.mode; url = AICfg.cloudURL; model = AICfg.cloudModel
         key = AIKey.read(); lang = AICfg.speechLocale; visionModel = AICfg.visionModel
@@ -90,7 +106,7 @@ struct AIAssistantSettingsView: View {
                 }
                 labeled(T("Адрес")) { TextField("", text: $url) }
                 labeled(T("Модель")) { TextField("", text: $model) }
-                labeled(T("Ключ")) { SecureField("", text: $key) }
+                labeled(T("Ключ")) { SecureField(keyHint, text: $key) }
                 labeled(T("Модель для картинок")) {
                     TextField(AICfg.effectiveVisionModel.isEmpty ? T("не задана") : AICfg.effectiveVisionModel, text: $visionModel)
                 }

@@ -413,8 +413,34 @@ extension View {
     /// Цветной значок слева от кнопки-меню (у «Menu» macOS не рисует свой значок в подписи, поэтому он накладывается сверху)
     func mMenuIcon(_ symbol: String, _ tint: MTint) -> some View {
         self.padding(.leading, 23)
-            .overlay(MIconTile(symbol, tint).allowsHitTesting(false), alignment: .leading)
+            .overlay(MIconTile(symbol, tint).overlay(MMenuIconClick()), alignment: .leading)
     }
+}
+
+/// Щелчок по значку слева от меню открывает это же меню (значок лежит поверх, а не внутри кнопки-меню)
+struct MMenuIconClick: NSViewRepresentable {
+    final class V: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+        override func mouseDown(with event: NSEvent) {
+            guard let root = window?.contentView else { return }
+            let mine = convert(bounds, to: nil)
+            var best: (NSControl, CGFloat)? = nil
+            func walk(_ v: NSView) {
+                if v is NSPopUpButton || v is NSButton, let c = v as? NSControl, c !== self {
+                    let r = c.convert(c.bounds, to: nil)
+                    if abs(r.midY - mine.midY) < 14, r.minX >= mine.midX - 2 {
+                        let d = r.minX - mine.maxX
+                        if best == nil || d < best!.1 { best = (c, d) }
+                    }
+                }
+                for sv in v.subviews { walk(sv) }
+            }
+            walk(root)
+            if let c = best?.0 { c.performClick(nil) }
+        }
+    }
+    func makeNSView(context: Context) -> V { V() }
+    func updateNSView(_ v: V, context: Context) {}
 }
 
 

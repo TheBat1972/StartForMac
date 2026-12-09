@@ -563,7 +563,7 @@ extension MontageModel {
             selection = id
             extra.removeAll()
             let ids = Set(expandedSelection().map { $0.id })
-            if op.data["close"] as? Bool == true { deleteAndClose() } else { deleteSelected() }
+            if op.data["close"] as? Bool == true { deleteAndClose() } else { deleteSelected(ripple: false) }
             dead.formUnion(ids)
             return true
         case "set":

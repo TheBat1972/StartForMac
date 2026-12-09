@@ -4,17 +4,49 @@
 
 **Добавлено**
 
+- «О программе»: ссылка на страницу проекта на GitHub.
+- Помощник ИИ: в пустом поле ключа подсказка (пропадает, когда ключ вставлен), у кого его взять — «Спросите ключ у DeepSeek», «…у ChatGPT (OpenAI)», «…у OpenRouter» и т. д., по адресу сервиса.
+- «Монтаж»: привычные сочетания Windows — `Ctrl+Insert` копирует, `Shift+Insert` вставляет.
+- «Монтаж»: двойной щелчок по файлу в библиотеке и пункты «Добавить на V…/A…» кладут файл в конец дорожки (на пустую — в начало); «Добавить на дорожку по месту указателя» ставит его на выбранную дорожку на маркер — в промежуток или в стык (правое раздвигается), на занятое место — предупреждение. Клипы при вставке не режутся.
+- «Монтаж»: клип, перенесённый на другую дорожку, вставляется в стык или в промежуток, где не хватает места, а то, что правее, раздвигается; можно подняться на дорожку выше, пройти над соседом и опуститься обратно перед ним или после него.
+- «Монтаж»: после удаления и других правок, укоротивших монтаж, маркер, оказавшийся за концом, встаёт на конец.
+- «Монтаж»: шторку «До и после» в окне просмотра можно двигать мышью — за кружок на линии; работает и во время проигрывания.
+
 **Изменено**
 
+- «Монтаж»: при включённом «Прилипании» удаление (⌫, «Удалить», ⌘X) сдвигает влево клипы, стоявшие встык с удалённым (или заехавшие на него переходом), вместе со связанными — до первой преграды; клипы, стоявшие с промежутком, остаются на месте. Без прилипания — как раньше.
+- «Монтаж»: перетаскивание и обрезка клипа легче — просмотр пересобирается не чаще 4 раз в секунду и окончательно, когда кнопку отпустили. Ползунки цвета, места, размера, поворота, прозрачности и правка титров меняют только картинку кадра, без пересборки звука и дорожек.
+- «Монтаж»: во время проигрывания стол, свойства и библиотека больше не пересчитываются 10 раз в секунду — живыми остаются только маркер, время, полоса под просмотром, титры и приборы. Просмотр легче, особенно на длинных проектах.
+
 **Исправлено**
+
+- «Монтаж»: вывод проекта с фото HEIC больше не обрывается ошибкой.
+- «Монтаж»: после переноса папки с файлами проекта появляются значки в библиотеке, кадры и форма звука на столе.
+- «Монтаж»: при повторе зоны маркер, перенесённый за зону во время проигрывания, больше не прыгает в её начало.
 
 ### Version 24.0
 
 **Added**
 
+- About: a link to the project page on GitHub.
+- AI assistant: the empty key field hints where to get one — “Get a key from DeepSeek”, “…from ChatGPT (OpenAI)”, “…from OpenRouter” and so on, by the service address.
+- Montage: familiar Windows shortcuts — `Ctrl+Insert` copies, `Shift+Insert` pastes.
+- Montage: a double click on a library file and the “Add to V…/A…” items put the file at the end of the track (at the start of an empty one); “Add to a track at the playhead” puts it on the selected track at the marker — into a gap or a cut (everything to the right moves apart), and warns if the spot is occupied. Clips are never cut by an insertion.
+- Montage: a clip moved to another track is inserted into a cut or into a gap that is too small, and everything to the right moves apart; you can lift a clip to the track above, pass over a neighbour and lower it back in front of or after the neighbour.
+- Montage: after a deletion and other edits that shorten the montage, a marker left beyond the end moves to the end.
+- Montage: the “Before and after” divider in the preview can be dragged with the mouse by the knob on the line; it works during playback too.
+
 **Changed**
 
+- Montage: with Snapping on, deleting (⌫, Delete, ⌘X) moves left the clips that butted against the deleted one (or overlapped it with a transition), together with their linked clips, up to the first obstacle; clips that stood with a gap stay put. Without snapping — as before.
+- Montage: dragging and trimming a clip is lighter — the preview is rebuilt at most 4 times a second and finally when the button is released. Sliders for colour, position, size, rotation, opacity and title edits change only the frame picture, without rebuilding sound and tracks.
+- Montage: during playback the timeline, properties and library are no longer recalculated 10 times a second — only the marker, time, the bar under the preview, titles and scopes stay live. Preview is lighter, especially on long projects.
+
 **Fixed**
+
+- Montage: exporting a project with HEIC photos no longer fails with an error.
+- Montage: after the folder with project files is moved, library thumbnails, frames and waveforms on the timeline appear.
+- Montage: with zone looping, a marker moved past the zone during playback no longer jumps back to its start.
 
 ### Версия 23.0
 
@@ -316,6 +348,7 @@
 - «Очистка мусора»: для объектов, которые не удалось убрать, теперь показывается причина (раньше всегда упоминался «Полный доступ к диску»).
 - Исправлена вставка из умного буфера обмена в калькулятор.
 - Исправлено срабатывание кнопок в окне «Пуска» с первого нажатия.
+
 ### Version 21.0
 
 **Added**
@@ -344,6 +377,7 @@
 - “Junk cleaner”: items that could not be removed now show the reason.
 - Fixed pasting from the smart clipboard into the calculator.
 - Fixed buttons in the Start window not always working on the first click.
+
 ### Версия 20.0
 
 **Добавлено**
@@ -432,6 +466,7 @@
 - «Скрыть область»: изменённый размер и место рамки больше не «съезжают» к стандартным при проигрывании — пока рамка не движется, правка действует на всё время слоя; размер, если рамка движется, меняется у всего пути.
 - «Скрыть область», «Следить»: на вертикальном видео (с полями по бокам), уменьшенном или обрезанном рамка больше не превращается в горизонтальную другого размера — слежение учитывает, где ролик стоит в кадре.
 - «Монтаж»: просмотр и вывод HDR-видео (например, с iPhone) больше не падают с ошибкой ffmpeg, если клип перевёрнут, обрезан или уменьшен до кадра с нечётной стороной.
+
 ### Version 19.0
 
 **Added**
@@ -462,6 +497,7 @@
 - “Hide an area”: a changed frame size and position no longer drift back to the defaults during playback — while the frame does not move, the edit applies to the whole layer; if the frame moves, the size changes along the whole path.
 - “Hide an area”, “Track”: on vertical video (with side bars), scaled or cropped video the frame no longer turns into a horizontal one of a different size — tracking takes into account where the clip sits in the frame.
 - Video editor: previewing and exporting HDR video (for example, from an iPhone) no longer fails with an ffmpeg error when the clip is reversed, cropped or scaled to a frame with an odd side.
+
 ### Версия 18.0
 
 **Добавлено**
@@ -571,6 +607,7 @@
 **Исправлено**
 
 - Рамка титра в окне просмотра часто ложилась мимо текста: размер текста считался по другому шрифту, чем рисует сборка. Теперь берётся тот же файл шрифта.
+
 ### Version 17.0
 
 **Added**
@@ -598,6 +635,7 @@
 **Fixed**
 
 - The title frame in the preview often missed the text: the text size was measured with a different font than the render uses. The same font file is now used.
+
 ### Версия 16.0
 
 **Изменено**

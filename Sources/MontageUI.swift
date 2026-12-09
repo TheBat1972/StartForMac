@@ -227,6 +227,11 @@ final class MontageWindowController: NSObject, NSWindowDelegate {
     private func handle(_ e: NSEvent) -> Bool {
         let m = model
         let shift = e.modifierFlags.contains(.shift)
+        // как в Windows: ⌃Insert — копировать, ⇧Insert — вставить (клавиша Insert на PC-клавиатуре у Мака — «Help», код 114)
+        if e.keyCode == 114, !e.modifierFlags.contains(.command), !e.modifierFlags.contains(.option) {
+            if e.modifierFlags.contains(.control) && !shift { m.copySelection(); return true }
+            if shift && !e.modifierFlags.contains(.control) { m.paste(); return true }
+        }
         if e.modifierFlags.contains(.command) {
             if e.keyCode == 6 { shift ? m.redo() : m.undo(); return true }       // ⌘Z, ⇧⌘Z
             if e.keyCode == 1 { MontageIO.save(m, asNew: shift); return true }  // ⌘S, ⇧⌘S
@@ -1784,6 +1789,17 @@ struct MSkimOverlay: NSViewRepresentable {
         private var x: CGFloat?
         override var isFlipped: Bool { true }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        private var heldObs: NSObjectProtocol?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard heldObs == nil else { return }
+            // кнопка мыши зажата — тонкая оранжевая линия просмотра наведением исчезает, кадр берётся из-под маркера
+            heldObs = NotificationCenter.default.addObserver(forName: .montageMouseHeld, object: nil, queue: .main) { [weak self] _ in
+                guard let self = self, self.x != nil else { return }
+                self.x = nil; self.needsDisplay = true
+            }
+        }
+        deinit { if let o = heldObs { NotificationCenter.default.removeObserver(o) } }
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
             for a in trackingAreas { removeTrackingArea(a) }
@@ -1879,7 +1895,13 @@ struct MontagePreview: View {
                 if let c = editorClip, !(m.playerURL != nil && m.isPlaying) { MFrameEditor(m: m, id: c.id).padding(frameFit).offset(m.viewPan) }
                 if let c = m.selected, c.adj == true, c.hide != nil, m.sourcePath == nil, !(m.playerURL != nil && m.isPlaying) { MHideEditor(m: m, id: c.id).padding(frameFit).offset(m.viewPan) }
                 if let c = editorClip, (c.keys?.count ?? 0) >= 2, !(m.playerURL != nil && m.isPlaying) { MPathEditor(m: m, id: c.id).padding(frameFit).offset(m.viewPan) }   // пока видео идёт, рамка не нужна
-                // «до и после»: линия и подписи рисует сам движок в кадре (MEngineCompositor.splitMarks), поверх плеера ничего нет
+                // «до и после»: линию и подписи рисует сам движок в кадре (MEngineCompositor.splitMarks); поверх — только ручка, за которую шторка тянется
+                if m.splitCompare != nil, m.engineActive, m.sourcePath == nil {
+                    MSplitDrag(m: m)
+                        .aspectRatio(CGFloat(m.project.width) / CGFloat(max(1, m.project.height)), contentMode: .fit)
+                        .padding(frameFit)
+                        .offset(m.viewPan)
+                }
                 if m.waitingNext && m.rendering == nil {
                     Text(T("Собираю следующий кусок…")).font(.caption).foregroundColor(.white)
                         .padding(.horizontal, 10).padding(.vertical, 5).background(Color.black.opacity(0.7)).cornerRadius(8)
@@ -3286,7 +3308,8 @@ struct MontageTimeline: View {
                     else { m.extra = Set(ids.dropFirst()); m.selection = ids[0] }
                 }
                 .onEnded { _ in marquee = nil; marqueeBase = [] })
-            ForEach(m.project.clips) { c in
+            // по времени начала: правый клип рисуется поверх левого — нахлёст перехода и его оранжевая полоса не прячутся под соседом
+            ForEach(m.project.clips.sorted { $0.start < $1.start }) { c in
                 MClipView(m: m, clip: c, rowH: rowH, rulerH: 0)
             }
             MRecLiveView(m: m, rowH: rowH)       // идёт запись голоса: растущий клип с волной
@@ -3492,17 +3515,20 @@ struct MClipView: View {
             shape.fill(LinearGradient(colors: [Color.white.opacity(0.16), .clear, Color.black.opacity(0.10)], startPoint: .top, endPoint: .bottom)).allowsHitTesting(false)
             shape.strokeBorder(Color.black.opacity(selected ? 0.2 : 0.32), lineWidth: 0.75).allowsHitTesting(false)
             if partner { shape.stroke(Color.red, style: StrokeStyle(lineWidth: 3, dash: [6, 3])) }
-            if let lc = linkColor, selected || partner {      // красная связь видна только у выбранного клипа и его связанных
-                VStack(spacing: 0) {
-                    Rectangle().fill(lc).frame(height: 4)
-                    Spacer(minLength: 0)
-                }
-                .clipShape(shape)
-            }
             // выделение — синяя рамка с белой каймой внутри (видна и на светлых, и на тёмных клипах), поверх красного
             if selected {
                 shape.strokeBorder(Color(red: 0.1, green: 0.42, blue: 1.0), lineWidth: 2.5)
                 shape.strokeBorder(Color.white.opacity(0.9), lineWidth: 0.75).padding(2.5)
+            }
+            // красная связь: яркая полоса сверху клипа, внутри рамки выделения; видна у выбранного клипа и его связанных
+            if let lc = linkColor, selected || partner {
+                VStack(spacing: 0) {
+                    RoundedRectangle(cornerRadius: 2).fill(lc).frame(height: 6)
+                        .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Color.white.opacity(0.85), lineWidth: 0.75))
+                        .padding(.horizontal, selected ? 5 : 3).padding(.top, selected ? 4.5 : 2.5)
+                    Spacer(minLength: 0)
+                }
+                .allowsHitTesting(false)
             }
             // появление и затухание: серый длинный треугольник на соответствующем краю клипа
             if clip.fadeIn > 0.01 || clip.fadeOut > 0.01 {
@@ -3655,6 +3681,27 @@ struct MClipView: View {
                 RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.5)).allowsHitTesting(false)
             }
         })
+        // переход в начале клипа: оранжевая полоса на всю заданную длительность (размер меняется только ползунком и длиной клипа);
+        // часть, где переход реально идёт (нахлёст с левым клипом), плотнее — 70%, остальная — 35%
+        .overlay(Group {
+            if clip.transition != .none && clip.isVisual {
+                let want = min(3, clip.transitionDur ?? 0.6, clip.duration / 2)
+                let tin = MontageRender.transitionIn(clip, among: m.project.clips)
+                let real = tin?.prev?.track == clip.track ? min(want, tin?.d ?? 0) : 0       // плотная часть — только нахлёст с левым клипом той же дорожки (transitionIn без соседа отдаёт заданную длину, а клип с другой дорожки в зазоре не в счёт)
+                let orange = Color(red: 1.0, green: 0.58, blue: 0.0)
+                let total = min(w, max(4, CGFloat(want * m.pps)))
+                let realW = real > 0.01 ? min(total, max(4, CGFloat(real * m.pps))) : 0
+                HStack(spacing: 0) {
+                    if realW > 0 { Rectangle().fill(orange.opacity(0.70)).frame(width: realW)
+                        .overlay(Rectangle().fill(Color.white.opacity(0.7)).frame(width: 1), alignment: .trailing) }
+                    if total - realW > 0.5 { Rectangle().fill(orange.opacity(0.35)).frame(width: total - realW) }
+                }
+                .frame(width: total, height: rowH - 6, alignment: .leading)
+                .clipShape(RoundedRectangle(cornerRadius: 3))
+                .allowsHitTesting(false)
+                .help(T("Переход"))
+            }
+        }, alignment: .leading)
         .opacity(clip.kind == .title && (clip.off == true || !m.trackPictureShown(clip.track)) ? 0.35 : 1)       // титры и слои и так тёмные: выключенные бледнеют
         .contentShape(Rectangle())
         .offset(x: CGFloat(clip.start * m.pps), y: rulerH + CGFloat(row) * rowH + 3)
@@ -3683,6 +3730,7 @@ struct MClipView: View {
                 .onChanged { v in
                     if orig == nil {
                         orig = clip; m.checkpoint(); m.touch(clip.id); m.beginDrag()
+                        m.dragGrab = max(0, min(clip.duration, Double(v.startLocation.x) / m.pps - clip.start))
                         let f = NSEvent.modifierFlags
                         fineMode = 0
                         if clip.kind == .video || clip.kind == .audio {
@@ -3711,14 +3759,27 @@ struct MClipView: View {
                         ns = o.start        // с ⌃ или ⇧ — только по вертикали: время клипа не меняется, синхронизация не сбивается
                     } else {
                     // прилипание — только для видео, картинок и звука; титры встают точно куда их поставили
-                    let a = o.kind == .title ? ns : m.snapped(ns, excluding: o.id)
-                    let b = o.kind == .title ? ns : m.snapped(ns + o.duration, excluding: o.id) - o.duration
+                    // группа (выделенные и связанные клипы) прилипает краями всей группы, а не только главного клипа
+                    var loOff = 0.0, hiOff = o.duration
+                    let mates = m.companions(of: o.id)
+                    if !mates.isEmpty {
+                        let baseClips = m.dragBase?.clips ?? m.project.clips
+                        let mem = baseClips.filter { c in c.id == o.id || mates.contains(where: { $0.id == c.id }) }
+                        if let lo = mem.map({ $0.start }).min(), let hi = mem.map({ $0.end }).max() {
+                            let o0 = baseClips.first(where: { $0.id == o.id })?.start ?? o.start
+                            loOff = lo - o0; hiOff = hi - o0
+                        }
+                    }
+                    let a = o.kind == .title ? ns : m.snapped(ns + loOff, excluding: o.id) - loOff
+                    let b = o.kind == .title ? ns : m.snapped(ns + hiOff, excluding: o.id) - hiOff
                     // сработавшая привязка (начала или конца клипа); если сработали обе — ближайшая
                     let da = abs(a - ns), db = abs(b - ns)
                     if da > 0.0001 && (db <= 0.0001 || da <= db) { ns = a } else if db > 0.0001 { ns = b }
                     }
                     let row0 = MTracks.order.firstIndex(of: o.track) ?? 0
-                    let nr = min(max(row0 + Int((th / rowH).rounded()), 0), MTracks.count - 1)
+                    let dyRows = Double(th / rowH)
+                    let rowShift = (dyRows < 0 ? -1 : 1) * Int((abs(dyRows) + 0.2).rounded(.down))      // на соседнюю дорожку — только когда пройдено около 0,8 высоты строки, а не половина
+                    let nr = min(max(row0 + rowShift, 0), MTracks.count - 1)
                     m.move(o.id, start: max(0, ns), track: MTracks.order[nr])
     }
 
@@ -4714,31 +4775,37 @@ struct MontageInspector: View {
     }
 
     var body: some View {
-        ScrollView {
+        VStack(alignment: .leading, spacing: 0) {
+            // заголовок и кнопки закреплены, прокручивается только содержимое ниже
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    MZoneTitle(title: T("Свойства"), symbol: "slider.horizontal.3")
-                    Spacer()
-                    if m.selected != nil {
-                        // значками, а не словами: заголовок панели не переносится в узком окне
-                        Button { confirmResetProps() } label: { Image(systemName: "arrow.counterclockwise") }
-                            .buttonStyle(MButtonStyle()).controlSize(.small)
-                            .foregroundColor(.accentColor)
-                            .help(T("Сбросить") + ": " + T("Вернуть все свойства выбранных клипов к исходным значениям"))
-                        Button { openRaw = "" } label: { Image(systemName: "rectangle.compress.vertical") }
-                            .buttonStyle(MButtonStyle()).controlSize(.small)
-                            .foregroundColor(.accentColor)
-                            .help(T("Свернуть все") + ": " + T("Свернуть все разделы панели свойств"))
-                    }
-                }
-                Divider()
-                if let c = m.selected {
-                    clipControls(c)
-                } else {
-                    Text(T("Выберите клип на дорожке, чтобы изменить его свойства.")).foregroundColor(.secondary)
+            HStack {
+                MZoneTitle(title: T("Свойства"), symbol: "slider.horizontal.3")
+                Spacer()
+                if m.selected != nil {
+                    // значками, а не словами: заголовок панели не переносится в узком окне
+                    Button { confirmResetProps() } label: { Image(systemName: "arrow.counterclockwise") }
+                        .buttonStyle(MButtonStyle()).controlSize(.small)
+                        .foregroundColor(.accentColor)
+                        .help(T("Сбросить") + ": " + T("Вернуть все свойства выбранных клипов к исходным значениям"))
+                    Button { openRaw = "" } label: { Image(systemName: "rectangle.compress.vertical") }
+                        .buttonStyle(MButtonStyle()).controlSize(.small)
+                        .foregroundColor(.accentColor)
+                        .help(T("Свернуть все") + ": " + T("Свернуть все разделы панели свойств"))
                 }
             }
-            .padding(12)
+                Divider()
+            }
+            .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 6)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let c = m.selected {
+                        clipControls(c)
+                    } else {
+                        Text(T("Выберите клип на дорожке, чтобы изменить его свойства.")).foregroundColor(.secondary)
+                    }
+                }
+                .padding(.horizontal, 12).padding(.bottom, 12)
+            }
         }
     }
 
@@ -5103,7 +5170,8 @@ struct MontageInspector: View {
             if c.transition != .none {
                 row(T("Длительность")) {
                     Slider(value: Binding(get: { m.project.clips.first(where: { $0.id == c.id })?.transitionDur ?? 0.6 },
-                                          set: { v in m.setTransitionDur(v) }), in: 0.2...3)
+                                          set: { v in m.setTransitionDur(v) }), in: 0.2...3,
+                           onEditingChanged: { editing in editing ? m.beginGesture() : m.endGesture() })
                     Text(String(format: "%.1f", c.transitionDur ?? 0.6)).mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                     Color.clear.frame(width: 16, height: 1)
                 }
@@ -5712,6 +5780,31 @@ final class MWheelMonitor { var token: Any? }
 func mSpeedText(_ s: Double) -> String {
     let v = (s * 10).rounded() / 10
     return (v == v.rounded() ? "\(Int(v))" : String(format: "%.1f", v).replacingOccurrences(of: ".", with: ",")) + "×"
+}
+
+/// Ручка шторки «до и после» в окне просмотра: узкая полоса по линии шторки и кружок посередине; шторку можно тянуть мышью, в том числе во время проигрывания
+struct MSplitDrag: View {
+    @ObservedObject var m: MontageModel
+    var body: some View {
+        GeometryReader { g in
+            let w = max(1, g.size.width)
+            let x = w * CGFloat(m.splitCompare ?? 0.5)
+            ZStack {
+                Circle().fill(Color.white).frame(width: 22, height: 22)
+                    .shadow(color: .black.opacity(0.5), radius: 2)
+                    .overlay(Image(systemName: "arrow.left.and.right").font(.system(size: 10, weight: .bold)).foregroundColor(.black.opacity(0.7)))
+                    .position(x: x, y: g.size.height / 2).allowsHitTesting(false)
+                Color.clear.frame(width: 22, height: g.size.height).contentShape(Rectangle())
+                    .position(x: x, y: g.size.height / 2)
+                    .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+                    .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("mSplitFrame")).onChanged { v in
+                        m.splitCompare = Double(min(max(v.location.x / w, 0.02), 0.98))
+                    })
+            }
+            .frame(width: g.size.width, height: g.size.height)
+            .coordinateSpace(name: "mSplitFrame")
+        }
+    }
 }
 
 /// Шторка «до и после» поверх кадра: слева без цветокоррекции и эффектов, справа как есть; тянется за ручку

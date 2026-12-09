@@ -176,6 +176,10 @@ struct MScopesView: View {
         }
         .onAppear { refresh() }
         .onChange(of: m.playhead) { _ in refresh() }
+        // при проигрывании маркер в модели меняется без оповещения — приборы обновляются по таймеру
+        .onReceive(Timer.publish(every: 0.15, on: .main, in: .common).autoconnect()) { _ in
+            if m.playerURL != nil && m.isPlaying { refresh() }
+        }
         .onChange(of: token) { _ in
             refresh()
             // новым движком кадр с новым цветом появляется на мониторе чуть позже — смотрим ещё раз

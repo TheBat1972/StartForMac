@@ -7402,6 +7402,9 @@ struct SettingsView: View {
                     Text(Tf("Версия %@", AppUpdater.currentVersion)).foregroundColor(.secondary)
                     Text((Bundle.main.object(forInfoDictionaryKey: "NSHumanReadableCopyright") as? String) ?? "")
                         .font(.caption).foregroundColor(.secondary)
+                    if let gh = URL(string: "https://github.com/TheBat1972/StartForMac") {
+                        Link("github.com/TheBat1972/StartForMac", destination: gh).font(.caption)
+                    }
                 }
                 Spacer()
             }
