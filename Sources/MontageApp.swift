@@ -240,7 +240,6 @@ struct MontageSettingsView: View {
     @State private var proxyOn = MProxy.enabled
     @State private var proxyInfo = ""
     @State private var sizeFirst = MontageModel.sizeFromFirst
-    @State private var oldPath = !MEngine.enabled
     @State private var prepInfo = ""
     @State private var maskInfo = ""
     @State private var showComponents = false
@@ -325,13 +324,6 @@ struct MontageSettingsView: View {
                 .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             Spacer().frame(height: 8)
             Text(T("Просмотр")).font(.headline)
-            Toggle(T("Старый путь (через ffmpeg)"), isOn: Binding(get: { oldPath }, set: { v in
-                oldPath = v
-                UserDefaults.standard.set(v, forKey: MEngine.settingKey)
-                MontageModel.shared.updateEngine()
-            })).toggleStyle(.checkbox)
-            Text(T("Новый движок показывает монтаж сразу, без сборки кусков. Включите старый путь, если в новом что-то выглядит не так"))
-                .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button(T("Журнал просмотра…")) { MontageModel.shared.showBuildLog() }.controlSize(.small)
                 Button(T("Компоненты (ffmpeg)…")) { showComponents = true }.controlSize(.small)
@@ -413,7 +405,7 @@ struct MontageSettingsView: View {
             Text(T("4K, HEVC, ProRes и другие тяжёлые ролики копируются в фоне в уменьшенный вид, и просмотр идёт по ним — на слабом Mac заметно легче. Вывод в файл всегда берёт исходники. Копии лежат в папке приложения, их можно очистить: они сделаются заново."))
                 .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
         }
-        .onAppear { refreshProxyInfo(); refreshDiskInfo(); oldPath = !MEngine.enabled }
+        .onAppear { refreshProxyInfo(); refreshDiskInfo() }
         .sheet(isPresented: $showComponents) { MontageComponentsSheet(close: { showComponents = false }) }
         .onReceive(NotificationCenter.default.publisher(for: .montageProxyChanged)) { _ in refreshProxyInfo() }
         .onReceive(NotificationCenter.default.publisher(for: .montageSplitChanged)) { _ in layout = MontageWindowController.layout }

@@ -3465,9 +3465,28 @@ final class MontageModel: ObservableObject {
     }
 
     /// Масштаб окна просмотра (щипок): 1 — кадр вписан (или поле вокруг кадра, если выбранный клип больше кадра); сдвиг — в точках экрана
-    @Published var viewZoom: CGFloat = 1
+    @Published var viewZoom: CGFloat = 1 { didSet { checkEngineSide() } }
     @Published var viewPan: CGSize = .zero
-    var previewArea: CGSize = .zero
+    var previewArea: CGSize = .zero { didSet { checkEngineSide() } }
+    /// Размер кадра движка по большей стороне — по реальному окну просмотра (с Retina и масштабом щипком): 640, 960, 1280 или 1920.
+    /// В маленьком окне меньше работы, на большом экране кадр не мягкий; пока размер окна не известен — 1280
+    var engineSide: CGFloat {
+        let A = previewArea
+        guard A.width > 20, A.height > 20 else { return 1280 }
+        let W = CGFloat(max(1, project.width)), H = CGFloat(max(1, project.height))
+        let fit = min(A.width / W, A.height / H)                  // кадр, вписанный в окно, точки экрана
+        let px = max(W, H) * fit * max(1, viewZoom) * (NSScreen.main?.backingScaleFactor ?? 2)
+        return [640, 960, 1280].first(where: { $0 >= px * 0.9 }) ?? 1920
+    }
+    private var lastEngineSide: CGFloat = 0
+    /// Окно просмотра сменило ступень размера — кадр пересобирается в новом размере (только на переходе ступени, а не на каждом движении)
+    private func checkEngineSide() {
+        let s = engineSide
+        guard s != lastEngineSide else { return }
+        let first = lastEngineSide == 0
+        lastEngineSide = s
+        if !first, engineActive { updateEngine() }
+    }
 
     /// Во сколько раз кадр меньше вписанного, чтобы выбранный клип (если он больше кадра) был виден целиком с квадратиками
     func autoFrameRatio() -> CGFloat {
@@ -6420,13 +6439,9 @@ final class MontageModel: ObservableObject {
     private struct PreviewEntry: Codable { var key: String; var from: Double; var len: Double; var file: String }
 
     private func loadPreviewIndex() {
-        var keep = Set<String>()
-        if let d = try? Data(contentsOf: Self.previewIndexURL), let list = try? JSONDecoder().decode([PreviewEntry].self, from: d) {
-            for e in list {
-                let u = Self.cacheDir.appendingPathComponent(e.file)
-                if FileManager.default.fileExists(atPath: u.path) { previewCache.append((key: e.key, from: e.from, len: e.len, url: u)); keep.insert(e.file) }
-            }
-        }
+        // старый просмотр кусками убран: куски от прежних запусков больше не нужны — убираются все вместе с их списком
+        let keep = Set<String>()
+        try? FileManager.default.removeItem(at: Self.previewIndexURL)
         // лишние куски в папке кеша и отрезки, оставшиеся от прежних версий в корне папки монтажа
         for dir in [Self.cacheDir, Self.projectDir] {
             guard let all = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { continue }
@@ -6590,12 +6605,15 @@ final class MontageModel: ObservableObject {
     func renderPreview(fullscreen: Bool = false, play: Bool = true) {
         guard ToolsManager.shared.tools != nil, rendering == nil else { return }
         // на весь экран новым движком: своя сборка крупнее (до 1920) и со всеми титрами — их рисует движок
-        if fullscreen, MEngine.enabled, engineReason == nil, let b = MEngine.build(viewProjectFull, maxSide: 1920, split: false) {
+        if fullscreen {
+            guard let b = MEngine.build(viewProjectFull, maxSide: 1920, split: false) else { message = T("На дорожках пока ничего нет"); return }
             isPlaying = false
             fullscreenEngine = true
             MontageFullscreen.showEngine(b, start: min(max(playhead, 0), max(0, viewTotal - 0.05)), total: viewTotal, model: self)
             return
         }
+        // старый просмотр кусками ffmpeg убран: окно просмотра — всегда движок
+        if true { startEngine(play: play); return }
         wantFullscreen = fullscreen          // до выбора проекта: в полноэкранном просмотре титры идут в куске, а не слоем
         if engineActive { startEngine(play: play); return }      // новый движок играет сам и выводу в фоне не мешает
         if exporting != nil { wantFullscreen = false; return }   // старый просмотр кусками собирается ffmpeg: пока идёт вывод, не запускаем

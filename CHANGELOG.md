@@ -16,6 +16,8 @@
 
 - «Монтаж»: при включённом «Прилипании» удаление (⌫, «Удалить», ⌘X) сдвигает влево клипы, стоявшие встык с удалённым (или заехавшие на него переходом), вместе со связанными — до первой преграды; клипы, стоявшие с промежутком, остаются на месте. Без прилипания — как раньше.
 - «Монтаж»: перетаскивание и обрезка клипа легче — просмотр пересобирается не чаще 4 раз в секунду и окончательно, когда кнопку отпустили. Ползунки цвета, места, размера, поворота, прозрачности и правка титров меняют только картинку кадра, без пересборки звука и дорожек.
+- «Монтаж»: кадр в окне просмотра считается в размере самого окна (с учётом Retina и масштаба щипком): в маленьком окне просмотр легче, на большом экране картинка чётче.
+- «Монтаж»: убран старый просмотр кусками через ffmpeg и настройка «Старый путь (через ffmpeg)»: просмотр всегда идёт своим движком; ffmpeg остаётся для вывода и подготовки.
 - «Монтаж»: после сценариев, пунктов «Видео обработка» и команд помощнику окно «Выполнено действий» больше не появляется, если всё получилось; оно остаётся, только когда что-то пропущено, с причиной.
 - «Монтаж»: сценарий «Случайные переходы» стал «Расставить переходы…»: можно выбрать переход или случайные и задать длину перехода.
 - «Монтаж»: во время проигрывания стол, свойства и библиотека больше не пересчитываются 10 раз в секунду — живыми остаются только маркер, время, полоса под просмотром, титры и приборы. Просмотр легче, особенно на длинных проектах.
@@ -42,6 +44,8 @@
 
 - Montage: with Snapping on, deleting (⌫, Delete, ⌘X) moves left the clips that butted against the deleted one (or overlapped it with a transition), together with their linked clips, up to the first obstacle; clips that stood with a gap stay put. Without snapping — as before.
 - Montage: dragging and trimming a clip is lighter — the preview is rebuilt at most 4 times a second and finally when the button is released. Sliders for colour, position, size, rotation, opacity and title edits change only the frame picture, without rebuilding sound and tracks.
+- Montage: the preview frame is computed at the size of the preview window itself (Retina and pinch zoom included): lighter in a small window, sharper on a large screen.
+- Montage: the old chunked ffmpeg preview and the “Old path (via ffmpeg)” setting are removed: the preview always uses its own engine; ffmpeg stays for export and preparation.
 - Montage: after scenarios, “Video processing” items and assistant commands the “Actions done” window no longer appears when everything worked; it stays only when something was skipped, with the reason.
 - Montage: the “Random transitions” scenario is now “Place transitions…”: choose a transition or random ones and set the transition length.
 - Montage: during playback the timeline, properties and library are no longer recalculated 10 times a second — only the marker, time, the bar under the preview, titles and scopes stay live. Preview is lighter, especially on long projects.

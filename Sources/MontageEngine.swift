@@ -15,7 +15,8 @@ import ImageIO
 enum MEngine {
     /// true — просмотр по-старому, кусками ffmpeg (настройка в меню)
     static let settingKey = "montageOldPreview"
-    static var enabled: Bool { !UserDefaults.standard.bool(forKey: settingKey) }
+    /// Старый просмотр через ffmpeg убран: просмотр всегда идёт этим движком (ffmpeg — для вывода, запекания и подготовки)
+    static let enabled = true
     /// Условный адрес «просмотра» нового движка: так прежние проверки «просмотр открыт и играет» работают и с ним
     static let liveURL = URL(string: "engine:live")!
     /// «До и после»: где шторка (доля ширины кадра). Слева — без цветокоррекции и эффектов, справа — как есть; nil — выключено
@@ -607,7 +608,27 @@ final class MEngineScene {
     let RW: CGFloat, RH: CGFloat, k: CGFloat
     let layers: [MEngineLayer]
     var split = true                  // шторка «до и после» действует (в окне просмотра); у снимка и полного экрана — нет
-    init(RW: CGFloat, RH: CGFloat, k: CGFloat, layers: [MEngineLayer]) { self.RW = RW; self.RH = RH; self.k = k; self.layers = layers }
+    /// Слои, разложенные по секундам: в каждой ячейке — номера слоев (по порядку наложения), которые в эту секунду что-то рисуют
+    /// (сам клип или его слой перехода). Каждый кадр перебирает только свою ячейку, а не все слои проекта
+    private let buckets: [[Int]]
+    init(RW: CGFloat, RH: CGFloat, k: CGFloat, layers: [MEngineLayer]) {
+        self.RW = RW; self.RH = RH; self.k = k; self.layers = layers
+        var b: [[Int]] = []
+        for (i, L) in layers.enumerated() {
+            var lo = L.clip.start, hi = L.clip.end
+            for x in L.extras { lo = min(lo, x.s - x.d); hi = max(hi, x.s + x.d) }
+            let a = max(0, Int(floor(lo)) - 1), z = max(a, Int(floor(hi)) + 1)
+            guard z < 200_000 else { continue }
+            if b.count <= z { b.append(contentsOf: Array(repeating: [], count: z + 1 - b.count)) }
+            for j in a...z { b[j].append(i) }
+        }
+        buckets = b
+    }
+    /// Номера слоев, которые могут рисовать в момент t (по порядку наложения)
+    func layerIndices(at t: Double) -> [Int] {
+        let j = Int(floor(max(0, t)))
+        return j < buckets.count ? buckets[j] : []
+    }
 }
 
 final class MEngineInstruction: NSObject, AVVideoCompositionInstructionProtocol, @unchecked Sendable {
@@ -717,7 +738,8 @@ final class MEngineCompositor: NSObject, AVVideoCompositing {
 
     private func compose(_ r: AVAsynchronousVideoCompositionRequest, _ sc: MEngineScene, _ t: Double, _ full: CGRect, before: Bool) -> CIImage {
         var img = CIImage(color: .black).cropped(to: full)
-        for L in sc.layers {
+        for li in sc.layerIndices(at: t) {
+            let L = sc.layers[li]
             var vs = L.clip.start, ve = L.clip.end
             if let ti = L.tin, ti.type == .flash { vs = L.clip.start + ti.d / 2 }          // вспышка: новый клип появляется на её пике
             if let to = L.tout, to.type == .flash { ve = min(ve, to.next + to.d / 2) }     // а старый на пике уходит
@@ -941,7 +963,7 @@ extension MontageModel {
     /// Пересчитать, может ли новый движок показать монтаж, и попросить окно просмотра обновить картинку
     func updateEngine() {
         let was = engineActive
-        let reason: String? = MEngine.enabled ? MEngine.unsupported(viewProject) : T("включён просмотр через ffmpeg")
+        let reason: String? = MEngine.unsupported(viewProject)
         if reason != engineReason { engineReason = reason }
         engineRev &+= 1
         let now = engineActive
@@ -1097,11 +1119,12 @@ struct MEngineView: NSViewRepresentable {
             // часы элемента стояли на нуле — плеер «играл» на месте. Индикаторы уровня берут уровень по форме волны клипов.
             // Обработчик остаётся только у клипов с эквалайзером, панорамой и усилением выше 100 %
             let vp = m.viewProject
-            let sig = MEngine.compSig(vp, split: true)
+            let side = m.engineSide
+            let sig = MEngine.compSig(vp, split: true) + "|side\(side)"
             // правка только того, что рисуется поверх (цвет, место, размер, поворот, прозрачность, титры): сборку не строим —
             // в прежнюю инструкцию подставляется новое описание кадра (раньше каждое движение ползунка пересобирало и картинку, и звук)
             if sig == compSig, let it = player.currentItem, let old = it.videoComposition, old.instructions.count == 1,
-               let oi = old.instructions.first as? MEngineInstruction, let sc = MEngine.sceneOnly(vp, prev: oi.scene.layers) {
+               let oi = old.instructions.first as? MEngineInstruction, let sc = MEngine.sceneOnly(vp, prev: oi.scene.layers, maxSide: side) {
                 oi.scene = sc
                 if player.rate == 0 && !starting && m.isPlaying != true, let vc = old.mutableCopy() as? AVMutableVideoComposition {
                     it.videoComposition = vc
@@ -1122,7 +1145,7 @@ struct MEngineView: NSViewRepresentable {
                 return
             }
             lastFull = Date()
-            guard let b = MEngine.build(vp, meters: false) else {
+            guard let b = MEngine.build(vp, maxSide: side, meters: false) else {
                 player.replaceCurrentItem(with: nil); structure = ""; compSig = ""; return
             }
             compSig = sig

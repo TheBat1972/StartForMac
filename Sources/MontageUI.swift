@@ -878,11 +878,6 @@ struct MontageProjectBar: View {
                         if v { m.probeMissing() }
                     }))
                         .help(T("4K, HEVC, ProRes и другие тяжёлые ролики копируются в фоне в уменьшенный вид, и просмотр идёт по ним. Вывод в файл всегда берёт исходники"))
-                    Toggle(T("Старый путь (через ffmpeg)"), isOn: Binding(get: { !MEngine.enabled }, set: { v in
-                        UserDefaults.standard.set(v, forKey: MEngine.settingKey)
-                        m.updateEngine()
-                    }))
-                        .help(T("Новый движок показывает монтаж сразу, без сборки кусков. Включите старый путь, если в новом что-то выглядит не так"))
                     Button(T("Журнал просмотра…")) { m.showBuildLog() }
                         .help(T("Почему просмотр идёт старым путём и какие куски собирались"))
                 }
