@@ -460,12 +460,32 @@ enum MEngine {
                     }
                     continue
                 }
+                // громкость считается с шагом 0,05 с, но в миксер идут точки только там, где она меняет ход: ровный участок или прямая
+                // часть затухания — один отрезок (у 10-минутного клипа с дакингом — десятки отрезков вместо 12 000)
                 let step = 0.05
+                var pts: [(x: Double, v: Float)] = []
                 var x = 0.0
-                while x < d - 0.0001 {
-                    let x2 = min(d, x + step)
-                    pr.setVolumeRamp(fromStartVolume: env(x), toEndVolume: env(x2), timeRange: CMTimeRange(start: CMTimeAdd(at, ct(x)), duration: ct(x2 - x)))
-                    x = x2
+                while x < d - 0.0001 { pts.append((x, env(x))); x += step }
+                pts.append((d, env(d)))
+                // отрезок от последней оставленной точки тянется, пока все точки между ними лежат на прямой (±0,002); не длиннее 30 с
+                var keep: [(x: Double, v: Float)] = [pts[0]]
+                var ai = 0, bi = 1
+                while bi < pts.count {
+                    var ok = pts[bi].x - pts[ai].x <= 30
+                    if ok, bi - ai > 1 {
+                        let a0 = pts[ai], b0 = pts[bi]
+                        for k in (ai + 1)..<bi {
+                            let lin = a0.v + (b0.v - a0.v) * Float((pts[k].x - a0.x) / max(0.0001, b0.x - a0.x))
+                            if abs(pts[k].v - lin) > 0.002 { ok = false; break }
+                        }
+                    }
+                    if ok { bi += 1 } else { ai = bi - 1; keep.append(pts[ai]) }
+                }
+                if keep.last?.x != pts[pts.count - 1].x { keep.append(pts[pts.count - 1]) }
+                for k in 0..<(keep.count - 1) {
+                    let a0 = keep[k], b0 = keep[k + 1]
+                    guard b0.x - a0.x > 0.0001 else { continue }
+                    pr.setVolumeRamp(fromStartVolume: a0.v, toEndVolume: b0.v, timeRange: CMTimeRange(start: CMTimeAdd(at, ct(a0.x)), duration: ct(b0.x - a0.x)))
                 }
                 continue
             }

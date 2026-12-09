@@ -128,7 +128,7 @@ extension MontageModel {
                         failed?(); return
                     }
                     Self.aiTranscripts[key] = r.words
-                    if bg != nil, let cur = self.project.clips.first(where: { $0.id == c.id }) {
+                    if bg != nil, let cur = self.clip(c.id) {
                         // в фоне клип могли сдвинуть или обрезать: слова ставятся по тому, где он сейчас
                         let ws = r.words.filter { $0.end > cur.inPoint && $0.start < cur.outPoint }
                         done(ws.map { MSubs.Word(text: $0.text, start: cur.start + ($0.start - cur.inPoint) / cur.speed, end: cur.start + ($0.end - cur.inPoint) / cur.speed) })

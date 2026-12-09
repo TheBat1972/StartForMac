@@ -340,12 +340,12 @@ struct MGradeView: View {
     }
 
     private func wheelBinding(_ id: UUID, _ kp: WritableKeyPath<MColorAdj, MWheel?>) -> Binding<MWheel> {
-        Binding(get: { (m.project.clips.first(where: { $0.id == id })?.color ?? MColorAdj())[keyPath: kp] ?? MWheel() },
+        Binding(get: { (m.clip(id)?.color ?? MColorAdj())[keyPath: kp] ?? MWheel() },
                 set: { v in editColor { $0[keyPath: kp] = v.isActive ? v : nil } })
     }
 
     private func curveBinding(_ id: UUID, _ kp: WritableKeyPath<MCurves, [MPt]>) -> Binding<[MPt]> {
-        Binding(get: { (m.project.clips.first(where: { $0.id == id })?.color?.curves ?? MCurves())[keyPath: kp] },
+        Binding(get: { (m.clip(id)?.color?.curves ?? MCurves())[keyPath: kp] },
                 set: { v in editColor { var cv = $0.curves ?? MCurves(); cv[keyPath: kp] = v; $0.curves = cv.isActive ? cv : nil } })
     }
 
@@ -362,7 +362,7 @@ struct MGradeView: View {
 
     private func adjRow(_ id: UUID, _ name: String, _ kp: WritableKeyPath<MColorAdj, Double>, _ range: ClosedRange<Double>, _ def: Double, kind: AdjKind = .pct) -> some View {
         let b = Binding<Double>(
-            get: { (m.project.clips.first(where: { $0.id == id })?.color ?? MColorAdj())[keyPath: kp] },
+            get: { (m.clip(id)?.color ?? MColorAdj())[keyPath: kp] },
             set: { v in
                 // около значения по умолчанию ползунок прилипает к нему
                 let near = abs(v - def) < (range.upperBound - range.lowerBound) * 0.012
@@ -654,7 +654,7 @@ struct MSecondaryTab: View {
     let id: UUID
     @State private var sel: UUID?
 
-    private var list: [MSecondary] { m.project.clips.first(where: { $0.id == id })?.color?.secondary ?? [] }
+    private var list: [MSecondary] { m.clip(id)?.color?.secondary ?? [] }
     private var cur: MSecondary? { list.first(where: { $0.id == sel }) ?? list.first }
 
     private func edit(_ f: @escaping (inout [MSecondary]) -> Void) {

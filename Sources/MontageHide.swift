@@ -238,7 +238,7 @@ struct MHideEditor: View {
             let s = min(g.size.width / W, g.size.height / H)
             let fw = W * s, fh = H * s
             let ox = (g.size.width - fw) / 2, oy = (g.size.height - fh) / 2
-            if let c = m.project.clips.first(where: { $0.id == id }), let h = c.hide {
+            if let c = m.clip(id), let h = c.hide {
                 let base = m.hideRect(c, local: m.keyLocal(c))
                 let r = live ?? base
                 let rw = CGFloat(r.w) * fw, rh = CGFloat(r.h) * fh

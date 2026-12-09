@@ -2288,7 +2288,7 @@ enum MontageRender {
 final class MontageModel: ObservableObject {
     static let shared = MontageModel()
 
-    @Published var project = MProject() { didSet { menuRev &+= 1; syncTracks(); keyCache = nil; projectChanged(old: oldValue) } }
+    @Published var project = MProject() { didSet { clipIndex = nil; totalCache = nil; menuRev &+= 1; syncTracks(); keyCache = nil; projectChanged(old: oldValue) } }
 
     func syncTracks() {
         MTracks.video = min(max(project.vTracks ?? 3, 1), MTracks.maxEach)
@@ -2496,8 +2496,19 @@ final class MontageModel: ObservableObject {
             playheadStore = clampPlayhead(newValue)
             playheadStamp = Date()
             if abs(playheadStore - old) > 0.001 { requestFrame(); if !prepRunning { schedulePrep(delay: 2) } }
-            if !isPlaying { UserDefaults.standard.set(playheadStore, forKey: "mt.playhead") }
+            if !isPlaying { savePlayheadSoon() }
         }
+    }
+    /// Маркер в настройки — один раз, когда он полсекунды не двигался (а не на каждом шаге при перетаскивании маркера и прокрутке)
+    private var playheadSaveWork: DispatchWorkItem?
+    private func savePlayheadSoon() {
+        playheadSaveWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            UserDefaults.standard.set(self.playheadStore, forKey: "mt.playhead")
+        }
+        playheadSaveWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: w)
     }
     /// Маркер не уходит за пределы монтажа (щелчок правее последнего клипа, кадр под мышью при пуске, шаг вправо в конце):
     /// пуск всегда идёт с маркера, а за концом играть нечего
@@ -2628,7 +2639,7 @@ final class MontageModel: ObservableObject {
     /// при отпускании наведение включается обратно
     var mouseHeld = false {      // не @Published: щелчок мышью не должен перерисовывать всё окно (иначе в открытом окне сообщения не нажимается «OK»)
         didSet {
-            if mouseHeld, !oldValue { endSkim(); NotificationCenter.default.post(name: .montageMouseHeld, object: nil); requestFrame(delay: 0) }
+            if mouseHeld, !oldValue { heldCheckpointed = false; endSkim(); NotificationCenter.default.post(name: .montageMouseHeld, object: nil); requestFrame(delay: 0) }
             if !mouseHeld, oldValue {
                 // отложенная на время зажатой кнопки сборка просмотра — сразу (если перетаскивание уже закончилось; иначе её сделает endDrag)
                 if dragBase == nil, !gestureHold, dragEngineDirty { dragEngineDirty = false; updateEngine() }
@@ -2703,7 +2714,12 @@ final class MontageModel: ObservableObject {
         if let d = try? JSONEncoder().encode(project) { try? d.write(to: Self.autosaveURL, options: .atomic) }
     }
 
-    var total: Double { project.clips.map { $0.end }.max() ?? 0 }
+    var total: Double {
+        if let t = totalCache { return t }
+        let t = project.clips.map { $0.end }.max() ?? 0
+        totalCache = t
+        return t
+    }
     var selected: MClip? { selection.flatMap { id in project.clips.first { $0.id == id } } }
 
     // MARK: сохранение и отмена
@@ -2753,6 +2769,18 @@ final class MontageModel: ObservableObject {
         schedulePrep(delay: 2)
     }
 
+    /// Точка отмены для правок подряд (ползунок, перетаскивание): пока кнопка мыши зажата — одна на весь жест (на его начало),
+    /// иначе — если с прошлой правки прошло больше секунды
+    private var heldCheckpointed = false
+    func softCheckpoint() {
+        if mouseHeld {
+            if !heldCheckpointed { checkpoint(); heldCheckpointed = true }
+            lastCheckpoint = Date()
+            return
+        }
+        if Date().timeIntervalSince(lastCheckpoint) > 1.0 { checkpoint() }
+    }
+
     func checkpoint() {
         undoStack.append(project)
         if undoStack.count > 80 { undoStack.removeFirst() }
@@ -2789,7 +2817,7 @@ final class MontageModel: ObservableObject {
     /// Правка свойств клипа; подряд идущие правки (ползунок) попадают в одну отмену
     func edit(_ id: UUID, _ f: (inout MClip) -> Void) {
         guard let i = project.clips.firstIndex(where: { $0.id == id }) else { return }
-        if Date().timeIntervalSince(lastCheckpoint) > 1.0 { checkpoint() }
+        softCheckpoint()
         lastCheckpoint = Date()
         var c = project.clips[i]
         f(&c)
@@ -3560,7 +3588,7 @@ final class MontageModel: ObservableObject {
     /// Кнопка «Вернуть размер и место по умолчанию». Маркер на ключе — откатывается этот ключ (положение, размер, обрезка, доворот)
     /// и разворот с зеркалом клипа; иначе откатываются обычные свойства клипа (рамка, обрезка, разворот, зеркало), а ключи не трогаются
     func resetGeometry(_ id: UUID) {
-        guard let c0 = project.clips.first(where: { $0.id == id }) else { return }
+        guard let c0 = clip(id) else { return }
         let local = keyLocal(c0)
         if c0.kind == .title {
             // титр: место (внизу по центру), размер текста и поворот; если маркер на ключе — откатывается только этот ключ
@@ -3603,7 +3631,7 @@ final class MontageModel: ObservableObject {
     /// Откат всех геометрических правок клипа вместе со всеми ключами (после поворота на 90°): размер, место, обрезка и геометрия ключей.
     /// Ключи, в которых были только положение и размер, убираются; в остальных (яркость, звук…) остаётся только их содержимое.
     func resetGeometryAll(_ id: UUID, orientation: Bool = true) {
-        guard var c0 = project.clips.first(where: { $0.id == id }) else { return }
+        guard var c0 = clip(id) else { return }
         if orientation { c0.rot = nil }
         // положение по умолчанию — «вписать в кадр» (так клип стоит без правок)
         var def: MBox?
@@ -3630,7 +3658,7 @@ final class MontageModel: ObservableObject {
     }
 
     func fitClip(_ id: UUID, fill: Bool) {
-        guard let c = project.clips.first(where: { $0.id == id }), let r = frameRect(c), r.height > 0 else { return }
+        guard let c = clip(id), let r = frameRect(c), r.height > 0 else { return }
         let W = Double(project.width), H = Double(project.height)
         let a = Double(r.width / r.height)
         var w: Double, h: Double
@@ -3690,7 +3718,7 @@ final class MontageModel: ObservableObject {
         if open.count < ids.count { warnLocked() }
         ids = open
         guard !ids.isEmpty else { return }
-        if Date().timeIntervalSince(lastCheckpoint) > 1.0 { checkpoint() }
+        softCheckpoint()
         lastCheckpoint = Date()
         var cl = project.clips
         for i in cl.indices where ids.contains(cl[i].id) { f(&cl[i]) }
@@ -3706,7 +3734,7 @@ final class MontageModel: ObservableObject {
         if open.count < ids.count { warnLocked() }
         ids = open
         guard !ids.isEmpty else { return }
-        if Date().timeIntervalSince(lastCheckpoint) > 1.0 { checkpoint() }
+        softCheckpoint()
         lastCheckpoint = Date()
         var cl = project.clips
         var old: [UUID: MClip] = [:]
@@ -3762,7 +3790,20 @@ final class MontageModel: ObservableObject {
         }
     }
 
-    func clip(_ id: UUID) -> MClip? { project.clips.first(where: { $0.id == id }) }
+    /// Клип по номеру — через словарь «номер → место в списке» (раньше перебор всех клипов на каждом обращении: стол, свойства, перетаскивание)
+    func clip(_ id: UUID) -> MClip? {
+        if clipIndex == nil {
+            var d: [UUID: Int] = [:]
+            d.reserveCapacity(project.clips.count)
+            for (i, c) in project.clips.enumerated() { d[c.id] = i }
+            clipIndex = d
+        }
+        guard let i = clipIndex?[id], i < project.clips.count, project.clips[i].id == id else { return nil }
+        return project.clips[i]
+    }
+    /// Словарь для clip(_:) и длина монтажа: считаются один раз на правку проекта (сбрасываются в project.didSet)
+    private var clipIndex: [UUID: Int]?
+    private var totalCache: Double?
 
     /// Кому достаётся цветокоррекция: выбранный корректирующий слой, иначе клип под указателем — из нескольких верхний, тот, что виден на экране;
     /// если под указателем пусто — выбранный видео/фото клип
@@ -3779,7 +3820,7 @@ final class MontageModel: ObservableObject {
     func editClip(_ id: UUID, _ f: (inout MClip) -> Void) {
         guard let c = clip(id) else { return }
         if isLocked(c) { warnLocked(); return }
-        if Date().timeIntervalSince(lastCheckpoint) > 1.0 { checkpoint() }
+        softCheckpoint()
         lastCheckpoint = Date()
         var cl = project.clips
         if let i = cl.firstIndex(where: { $0.id == id }) { f(&cl[i]) }
