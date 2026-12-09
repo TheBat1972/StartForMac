@@ -1128,7 +1128,7 @@ struct MEngineView: NSViewRepresentable {
                 oi.scene = sc
                 if player.rate == 0 && !starting && m.isPlaying != true, let vc = old.mutableCopy() as? AVMutableVideoComposition {
                     it.videoComposition = vc
-                    seek(m.frameTime, force: true)
+                    repaint()
                 }
                 return
             }
@@ -1170,7 +1170,7 @@ struct MEngineView: NSViewRepresentable {
                 }
                 it.audioMix = b.mix
                 if starting { return }                       // идёт пуск: кадр и место выставит он сам
-                if player.rate == 0 { seek(m.frameTime, force: true) }
+                if player.rate == 0 { repaint() }
                 else if mixChanged {
                     // звук плеер набирает впрок: без перехода на то же место новая громкость (mute, solo, ползунок) слышна только через секунду-две
                     let pos = player.currentTime()
@@ -1405,9 +1405,17 @@ struct MEngineView: NSViewRepresentable {
             guard player.rate == 0, !starting, m?.isPlaying != true || m?.playerURL != MEngine.liveURL,
                   let it = player.currentItem, let vc = it.videoComposition?.mutableCopy() as? AVMutableVideoComposition else { return }
             it.videoComposition = vc
-            if player.rate == 0, let m = m { seek(m.frameTime, force: true) }
+            repaint()
         }
         var pendingRedraw = false
+        /// Перерисовать кадр под маркером на паузе после правки картинки (яркость, кеинг, шторка «до и после» и всё прочее):
+        /// переход на то же время плеер пропускает и кадр не пересчитывает — поэтому на кадр вперёд и обратно (nudge).
+        /// Идёт переход — перерисовка после него (pendingRedraw), частые правки ползунком сливаются в одну
+        func repaint() {
+            guard player.rate == 0, let m = m else { return }
+            if seeking { pendingRedraw = true; return }
+            nudge(m.frameTime, fps: Double(max(1, m.project.fps)))
+        }
 
         /// Время плеера → красный маркер (и повтор отрезка)
         func addTimeObserver() {
