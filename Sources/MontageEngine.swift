@@ -1126,7 +1126,8 @@ struct MEngineView: NSViewRepresentable {
             if sig == compSig, let it = player.currentItem, let old = it.videoComposition, old.instructions.count == 1,
                let oi = old.instructions.first as? MEngineInstruction, let sc = MEngine.sceneOnly(vp, prev: oi.scene.layers, maxSide: side) {
                 oi.scene = sc
-                if player.rate == 0 && !starting && m.isPlaying != true, let vc = old.mutableCopy() as? AVMutableVideoComposition {
+                // на паузе по самому плееру (m.isPlaying бывает «да» при стоящем плеере — тогда кадр не перерисовывался)
+                if player.rate == 0 && !starting, let vc = old.mutableCopy() as? AVMutableVideoComposition {
                     it.videoComposition = vc
                     repaint()
                 }
@@ -1164,7 +1165,7 @@ struct MEngineView: NSViewRepresentable {
                     oi.scene = ni.scene
                     // во время проигрывания новое описание кадра подхватывается со следующего кадра само;
                     // новая сборка у идущего плеера сбрасывала его на шаг назад — маркер дёргался
-                    if player.rate == 0 && !starting && m.isPlaying != true { it.videoComposition = vc }
+                    if player.rate == 0 && !starting { it.videoComposition = vc }
                 } else {
                     it.videoComposition = b.video
                 }
@@ -1302,14 +1303,14 @@ struct MEngineView: NSViewRepresentable {
 
         /// Перерисовать кадр на паузе по-настоящему: переход на соседний кадр и обратно
         func nudge(_ t: Double, fps: Double) {
-            if player.rate != 0 || (m?.playerURL == MEngine.liveURL && m?.isPlaying == true) { return }        // только на паузе: при проигрывании переходы дёргали маркер назад
+            if player.rate != 0 || starting { return }        // только на паузе (по самому плееру): при проигрывании переходы дёргали маркер назад
             let other = t + 1 / fps < (player.currentItem?.duration.seconds ?? .infinity) - 0.01 ? t + 1 / fps : max(0, t - 1 / fps)
             seeking = true
             player.seek(to: CMTime(seconds: other, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
                 DispatchQueue.main.async {
                     guard let self = self else { return }
                     self.seeking = false
-                    if self.player.rate != 0 || (self.m?.playerURL == MEngine.liveURL && self.m?.isPlaying == true) { return }     // за это время пустили проигрывание
+                    if self.player.rate != 0 || self.starting { return }     // за это время пустили проигрывание
                     self.seek(t, force: true)
                 }
             }
@@ -1402,19 +1403,17 @@ struct MEngineView: NSViewRepresentable {
         }
 
         func redraw() {
-            guard player.rate == 0, !starting, m?.isPlaying != true || m?.playerURL != MEngine.liveURL,
+            guard player.rate == 0, !starting,
                   let it = player.currentItem, let vc = it.videoComposition?.mutableCopy() as? AVMutableVideoComposition else { return }
             it.videoComposition = vc
             repaint()
         }
         var pendingRedraw = false
         /// Перерисовать кадр под маркером на паузе после правки картинки (яркость, кеинг, шторка «до и после» и всё прочее):
-        /// переход на то же время плеер пропускает и кадр не пересчитывает — поэтому на кадр вперёд и обратно (nudge).
-        /// Идёт переход — перерисовка после него (pendingRedraw), частые правки ползунком сливаются в одну
+        /// новая сборка кадра у элемента и переход на то же время
         func repaint() {
             guard player.rate == 0, let m = m else { return }
-            if seeking { pendingRedraw = true; return }
-            nudge(m.frameTime, fps: Double(max(1, m.project.fps)))
+            seek(m.frameTime, force: true)
         }
 
         /// Время плеера → красный маркер (и повтор отрезка)

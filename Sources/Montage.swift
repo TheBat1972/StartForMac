@@ -2462,7 +2462,7 @@ final class MontageModel: ObservableObject {
             let was = MEngine.split != nil
             MEngine.split = splitCompare.map { CGFloat($0) }
             if (MEngine.split != nil) != was { engineRev &+= 1 }          // включили или выключили — новая раскладка (исходники запечённых клипов)
-            else if !isPlaying { engineRedraw?() }
+            else { engineRedraw?() }      // на паузе ли — решает сам плеер (признак isPlaying бывает «да» при стоящем плеере)
         }
     }
     var effectiveRate: Double { shuttle != 0 ? shuttle : playSpeed }
@@ -2556,7 +2556,7 @@ final class MontageModel: ObservableObject {
     @Published var previewImage: NSImage?
     @Published var playerURL: URL?
     @Published var previewBase: Double = 0
-    @Published var isPlaying = true
+    @Published var isPlaying = false      // при запуске просмотр стоит (было true — тогда до первого пуска кадр на паузе не перерисовывался после правок)
     @Published var restarting = false      // просмотр пересобирается после перемотки: на экране неподвижный кадр
     var buildingChunk = false
     @Published var waitingNext = false
