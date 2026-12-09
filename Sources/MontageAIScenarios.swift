@@ -16,15 +16,46 @@ extension MontageModel {
 
     // MARK: слайд-шоу уже в MontageAISlideshow.swift (вызывает aiRunScenario)
 
-    /// Случайные переходы: на стыки выбранных клипов (а без выбора — всех клипов стола) ставятся разные переходы из всего списка,
-    /// соседние не повторяются; при включённом прилипании клипы втягиваются друг на друга. Нейросеть не нужна; одна отмена
+    /// Расставить переходы: на стыки выбранных клипов (а без выбора — всех клипов стола) ставится выбранный переход или случайные
+    /// (разные из всего списка, соседние не повторяются) заданной длины; при включённом прилипании клипы втягиваются друг на друга.
+    /// Нейросеть не нужна; одна отмена
     func aiRandomTransitionsScenario() {
         guard busyText == nil else { return }
         let sel = selectedClips.filter { $0.kind == .video || $0.kind == .image }
         let list = (sel.count >= 2 ? sel : project.clips.filter { $0.kind == .video || $0.kind == .image }).sorted { ($0.track, $0.start) < ($1.track, $1.start) }
         guard list.count >= 2 else { message = T("Для переходов нужно хотя бы два клипа"); return }
+        let defs = UserDefaults.standard
+        let kinds = MTransition.groups.flatMap { $0.items }.filter { $0 != .mask && $0 != .none }
+        let savedKind = defs.string(forKey: "montagePlaceTransKind") ?? "random"
+        let savedDur = defs.object(forKey: "montagePlaceTransDur") as? Double ?? 0.6
+
+        let alert = NSAlert()
+        alert.messageText = T("Расставить переходы")
+        alert.informativeText = sel.count >= 2 ? T("Переходы встанут на стыки выбранных клипов.") : T("Переходы встанут на стыки всех клипов стола.")
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 330, height: 62))
+        let l1 = NSTextField(labelWithString: T("Переход"))
+        l1.frame = NSRect(x: 0, y: 36, width: 120, height: 20)
+        let pop = NSPopUpButton(frame: NSRect(x: 130, y: 32, width: 200, height: 26), pullsDown: false)
+        pop.addItem(withTitle: T("Случайный"))
+        pop.menu?.addItem(.separator())
+        for k in kinds { pop.addItem(withTitle: k.title); pop.lastItem?.representedObject = k.rawValue }
+        if let i = pop.itemArray.firstIndex(where: { ($0.representedObject as? String) == savedKind }) { pop.selectItem(at: i) } else { pop.selectItem(at: 0) }
+        let l2 = NSTextField(labelWithString: T("Длина перехода, с"))
+        l2.frame = NSRect(x: 0, y: 6, width: 220, height: 20)
+        let f2 = NSTextField(string: String(savedDur))
+        f2.frame = NSRect(x: 240, y: 3, width: 90, height: 24)
+        f2.alignment = .right
+        [l1, pop, l2, f2].forEach { box.addSubview($0) }
+        alert.accessoryView = box
+        alert.addButton(withTitle: T("Расставить"))
+        alert.addButton(withTitle: T("Отмена"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let kind = (pop.selectedItem?.representedObject as? String) ?? "random"
+        let dur = min(3, max(0.1, Double(f2.stringValue.replacingOccurrences(of: ",", with: ".")) ?? savedDur))
+        defs.set(kind, forKey: "montagePlaceTransKind"); defs.set(dur, forKey: "montagePlaceTransDur")
+
         AISel.ids = list.map { $0.id }
-        aiRunScenario(T("Случайные переходы"), ops: [AIOp(kind: "transition", clip: nil, data: ["op": "transition", "type": "random", "wide": true, "clip": "all"])])
+        aiRunScenario(T("Расставить переходы"), ops: [AIOp(kind: "transition", clip: nil, data: ["op": "transition", "type": kind, "wide": true, "dur": dur, "clip": "all"])])
     }
 
     // MARK: вертикальное видео

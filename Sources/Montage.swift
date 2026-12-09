@@ -2626,10 +2626,14 @@ final class MontageModel: ObservableObject {
 
     /// Кнопка мыши зажата (перетаскивание, маркер, ползунок): просмотр наведением (кадр под мышью и тонкая оранжевая линия) отключён, кадр — из-под маркера;
     /// при отпускании наведение включается обратно
-    @Published var mouseHeld = false {
+    var mouseHeld = false {      // не @Published: щелчок мышью не должен перерисовывать всё окно (иначе в открытом окне сообщения не нажимается «OK»)
         didSet {
             if mouseHeld, !oldValue { endSkim(); NotificationCenter.default.post(name: .montageMouseHeld, object: nil); requestFrame(delay: 0) }
-            if !mouseHeld, oldValue { requestFrame(delay: 0) }       // отпустили — кадр снова по краю обрезки, если он тянется
+            if !mouseHeld, oldValue {
+                // отложенная на время зажатой кнопки сборка просмотра — сразу (если перетаскивание уже закончилось; иначе её сделает endDrag)
+                if dragBase == nil, !gestureHold, dragEngineDirty { dragEngineDirty = false; updateEngine() }
+                requestFrame(delay: 0)
+            }
         }
     }
     private var heldTimer: Timer?
@@ -2736,7 +2740,11 @@ final class MontageModel: ObservableObject {
         if previewKey(old) == previewKey(project) { return }
         // перетаскивание и обрезка клипа: сборка плеера — не чаще 4 раз в секунду (раньше — на каждом движении мыши, до 60 раз в секунду),
         // окончательная — когда кнопку отпустили (endDrag). Кадр на краю всё это время показывает плеер
-        if dragBase != nil || gestureHold, engineActive { dragEngineUpdate(); return }
+        if dragBase != nil || gestureHold, engineActive {
+            // кнопка мыши зажата — просмотр не пересобирается (иначе окно моргает): стоит кадр под маркером, сборка — при отпускании
+            if mouseHeld { dragEngineDirty = true; return }
+            dragEngineUpdate(); return
+        }
         updateEngine()
         if engineActive { return }          // новый движок пересчитает кадр сам, ничего не собирая
         // Собранный просмотр больше не соответствует монтажу — убираем его, кадр обновится сам
@@ -5808,13 +5816,19 @@ final class MontageModel: ObservableObject {
             let s0 = c.start + delta
             let ptr = s0 + min(max(0, dragGrab), c.duration)       // время под указателем
             let onT = p.clips.filter { !moving.contains($0.id) && $0.track == tr2 }
+            // группа (выделенные и связанные) встаёт одним куском: место вставки — для её левого края на этой дорожке, а не для начала схваченного клипа
+            let gOn = sameKind.filter { $0.track == c.track }
+            let gFirst = gOn.min(by: { $0.start < $1.start }) ?? c
+            let gLo = gFirst.start + delta
+            let gHi = (gOn.map { $0.end }.max() ?? c.end) + delta
             var hit: Double? = nil
             for r in onT {
                 // слева от r: все клипы дорожки до него; промежуток между ними и r мал для клипа — всё равно, что стык
                 let lefts = onT.filter { $0.id != r.id && $0.start < r.start - 0.001 && $0.end < r.end - 0.001 }
                 let le = lefts.map({ $0.end }).max() ?? 0
                 if lefts.isEmpty && onT.contains(where: { $0.id != r.id && $0.start < r.start }) { continue }
-                if ptr >= min(r.start, le) - tol && ptr <= max(r.start, le) + tol { hit = max(le, min(ptr, r.start)); break }
+                // указатель в промежутке (или у стыка) — левый край группы остаётся, где есть, но не левее конца левых клипов и не правее начала r
+                if ptr >= min(r.start, le) - tol && ptr <= max(r.start, le) + tol { hit = max(le, min(gLo, r.start)); break }
             }
             // начало внутри клипа той дорожки — клип встаёт к ближайшему его краю (перед ним или после), как при вставке файла из библиотеки
             if hit == nil, let h = onT.first(where: { $0.start < ptr - 0.001 && $0.end > ptr + 0.001 }) {
@@ -5823,13 +5837,13 @@ final class MontageModel: ObservableObject {
             // указатель вне клипов той дорожки, но тело клипа на них заезжает (край дорожки справа от последнего клипа, пустой промежуток) —
             // встаёт у ближайшего к указателю края этих клипов: справа от них — после них, слева — перед ними
             if hit == nil {
-                let ov = onT.filter { $0.start < s0 + c.duration - 0.001 && $0.end > s0 + 0.001 }
+                let ov = onT.filter { $0.start < gHi - 0.001 && $0.end > gLo + 0.001 }
                 if let mx = ov.map({ $0.end }).max(), ptr >= mx - 0.001 { hit = mx }
                 else if let mn = ov.map({ $0.start }).min(), ptr <= mn + 0.001 { hit = mn }
             }
             if let pt = hit {
                 // связанные едут синхронно; вставка — только если им не мешает ничего на закрытых (нераздвигаемых) дорожках
-                let nd = delta + pt - s0
+                let nd = delta + pt - gLo
                 let sk = Set(sameKind.map { $0.id })
                 let blocked = p.clips.contains { m in
                     guard moving.contains(m.id) else { return false }
@@ -5842,9 +5856,9 @@ final class MontageModel: ObservableObject {
                     delta = nd; cutInsert = true
                     for q in onT where q.start < pt - 0.001 && q.end > pt + 0.001 { cutBehind[q.id] = pt }
                     // с прилипанием клип с переходом, вставший вплотную к концу левого соседа, заезжает на него на длину перехода
-                    if snap, c.isVisual, c.kind != .title, c.transition != .none,
+                    if snap, gFirst.isVisual, gFirst.kind != .title, gFirst.transition != .none,
                        let l = onT.filter({ $0.isVisual && abs($0.end - pt) < 0.05 }).max(by: { $0.end < $1.end }) {
-                        let k = min(3.0, c.transitionDur ?? 0.6, l.duration - 0.1, c.duration / 2)
+                        let k = min(3.0, gFirst.transitionDur ?? 0.6, l.duration - 0.1, gFirst.duration / 2)
                         if k >= 0.1 { delta -= k }
                     }
                 }

@@ -463,6 +463,8 @@ extension MontageModel {
             let names: [String: String] = ["assemble": T("сборка"), "transition": T("переход"), "kenburns": T("Кен Бёрнс"), "music": T("музыка"), "fadelast": T("затемнение"), "photos": T("фото к ролику"), "hide": T("размытие"),
                                            "collage": T("коллаж"), "matchlook": T("выравнивание"), "reframe": T("кадр"), "smartfit": T("вписывание по объекту"), "cutmarks": T("резка по закладкам"), "beatcut": T("склейки под ритм"), "duck": T("дакинг"), "run": T("функция")]
             let what = st.skippedKinds.map { names[$0] ?? $0 }.joined(separator: ", ")
+            // всё выполнено — результат и так виден на столе, окно об успехе не нужно; окно — только если что-то пропущено или не получилось (с причиной)
+            if st.skipped == 0, st.done > 0, AISel.reason == nil { return }
             message = st.skipped == 0 ? String(format: T("Выполнено действий: %d"), st.done) + (AISel.reason.map { " (" + $0 + ")" } ?? "")
                                       : String(format: T("Выполнено действий: %d, пропущено: %d"), st.done, st.skipped) + " (" + what + ")" + (AISel.reason.map { ": " + $0 } ?? "")
             AISel.reason = nil
