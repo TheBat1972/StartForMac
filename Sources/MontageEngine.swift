@@ -46,7 +46,10 @@ enum MEngine {
     /// Откуда читать клип: готовая лёгкая копия, иначе сам файл, если система его читает; nil — читать нечем
     static func source(_ path: String, video: Bool) -> String? {
         if video, MProxy.enabled, let p = MProxy.lookup(path) { return p }
-        return playable(path, video: video) ? path : nil
+        if playable(path, video: video) { return path }
+        // система файл не читает: копия делается, даже если лёгкие копии выключены (см. unsupported) — берём её
+        if video, let p = MProxy.lookup(path) { return p }
+        return nil
     }
 
     // MARK: что движок пока не умеет
@@ -70,23 +73,13 @@ enum MEngine {
             case .audio:
                 break
             }
-            // обработка звука готовится в фоне (MEnginePrep), дакинг считает сам движок (MEngineDuck)
-            if c.hasOwnSound, gain(c) > 1.001 { return r("громкость больше 100 %") }
-            if c.kind == .image {
-                if MEngineImages.get(c.path, side: 1920) == nil { return r("картинка не читается системой") }
-                continue
-            }
-            guard FileManager.default.fileExists(atPath: c.path) else { return r("файл не найден") }
-            let needVideo = c.kind == .video
-            let needAudio = c.hasOwnSound
-            let vOK = !needVideo || source(c.path, video: true) != nil
-            let aOK = !needAudio || source(c.path, video: false) != nil || (needVideo && MProxy.enabled && MProxy.lookup(c.path) != nil)
-            if !vOK || !aOK {
-                if needVideo && MProxy.enabled {
-                    MProxy.ensure(c.path, duration: c.srcDuration > 0 ? c.srcDuration : nil)
-                    return r("делается лёгкая копия (система не читает этот формат)")
-                }
-                return r("формат файла не читается системой")
+            // Новый движок ни от чего не отказывается (старый просмотр через ffmpeg для работы не годится): громкость выше 100 % и
+            // любая обработка звука — в готовом звуке (MEnginePrep.audio), картинка, которую система не читает, — PNG через ffmpeg
+            // (MEngineImages), видео, которое система не читает, — лёгкая копия (даже если копии выключены), звук из него — через ffmpeg.
+            // Пока это готовится, клип не виден или не слышен; файла нет — клип пропускается
+            guard c.kind == .video, FileManager.default.fileExists(atPath: c.path) else { continue }
+            if !playable(c.path, video: true), MProxy.lookup(c.path) == nil {
+                MProxy.ensure(c.path, duration: c.srcDuration > 0 ? c.srcDuration : nil, force: true)
             }
         }
         return nil
@@ -128,6 +121,7 @@ enum MEngine {
         let video: AVMutableVideoComposition
         let mix: AVMutableAudioMix
         let structure: String          // раскладка клипов по дорожкам: если она та же, плеер не меняет элемент, а только картинку и звук
+        var mixSig = ""                // громкость, затухания, mute/solo и дакинг всех клипов: если поменялись — звук перенабирается
         var tapSig = ""                // эквалайзер и панорама на лету: если поменялись — звук перенабирается
     }
 
@@ -301,12 +295,13 @@ enum MEngine {
         var aEnds: [Double] = []
         var params: [AVMutableAudioMixInputParameters] = []
         let duck = MEngineDuck.envelope(p, total: total)
+        var mixSig = "d\(duck?.count ?? -1):\(p.duckOn == true):\(p.duckDepth ?? 0):\(p.duckAttack ?? 0):\(p.duckRelease ?? 0):\(p.duckTracks ?? [])"
         var tapSegs: [[MTapSeg]] = []
         for c in p.clips.filter({ $0.hasOwnSound && $0.off != true }).sorted(by: { ($0.start, $0.track) < ($1.start, $1.track) }) {
             var src = c.kind == .video ? (source(c.path, video: true) ?? source(c.path, video: false)) : source(c.path, video: false)
             // обработанный звук (уже со скоростью и разворотом); пока готовится — звук клипа как есть
             var prepA = false
-            if MEnginePrep.needsAudio(c), let pa = MEnginePrep.audio(c) { src = pa; prepA = true }
+            if MEnginePrep.needsAudio(c) || src == nil, FileManager.default.fileExists(atPath: c.path), let pa = MEnginePrep.audio(c) { src = pa; prepA = true }
             guard let s = src, let st = asset(s).tracks(withMediaType: .audio).first else { continue }
             var slot = aEnds.firstIndex { $0 <= c.start + 0.0001 }
             if slot == nil, let nt = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
@@ -324,7 +319,8 @@ enum MEngine {
             // громкость и затухания
             let tn = MTracks.name(c.track)
             let silent = soloSet.isEmpty ? muteSet.contains(tn) : !soloSet.contains(tn)
-            let vol = Float(silent ? 0 : min(1, max(0, gain(c))))
+            let fg = prepA ? MEnginePrep.fileGain(c) : 1          // часть громкости выше 100 % уже в готовом звуке
+            let vol = Float(silent ? 0 : min(1, max(0, gain(c) / fg)))
             let d = CMTimeGetSeconds(dur)
             let fi = min(c.fadeIn, d), fo = min(c.fadeOut, max(0, d - fi))
             let pr = params[i]
@@ -339,10 +335,12 @@ enum MEngine {
             }
             // дакинг: звук не с дорожки диктора притухает, пока диктор говорит
             let duckEnv = (duck != nil && !MEngineDuck.isVoice(c, p) && !silent) ? duck : nil
+            mixSig += "|\(i):\(c.id):\(vol):\(fi):\(fo):\(tinD):\(toutAt):\(toutD):\(duckEnv != nil)"
+            if c.animVol { mixSig += ":" + (c.keys ?? []).map { "\($0.t)/\($0.vol ?? -1)" }.joined(separator: ",") }
             if c.animVol || tinD > 0.01 || toutAt >= 0 || duckEnv != nil {
                 // громкость по ключам вместе с затуханиями: ломаная с шагом 0,05 с
                 let ks = c.keys ?? []
-                let g = silent ? 0 : gainFactor(c)
+                let g = silent ? 0 : gainFactor(c) / fg
                 func env(_ x: Double) -> Float {
                     var v = (c.animVol && !ks.isEmpty ? mkInterp(ks, x, ease: true) { $0.vol ?? c.volume } : c.volume) * g
                     if fi > 0.01, x < fi { v *= x / fi }
@@ -380,9 +378,22 @@ enum MEngine {
             meterLayout.append(segs.map { ($0.s, $0.e, $0.track) })
             let dsp = segs.contains { $0.needsTap }
             if dsp { tapSig += "|\(i):" + segs.map { $0.sig }.joined(separator: ",") }
-            if dsp || meters { params[i].audioTapProcessor = MEngineTap.make(slot: i, segs: segs, meter: meters) }
+            // обработчик звука на лету — только для индикаторов (просмотр их не включает): с ним плеер мог не стартовать.
+            // Эквалайзер, панорама и усиление — в готовом файле (MEnginePrep.audio); пока файл готовится, клип звучит без них
+            _ = dsp
+            if meters { params[i].audioTapProcessor = MEngineTap.make(slot: i, segs: segs, meter: meters) }
         }
         if meters { MEngineMeter.setLayout(meterLayout) }
+        // сборка не длиннее монтажа: если какая-то дорожка (звук или картинка файла) ушла за конец последнего клипа, хвост отрезается —
+        // иначе плеер мог встать за концом монтажа и «играть» оттуда, стоя на месте. Сколько отрезано — в журнал просмотра
+        let endT = ct(total)
+        if comp.duration > endT {
+            let extra = (comp.duration - endT).seconds
+            comp.removeTimeRange(CMTimeRange(start: endT, end: comp.duration))
+            let df = DateFormatter(); df.dateFormat = "HH:mm:ss"
+            let line = df.string(from: Date()) + " — " + String(format: "Сборка длиннее монтажа на %.2f с: хвост отрезан", extra)
+            DispatchQueue.main.async { MontageModel.buildLog.append(line) }
+        }
         let mix = AVMutableAudioMix()
         mix.inputParameters = params
 
@@ -399,7 +410,7 @@ enum MEngine {
         // готовый кадр движок сам помечает как обычное видео BT.709 (render)
         vc.instructions = [MEngineInstruction(range: CMTimeRange(start: .zero, duration: comp.duration), scene: scene,
                                               tracks: vTracks.map { NSNumber(value: $0.trackID) })]
-        return Build(comp: comp, video: vc, mix: mix, structure: structure, tapSig: tapSig)
+        return Build(comp: comp, video: vc, mix: mix, structure: structure, mixSig: mixSig, tapSig: tapSig)
     }
 
     /// Крошечный чёрный ролик-основа (делается один раз)
@@ -782,11 +793,15 @@ enum MEngineImages {
         let key = "\(path)|\(Int(side))"
         lock.lock(); defer { lock.unlock() }
         if let c = cache[key] { return c }
-        guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) else { return nil }
         let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                      kCGImageSourceThumbnailMaxPixelSize: Int(side * 1.5),
                                      kCGImageSourceCreateThumbnailWithTransform: true]
-        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        func thumb(_ p: String) -> CGImage? {
+            guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: p) as CFURL, nil) else { return nil }
+            return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+        }
+        // система картинку не читает — та же картинка в PNG через ffmpeg (готовится в фоне; пока её нет, клип не виден)
+        guard let cg = thumb(path) ?? (FileManager.default.fileExists(atPath: path) ? MEnginePrep.image(path).flatMap { thumb($0) } : nil) else { return nil }
         if cache.count > 60 { cache.removeAll() }
         let im = CIImage(cgImage: cg)
         cache[key] = im
@@ -832,7 +847,10 @@ extension MontageModel {
                 let keep = playhead
                 startEngine(play: true)
                 if dir < 0 { playhead = keep }          // назад — с того же места, даже из самого конца
-            } else { isPlaying = true }
+            } else {
+                if dir > 0 && playhead >= total - 0.05 { playhead = 0 }      // вперёд с самого конца — с начала
+                isPlaying = true
+            }
         }
     }
     func shuttleStop() { shuttle = 0; isPlaying = false }
@@ -921,18 +939,23 @@ struct MEngineView: NSViewRepresentable {
         var token: Any?
         var endObs: NSObjectProtocol?
         var tapSig = ""
+        var mixSig = ""
         var statusObs: NSKeyValueObservation?
 
         func reload() {
             guard let m = m else { return }
             rev = m.engineRev
-            guard let b = MEngine.build(m.viewProject, meters: true) else {
+            // без обработчиков звука ради индикаторов (как в полноэкранном просмотре): с ними звуковой поток при пуске часто не стартовал,
+            // часы элемента стояли на нуле — плеер «играл» на месте. Индикаторы уровня берут уровень по форме волны клипов.
+            // Обработчик остаётся только у клипов с эквалайзером, панорамой и усилением выше 100 %
+            guard let b = MEngine.build(m.viewProject, meters: false) else {
                 player.replaceCurrentItem(with: nil); structure = ""; return
             }
             if b.structure == structure, let it = player.currentItem {
                 // раскладка та же: меняются только картинка и звук, без нового элемента и без паузы
-                let mixChanged = !MEngine.sameMix(it.audioMix, b.mix) || b.tapSig != tapSig
+                let mixChanged = b.mixSig != mixSig || b.tapSig != tapSig
                 tapSig = b.tapSig
+                mixSig = b.mixSig
                 // раскладка та же — новое описание кадра подставляется в прежнюю инструкцию: новая сборка у плеера давала
                 // светлый, бледный первый кадр HDR (шторка, правка цвета на паузе), а с прежней инструкцией кадр просто перерисовывается
                 if let old = it.videoComposition, old.instructions.count == 1, b.video.instructions.count == 1,
@@ -943,11 +966,12 @@ struct MEngineView: NSViewRepresentable {
                     oi.scene = ni.scene
                     // во время проигрывания новое описание кадра подхватывается со следующего кадра само;
                     // новая сборка у идущего плеера сбрасывала его на шаг назад — маркер дёргался
-                    if player.rate == 0 { it.videoComposition = vc }
+                    if player.rate == 0 && !starting && m.isPlaying != true { it.videoComposition = vc }
                 } else {
                     it.videoComposition = b.video
                 }
                 it.audioMix = b.mix
+                if starting { return }                       // идёт пуск: кадр и место выставит он сам
                 if player.rate == 0 { seek(m.frameTime, force: true) }
                 else if mixChanged {
                     // звук плеер набирает впрок: без перехода на то же место новая громкость (mute, solo, ползунок) слышна только через секунду-две
@@ -958,6 +982,7 @@ struct MEngineView: NSViewRepresentable {
             }
             structure = b.structure
             tapSig = b.tapSig
+            mixSig = b.mixSig
             let it = AVPlayerItem(asset: b.comp)
             liveOut = Self.makeOut()           // свой выход у каждого элемента: живые скопы берут кадр отсюда, без перемотки
             it.add(liveOut)
@@ -968,6 +993,7 @@ struct MEngineView: NSViewRepresentable {
             if let o = endObs { NotificationCenter.default.removeObserver(o) }
             endObs = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: it, queue: .main) { [weak self] _ in
                 guard let m = self?.m else { return }
+                Self.trace(String(format: "Элемент доигран до конца (плеер на %.2f, маркер %.2f)", self?.player.currentTime().seconds ?? -1, m.playhead))
                 m.isPlaying = false
                 m.shuttle = 0
             }
@@ -996,6 +1022,55 @@ struct MEngineView: NSViewRepresentable {
                 DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak self, weak it] in
                     guard let self = self, let it = it, self.player.currentItem === it, self.player.rate == 0, !self.seeking, let m = self.m else { return }
                     self.nudge(m.frameTime, fps: Double(max(1, m.project.fps)))
+                }
+            }
+        }
+
+        static func trace(_ text: String) {
+            let df = DateFormatter(); df.dateFormat = "HH:mm:ss.SSS"
+            MontageModel.buildLog.append(df.string(from: Date()) + " — " + text)
+            if MontageModel.buildLog.count > 200 { MontageModel.buildLog.removeFirst(MontageModel.buildLog.count - 200) }
+        }
+
+        /// Пуск с времени t: отменить начатые переходы, встать на t (внутри элемента), после этого поставить скорость.
+        /// Пуск идёт один: пока переход к месту пуска не закончился, повторные вызовы (окно перерисовывается при любой смене модели —
+        /// миниатюры и волна нового клипа, фоновая подготовка, индикаторы) ничего не делают. Раньше каждый вызов отменял начатый переход
+        /// и начинал новый; переход в только что добавленный клип долгий (файл открывается и декодируется впервые), перерисовки шли чаще —
+        /// и пуск не наступал никогда, пока клип не удаляли
+        var starting = false
+        func startAt(_ t0: Double, rate: Float) {
+            if starting { return }
+            starting = true
+            let t = clampT(t0)
+            player.currentItem?.cancelPendingSeeks()
+            pendingSeek = nil
+            seeking = true
+            lastTarget = t
+            lastPublished = t
+            let dur = player.currentItem?.duration.seconds ?? -1
+            Self.trace(String(format: "Пуск с %.2f (маркер %.2f, элемент %.2f с, статус %d)", t, t0, dur, player.currentItem?.status.rawValue ?? -1))
+            player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] done in
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    self.seeking = false
+                    self.starting = false
+                    self.lastPublished = t
+                    Self.trace("Переход к месту пуска " + (done ? "завершён" : "прерван") + ", играть=\(self.m?.isPlaying == true), скорость плеера=\(self.player.rate)")
+                    guard let m = self.m, m.playerURL == MEngine.liveURL, m.isPlaying else {
+                        // за время перехода нажали паузу: кадр — туда, куда просили на паузе
+                        if let p = self.pendingSeek { self.pendingSeek = nil; self.seek(p) }
+                        return
+                    }
+                    self.pendingSeek = nil
+                    let want = Float(m.effectiveRate) != 0 ? Float(m.effectiveRate) : rate
+                    if !done {
+                        // переход прервали (новый элемент, новая сборка кадра): место не гарантировано — ещё раз туда же, без ожидания
+                        let cur = self.player.currentTime().seconds
+                        if !cur.isFinite || abs(cur - t) > 0.1 {
+                            self.player.seek(to: CMTime(seconds: self.clampT(t), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                        }
+                    }
+                    if self.player.rate == 0 { self.player.rate = want }
                 }
             }
         }
@@ -1040,7 +1115,17 @@ struct MEngineView: NSViewRepresentable {
             }
         }
 
-        func seek(_ t: Double, force: Bool = false) {
+        /// Время внутри элемента: за его концом плеер стоит «в конце» и пуск со скоростью 1 ничего не играет
+        func clampT(_ t: Double) -> Double {
+            let d = player.currentItem?.duration.seconds ?? .nan
+            let tot = m?.total ?? .infinity
+            var lim = d.isFinite && d > 0 ? d : tot
+            if tot.isFinite { lim = min(lim, tot) }
+            return max(0, lim.isFinite ? min(t, lim - 0.05) : t)
+        }
+
+        func seek(_ t0: Double, force: Bool = false) {
+            let t = clampT(t0)
             lastTarget = t
             if seeking { pendingSeek = t; return }
             seeking = true
@@ -1093,7 +1178,7 @@ struct MEngineView: NSViewRepresentable {
                 var t = m.playhead - self.revSpeed * dt
                 if let (a, b) = m.loopRange, t < a { t = b - 0.04 }
                 if t <= 0 { t = 0; m.isPlaying = false; m.shuttle = 0 }
-                m.playhead = t
+                m.setPlayheadQuietly(t)
                 self.lastPublished = t
                 self.seek(t)
             }
@@ -1116,13 +1201,33 @@ struct MEngineView: NSViewRepresentable {
         }
 
         func redraw() {
-            guard player.rate == 0, let it = player.currentItem, let vc = it.videoComposition?.mutableCopy() as? AVMutableVideoComposition else { return }
+            guard player.rate == 0, !starting, m?.isPlaying != true || m?.playerURL != MEngine.liveURL,
+                  let it = player.currentItem, let vc = it.videoComposition?.mutableCopy() as? AVMutableVideoComposition else { return }
             it.videoComposition = vc
             if player.rate == 0, let m = m { seek(m.frameTime, force: true) }
         }
         var pendingRedraw = false
 
+        /// Время плеера → красный маркер (и повтор отрезка)
+        func addTimeObserver() {
+            token = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.1, preferredTimescale: 600), queue: .main) { [weak self] time in
+                guard let co = self, let m = co.m, !co.seeking, co.player.rate != 0 else { return }
+                let pos = time.seconds
+                guard pos.isFinite else { return }
+                // повтор отрезка между метками: дошли до края — обратно к другому краю, проигрывание не останавливается
+                if let (a, b) = m.loopRange {
+                    if co.player.rate > 0, pos >= b - 0.05 { m.playhead = a; co.loopJump(a); return }
+                    if co.player.rate < 0, pos <= a + 0.05 { m.playhead = b - 0.04; co.loopJump(b - 0.04); return }
+                }
+                if co.player.rate < 0, pos <= 0.02 { m.isPlaying = false; m.shuttle = 0 }       // назад до самого начала
+                co.lastPublished = pos
+                co.lastTarget = pos
+                m.setPlayheadQuietly(pos)          // без пересчёта интерфейса: живое берёт время у плеера само (MLive)
+            }
+        }
+
         func stop() {
+            starting = false
             stopRevEmu()
             if let t = token { player.removeTimeObserver(t) }
             token = nil
@@ -1155,20 +1260,7 @@ struct MEngineView: NSViewRepresentable {
             guard let co = co else { done(nil); return }
             co.grab(t, done: done)
         }
-        co.token = co.player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.1, preferredTimescale: 600), queue: .main) { [weak co] time in
-            guard let co = co, let m = co.m, !co.seeking, co.player.rate != 0 else { return }
-            let pos = time.seconds
-            guard pos.isFinite else { return }
-            // повтор отрезка между метками: дошли до края — обратно к другому краю, проигрывание не останавливается
-            if let (a, b) = m.loopRange {
-                if co.player.rate > 0, pos >= b - 0.05 { m.playhead = a; co.loopJump(a); return }
-                if co.player.rate < 0, pos <= a + 0.05 { m.playhead = b - 0.04; co.loopJump(b - 0.04); return }
-            }
-            if co.player.rate < 0, pos <= 0.02 { m.isPlaying = false; m.shuttle = 0 }       // назад до самого начала
-            co.lastPublished = pos
-            co.lastTarget = pos
-            m.playhead = pos
-        }
+        co.addTimeObserver()
         co.reload()
         return v
     }
@@ -1189,11 +1281,11 @@ struct MEngineView: NSViewRepresentable {
                 if co.jumping {
                     // идёт переход повтора: скорость вернётся сама, когда плеер встанет на начало отрезка
                 } else if co.player.rate == 0 {
-                    // плеер мог стоять на кадре под мышью (просмотр наведением) — пуск от красного маркера
-                    let cur = co.player.currentTime().seconds
-                    if !co.seeking, cur.isFinite, abs(cur - playhead) > 0.02 { co.seek(playhead) }
-                    co.lastPublished = playhead
-                    co.player.rate = want
+                    // Пуск. Плеер мог стоять на кадре под мышью (просмотр наведением) — в том числе правее конца монтажа, если мышь была за
+                    // последним клипом, — и как раз в этот момент выполнять переход за мышью. Раньше при идущем переходе переход на маркер
+                    // пропускался, скорость ставилась сразу, и плеер «играл» с конца элемента — стоял намертво. Теперь начатые переходы
+                    // отменяются, плеер встаёт на маркер (внутри элемента) и только после этого трогается
+                    co.startAt(playhead, rate: want)
                 } else if co.player.rate != want {
                     co.player.rate = want
                 } else if let lp = co.lastPublished, abs(playhead - lp) > 0.35, !co.seeking {
@@ -1211,7 +1303,7 @@ struct MEngineView: NSViewRepresentable {
                     co.lastTarget = pos
                     DispatchQueue.main.async { [weak m] in m?.playhead = pos }
                 }
-            } else if abs(m.frameTime - co.lastTarget) > 0.0005 {
+            } else if abs(co.clampT(m.frameTime) - co.lastTarget) > 0.0005 {
                 co.seek(m.frameTime)             // пауза: кадр под маркером (или под мышью, или на краю обрезки) — сразу, без сборки
             }
         }

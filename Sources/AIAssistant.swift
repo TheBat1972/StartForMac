@@ -234,7 +234,11 @@ enum AIClient {
                 let choices = obj?["choices"] as? [[String: Any]]
                 let message = (native ? obj?["message"] : choices?.first?["message"]) as? [String: Any]
                 let content = message?["content"] as? String
-                if json, attempt < 1, content.flatMap({ AIClient.parseJSON($0) }) == nil {
+                if json, content.flatMap({ AIClient.parseJSON($0) }) == nil {
+                    // что именно пришло — в журнал: по нему видно, чем ответ не читается (журнал: ~/Library/Logs/Montage-AI.log)
+                    AIClient.log("ответ не читается (попытка \(attempt + 1), конец: \(((native ? obj?["done_reason"] : choices?.first?["finish_reason"]) as? String) ?? "—")): \((content ?? "—").prefix(1500))")
+                }
+                if json, attempt < 2, content.flatMap({ AIClient.parseJSON($0) }) == nil {
                     let cut = ((native ? obj?["done_reason"] : choices?.first?["finish_reason"]) as? String) == "length"
                     run(attempt: attempt + 1, maxTok: cut && !AIClient.isLocal ? min(maxTok * 2, 8192) : maxTok)
                     return
@@ -268,8 +272,52 @@ enum AIClient {
     static func parseJSON(_ s: String) -> [String: Any]? {
         var t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         if let a = t.firstIndex(of: "{"), let b = t.lastIndex(of: "}"), a < b { t = String(t[a...b]) }
-        guard let d = t.data(using: .utf8) else { return nil }
+        if let d = t.data(using: .utf8), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] { return o }
+        // DeepSeek и похожие модели часто отдают «почти JSON»: перевод строки прямо внутри текста, запятая перед закрывающей скобкой,
+        // «умные» кавычки вокруг ключей — всё это чинится, смысл ответа не меняется
+        guard let d = repairJSON(t).data(using: .utf8) else { return nil }
         return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+    }
+
+    /// Чинит безобидные огрехи JSON: управляющие символы внутри строк, лишние запятые перед } и ], комментарии вида // в конце строки
+    static func repairJSON(_ t: String) -> String {
+        var out = ""
+        out.reserveCapacity(t.count)
+        var inStr = false, esc = false
+        let chars = Array(t)
+        var i = 0
+        while i < chars.count {
+            let c = chars[i]
+            if inStr {
+                if esc { out.append(c); esc = false }
+                else if c == "\\" { out.append(c); esc = true }
+                else if c == "\"" { out.append(c); inStr = false }
+                else if c == "\n" { out += "\\n" }
+                else if c == "\r" { out += "\\r" }
+                else if c == "\t" { out += "\\t" }
+                else if let v = c.unicodeScalars.first?.value, v < 0x20 { out += " " }
+                else { out.append(c) }
+            } else {
+                if c == "\"" { inStr = true; out.append(c) }
+                else if c == "}" || c == "]" {
+                    // запятая перед закрывающей скобкой — убрать
+                    var k = out.endIndex
+                    while k > out.startIndex {
+                        let pk = out.index(before: k)
+                        if out[pk].isWhitespace { k = pk } else { break }
+                    }
+                    if k > out.startIndex, out[out.index(before: k)] == "," { out.remove(at: out.index(before: k)) }
+                    out.append(c)
+                }
+                else if c == "/", i + 1 < chars.count, chars[i + 1] == "/" {
+                    while i < chars.count, chars[i] != "\n" { i += 1 }
+                    continue
+                }
+                else { out.append(c) }
+            }
+            i += 1
+        }
+        return out
     }
 
     static func jsonString(_ obj: Any) -> String {

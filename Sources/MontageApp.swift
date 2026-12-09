@@ -246,6 +246,7 @@ struct MontageSettingsView: View {
     @State private var showComponents = false
     @State private var hdrBright = MEngineHDR.bright
     @State private var hdrSat = MEngineHDR.sat
+    @State private var zoomSens = MontageModel.zoomSens
 
     /// Сколько места занимает папка (со всем, что внутри)
     private static func folderBytes(_ u: URL) -> Int64 {
@@ -359,6 +360,24 @@ struct MontageSettingsView: View {
                     UserDefaults.standard.set(0, forKey: MEngineHDR.brightKey); UserDefaults.standard.set(0, forKey: MEngineHDR.satKey)
                     MEngineHDR.tuneChanged()
                 }.controlSize(.small).disabled(hdrBright == 0 && hdrSat == 0)
+            }
+            Spacer().frame(height: 8)
+            Text(T("Масштаб стола")).font(.headline)
+            HStack {
+                Text(T("Чувствительность")).font(.callout).frame(width: 120, alignment: .leading)
+                Slider(value: Binding(get: { zoomSens }, set: { v in
+                    zoomSens = (v * 20).rounded() / 20
+                    UserDefaults.standard.set(zoomSens, forKey: MontageModel.zoomSensKey)
+                }), in: 0.25...3)
+                Text(String(format: "%d %%", Int((zoomSens * 100).rounded()))).font(.callout).monospacedDigit().frame(width: 56, alignment: .trailing)
+            }
+            HStack {
+                Text(T("Как быстро меняется масштаб стола при щипке на трекпаде и при ⌃ + колесе мыши. 100 % — обычная скорость, меньше — плавнее, больше — быстрее. Кнопки и ползунок масштаба не меняются.")).font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button(T("Сбросить")) {
+                    zoomSens = 1
+                    UserDefaults.standard.set(1.0, forKey: MontageModel.zoomSensKey)
+                }.controlSize(.small).disabled(abs(zoomSens - 1) < 0.01)
             }
             Spacer().frame(height: 8)
             Text(T("Место на диске")).font(.headline)

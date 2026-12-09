@@ -22,6 +22,7 @@ enum MEnginePrep {
         let duration: Double
         var plan: (() -> MontageRender.Plan?)? = nil       // запекание эффектов: команда — сам вывод «Монтажа», строится уже в фоне
         var at = Date()                                     // когда пришёл запрос: готовится только то, что не менялось полсекунды
+        var kind = ""                                       // что готовится (звук, картинка, эффекты, файл картинки): новая правка отменяет только подготовку того же вида
     }
 
     private static let lock = NSLock()
@@ -30,7 +31,7 @@ enum MEnginePrep {
     private static var failed: Set<String> = []
     private static var working = false
     private static var doneCount: [String: Int] = [:]    // сколько раз за запуск готовились одни и те же настройки: защита от подготовки по кругу
-    private static var running: (key: String, clip: UUID, proc: ProcBox)?
+    private static var running: (key: String, clip: UUID, kind: String, proc: ProcBox)?
     private static var superseded: Set<String> = []     // подготовка, которую сменила новая правка того же клипа
     private static let worker = DispatchQueue(label: "montage.engine.prep", qos: .utility)
     /// Что-то ещё готовится или ждёт подготовки
@@ -61,8 +62,21 @@ enum MEnginePrep {
     /// Звуку клипа нужна подготовка: разворот, эквалайзер, голос, эффекты, панорама
     static func needsAudio(_ c: MClip) -> Bool {
         guard c.hasOwnSound else { return false }
-        // эквалайзер (и по ключам) и панорама считаются на лету в самом плеере — готовить файл нужно только для разворота, голоса и звуковых эффектов
-        return c.isRev || c.voice?.isActive == true || c.fx?.needsPrep == true
+        // всё, что меняет звук, готовится в файл: обработчик звука на лету (MTAudioProcessingTap) мешал плееру стартовать —
+        // часы элемента стояли, просмотр «играл» на месте; громкость до нуля при нём тоже не убиралась
+        return c.isRev || c.voice?.isActive == true || c.fx?.isActive == true || hasDSP(c) || fileGain(c) > 1
+    }
+
+    /// Громкость выше 100 % (ползунок или ключи): часть выше 100 % — в готовом файле, остальное — громкостью плеера (она не бывает больше 1)
+    static func fileGain(_ c: MClip) -> Double {
+        let mx = max(c.volume, (c.keys ?? []).compactMap { $0.vol }.max() ?? 0)
+        return mx > 1.001 ? min(8, mx) : 1
+    }
+
+    /// Эквалайзер (в том числе по ключам), панорама, усиление выше 100 %
+    static func hasDSP(_ c: MClip) -> Bool {
+        c.animEqL || c.animEqM || c.animEqH || abs(c.eqLow ?? 0) > 0.05 || abs(c.eqMid ?? 0) > 0.05 || abs(c.eqHigh ?? 0) > 0.05
+            || abs(c.pan ?? 0) > 0.01 || (c.gainDB ?? 0) > 0.05
     }
 
     // MARK: картинка
@@ -96,7 +110,9 @@ enum MEnginePrep {
         var what: [String] = []
         if c.isRev { what.append(T("разворот")) }
         if st > 0 { what.append(T("стабилизация")) }
-        enqueue(Job(key: key, title: Tf("Готовлю %@: %@", what.joined(separator: ", "), c.name), clip: c.id, args: hw, fallbackArgs: sw, out: out, duration: span))
+        var vj = Job(key: key, title: Tf("Готовлю %@: %@", what.joined(separator: ", "), c.name), clip: c.id, args: hw, fallbackArgs: sw, out: out, duration: span)
+        vj.kind = "video"
+        enqueue(vj)
         return nil
     }
 
@@ -104,9 +120,11 @@ enum MEnginePrep {
 
     /// Готовый звук клипа (как он звучит на столе: со скоростью, разворотом и обработкой, но без громкости и затуханий) или nil
     static func audio(_ c: MClip) -> String? {
-        // низкие, средние, высокие и панорама в файл не входят: их движок делает на лету, и правка не запускает подготовку заново
-        let key = hash(["audio2", version, c.path, n(c.inPoint), n(c.outPoint), n(c.speed), c.isRev ? "rev" : "",
-                        js(c.voice), c.fx?.needsPrep == true ? js(c.fx) : ""].joined(separator: "|"))
+        // в файл входит вся обработка звука клипа, кроме громкости, нормализации и затуханий (их движок делает сам на лету)
+        let eqKeys = (c.animEqL || c.animEqM || c.animEqH) ? (c.keys ?? []).sorted { $0.t < $1.t }.map { "\(n($0.t))/\($0.eqL ?? -99)/\($0.eqM ?? -99)/\($0.eqH ?? -99)" }.joined(separator: ";") : ""
+        let key = hash(["audio3", version, c.path, n(c.inPoint), n(c.outPoint), n(c.speed), c.isRev ? "rev" : "",
+                        js(c.voice), c.fx?.isActive == true ? js(c.fx) : "",
+                        n(c.eqLow ?? 0), n(c.eqMid ?? 0), n(c.eqHigh ?? 0), eqKeys, n(c.pan ?? 0), n(max(0, c.gainDB ?? 0)), n(fileGain(c))].joined(separator: "|"))
         let out = dir.appendingPathComponent(key + ".wav")
         if FileManager.default.fileExists(atPath: out.path) { return touch(out) }
         let span = max(0.05, c.outPoint - c.inPoint)
@@ -122,14 +140,63 @@ enum MEnginePrep {
                 af.append("acompressor=threshold=\(n(pow(10, [-18.0, -22.0, -26.0][i] / 20))):ratio=\([2.0, 3.0, 4.0][i]):attack=10:release=120:makeup=\([1.6, 2.2, 3.2][i])")
             }
         }
-        // звуковые эффекты — только если без подготовки не обойтись (иначе их эквалайзер считается на лету)
-        if let fx = c.fx, fx.needsPrep { af += fx.pre }
-        if let fx = c.fx, fx.needsPrep { af += fx.post }
+        // та же цепочка, что у вывода (MontageRender): эффекты, эквалайзер (по ключам — командами по времени клипа), ограничитель, панорама, усиление
+        if let fx = c.fx, fx.isActive { af += fx.pre }
+        do {
+            let ks = c.keys ?? []
+            var cmds: [String] = []
+            let cmdAt = af.count
+            if c.animEqL {
+                af.append("bass@el=g=0:f=120")
+                cmds.append(MontageRender.cmdScript(ks, off: 0, target: "bass@el", params: [("g", 1)], base: c.eqLow ?? 0) { $0.eqL })
+            } else if let g = c.eqLow, abs(g) > 0.05 { af.append("bass=g=\(n(g)):f=120") }
+            if c.animEqM {
+                af.append("equalizer@em=f=1200:t=q:w=0.7:g=0")
+                cmds.append(MontageRender.cmdScript(ks, off: 0, target: "equalizer@em", params: [("g", 1)], base: c.eqMid ?? 0) { $0.eqM })
+            } else if let g = c.eqMid, abs(g) > 0.05 { af.append("equalizer=f=1200:t=q:w=0.7:g=\(n(g))") }
+            if c.animEqH {
+                af.append("treble@eh=g=0:f=6000")
+                cmds.append(MontageRender.cmdScript(ks, off: 0, target: "treble@eh", params: [("g", 1)], base: c.eqHigh ?? 0) { $0.eqH })
+            } else if let g = c.eqHigh, abs(g) > 0.05 { af.append("treble=g=\(n(g)):f=6000") }
+            let script = cmds.filter { !$0.isEmpty }.joined(separator: ";")
+            if !script.isEmpty { af.insert("asendcmd=c='\(script)'", at: cmdAt) }
+        }
+        if fileGain(c) > 1 { af.append("volume=\(n(fileGain(c)))") }
+        if let fx = c.fx, fx.isActive { af += fx.post }
         af.append("aformat=sample_rates=48000:channel_layouts=stereo")
+        if let pn = c.pan, abs(pn) > 0.01 {
+            let p = min(1, max(-1, pn))
+            af.append("pan=stereo|c0=\(n(min(1, 1 - p)))*c0|c1=\(n(min(1, 1 + p)))*c1")
+        }
+        if let gb = c.gainDB, gb > 0.05 {
+            af.append("volume=\(n(min(12, gb)))dB")
+            af.append("alimiter=limit=0.891:attack=1:release=80:level=0")
+        }
         let tmp = dir.appendingPathComponent(key + ".part.wav")
         let args = ["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-ss", n(c.inPoint), "-t", n(span), "-i", c.path,
                     "-vn", "-af", af.joined(separator: ","), "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", tmp.path]
-        enqueue(Job(key: key, title: Tf("Готовлю звук: %@", c.name), clip: c.id, args: args, fallbackArgs: nil, out: out, duration: span / max(0.01, c.speed)))
+        var aj = Job(key: key, title: Tf("Готовлю звук: %@", c.name), clip: c.id, args: args, fallbackArgs: nil, out: out, duration: span / max(0.01, c.speed))
+        aj.kind = "audio"
+        enqueue(aj)
+        return nil
+    }
+
+    // MARK: картинка, которую система не читает
+
+    /// Та же картинка в PNG (ffmpeg читает больше форматов, чем система) или nil, пока готовится
+    static func image(_ path: String) -> String? {
+        let a = try? FileManager.default.attributesOfItem(atPath: path)
+        let mt = (a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let size = (a?[.size] as? NSNumber)?.int64Value ?? 0
+        let key = hash(["image", version, path, "\(Int(mt))", "\(size)"].joined(separator: "|"))
+        let out = dir.appendingPathComponent(key + ".png")
+        if FileManager.default.fileExists(atPath: out.path) { return touch(out) }
+        guard a != nil else { return nil }
+        let tmp = dir.appendingPathComponent(key + ".part.png")
+        let args = ["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-i", path, "-frames:v", "1", "-update", "1", tmp.path]
+        var j = Job(key: key, title: Tf("Готовлю картинку: %@", (path as NSString).lastPathComponent), clip: UUID(), args: args, fallbackArgs: nil, out: out, duration: 1)
+        j.kind = "image"
+        enqueue(j)
         return nil
     }
 
@@ -180,6 +247,7 @@ enum MEnginePrep {
         if FileManager.default.fileExists(atPath: out.path) { return (touch(out), CGFloat(origMax), cropBaked) }
         let len = sc.duration
         var j = Job(key: key, title: Tf("Готовлю эффекты: %@", c.name), clip: c.id, args: [], fallbackArgs: nil, out: out, duration: len)
+        j.kind = "bake"
         j.plan = {
             guard let t = ToolsManager.shared.tools else { return nil }
             if let mk = mask {
@@ -225,9 +293,9 @@ enum MEnginePrep {
             return
         }
         // новая правка того же клипа (ползунок ещё двигают): прежние запросы этого клипа больше не нужны, начатая подготовка останавливается
-        for o in queue where o.clip == j.clip { queuedKeys.remove(o.key) }
-        queue.removeAll { $0.clip == j.clip }
-        if let r = running, r.clip == j.clip, r.key != j.key { superseded.insert(r.key); r.proc.p?.terminate() }
+        for o in queue where o.clip == j.clip && o.kind == j.kind { queuedKeys.remove(o.key) }
+        queue.removeAll { $0.clip == j.clip && $0.kind == j.kind }
+        if let r = running, r.clip == j.clip, r.kind == j.kind, r.key != j.key { superseded.insert(r.key); r.proc.p?.terminate() }
         queuedKeys.insert(j.key)
         queue.append(j)
         let start = !working
@@ -254,7 +322,7 @@ enum MEnginePrep {
         guard let t = ToolsManager.shared.tools else { finish(j, ok: false); return }
         let task: MBgTask? = DispatchQueue.main.sync { model?.startBg(j.title, clip: j.clip) }
         let proc = ProcBox()
-        lock.lock(); running = (j.key, j.clip, proc); lock.unlock()
+        lock.lock(); running = (j.key, j.clip, j.kind, proc); lock.unlock()
         log(Tf("Подготовка в фоне: %@ (отпечаток %@)", j.title, String(j.key.prefix(8))))
         var job = j
         var planned: MontageRender.Plan?
@@ -266,6 +334,7 @@ enum MEnginePrep {
             }
             let tmp = dir.appendingPathComponent(j.key + ".part.mov")
             job = Job(key: j.key, title: j.title, clip: j.clip, args: pl.args.map { $0 == "__OUTPUT__" ? tmp.path : $0 }, fallbackArgs: nil, out: j.out, duration: j.duration)
+            job.kind = j.kind
         }
         defer { planned?.cleanup() }
         var lastErr: String?

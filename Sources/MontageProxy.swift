@@ -45,8 +45,9 @@ enum MProxy {
     }
 
     /// Ставит в очередь (по одной копии за раз, с низким приоритетом); если копия уже есть — ничего не делает
-    static func ensure(_ path: String, duration: Double?) {
-        guard enabled, lookup(path) == nil, let name = fileName(path), let t = ToolsManager.shared.tools else { return }
+    /// force — копия нужна, даже если лёгкие копии выключены (файл, который система не читает: без копии просмотр его не покажет)
+    static func ensure(_ path: String, duration: Double?, force: Bool = false) {
+        guard enabled || force, lookup(path) == nil, let name = fileName(path), let t = ToolsManager.shared.tools else { return }
         lock.lock()
         if pending.contains(path) { lock.unlock(); return }
         pending.insert(path)

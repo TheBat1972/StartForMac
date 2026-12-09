@@ -1,5 +1,21 @@
 # Что нового / What's new
 
+### Версия 24.0
+
+**Добавлено**
+
+**Изменено**
+
+**Исправлено**
+
+### Version 24.0
+
+**Added**
+
+**Changed**
+
+**Fixed**
+
 ### Версия 23.0
 
 **Добавлено**
@@ -14,7 +30,14 @@
 
 **Изменено**
 
+- «Монтаж»: просмотр больше не переключается на старый путь (куски ffmpeg). Громкость выше 100 %, эквалайзер, панорама и усиление готовятся в звук в фоне за секунды; картинки и видео, которые система не читает, — копией через ffmpeg (видео — даже при выключенных лёгких копиях). Пока копия готовится, клип не виден или не слышен.
 - «Монтаж»: рядом с закладками две кнопки «[» и «]» — начало и конец диапазона (как I и O, на клавишах [ и ]); ⌥[ удаляет всё перед зоной, ⌥] — всё после зоны, ⌥X убирает отметки. Del при выбранной зоне и без выделенных клипов вырезает зону со всех дорожек: при включённом прилипании остальное сдвигается влево, без него остаётся пустое место. Кнопки «Отменить» и «Вернуть» перенесены к масштабу.
+- «Монтаж»: если стол прокручен к самому началу, смена масштаба оставляет начало на месте, стол растёт только вправо В остальных случаях: если маркер виден на экране в начале масштабирования, масштаб идёт от него; если нет — от середины видимой части, а когда маркер въезжает в экран с любой стороны и доезжает примерно до середины, дальше масштаб идёт от него (раньше всегда от середины).
+- «Монтаж»: в настройках «Монтажа» новый раздел «Масштаб стола»: чувствительность щипка на трекпаде и ⌃ + колеса мыши, от 25 до 300 % (по умолчанию 100 %).
+- «Монтаж»: щипок на трекпаде читается из событий самой системы, а не жеста SwiftUI: жест иногда «залипал» (например, после снимка экрана ⌘⇧5), и щелчок по столу двигал стол к маркеру.
+- «Монтаж»: один щипок на трекпаде больше не может пройти весь диапазон масштаба разом: шаг на одно событие ограничен, а скачок значения между событиями пропускается.
+- «Монтаж»: у самого мелкого масштаба скорость изменения снижена (ползунок, щипок на трекпаде, ⌃+колесо и ⌘−), стол не схлопывается рывком; зона «около середины» для подхвата маркера стала совсем узкой.
+- «Монтаж»: масштаб стола по горизонтали можно уменьшить сильнее: самый мелкий — когда весь проект занимает пятую часть ширины стола (раньше — когда он едва помещался). ⇧Z по-прежнему показывает весь проект в окне.
 - «Монтаж»: когда появляется зона «вход»–«выход», повтор отрезка включается сам; значок повтора чуть крупнее.
 - «Монтаж»: кнопка «Исходник» под окном просмотра не пропадает, когда нет выделенного клипа, а становится неактивной.
 - «Монтаж»: меню закладок: «Начало зоны» ([, I), «Конец зоны» (], O), «Удалить перед зоной», «Удалить после зоны» (клавиши ⌥[ и ⌥]; с прилипанием остальное сдвигается к началу), «Убрать отметки», «Удалить зону»; между кнопками «[» и «]» появилась кнопка «убрать отметки зоны».
@@ -24,6 +47,7 @@
 
 **Исправлено**
 
+- «Монтаж»: исправлено зависание просмотра при пуске с последнего клипа.
 - «Монтаж»: разрезка (S, ⌘B) при включённом просмотре наведением режет по оранжевой линии под мышью, а не по красному маркеру; без наведения — по маркеру, как раньше.
 - «Монтаж»: первый щелчок по таймлайну после перехода из другого окна не тратился на возврат фокуса, и клип приходилось тащить со второго раза; теперь окно активируется и щелчок срабатывает сразу.
 - «Монтаж»: «Субтитры из речи клипа» работали только для первого клипа, если выделено несколько (например, ролик нарезан по сменам плана): теперь распознаются все выделенные клипы по очереди, субтитры ставятся одним действием.
@@ -31,6 +55,7 @@
 - «Монтаж», «Субтитры на другом языке» с локальной моделью: модель просят только перевести реплики (по одной строке), а на строки по 42 знака текст делит сама программа — по журналу запросов совмещённая задача «перевести и разбить» ей не давалась (возвращала исходный английский, путала поля, уходила в китайский). Ответы с иероглифами в переводе на язык без иероглифов, с номерами в тексте или без изменений отбрасываются, реплика запрашивается ещё раз; пачка, в которой модель слила реплики и вернула их меньше, чем получила, не принимается (перевод ложился бы на соседние реплики со сдвигом) и делится пополам, а слова из русских и латинских букв вперемешку отбрасываются. Журнал запросов к локальной модели — `~/Library/Logs/Montage-AI.log`.
 - Помощник ИИ, локальная нейросеть: запросы идут в собственный адрес Ollama с окном модели 16 тысяч токенов. Если Ollama был запущен не «Пуском» (например, своим приложением при входе в систему), окно было 2–4 тысячи, длинный запрос обрезался вместе с инструкцией, и модель возвращала текст как есть — например, субтитры оставались непереведёнными.
 - Помощник ИИ: «Не удалось разобрать ответ помощника» появляется реже — если ответ оборван на пределе длины или пустой (у DeepSeek так изредка бывает), запрос сам повторяется один раз, оборванный — с пределом ответа вдвое больше.
+- Помощник ИИ: «Не удалось разобрать ответ помощника» у DeepSeek и похожих сервисов: «почти JSON» (перевод строки прямо внутри текста, запятая перед закрывающей скобкой, комментарии) теперь читается, нечитаемый ответ запрашивается до трёх раз, а то, что пришло, записывается в журнал `~/Library/Logs/Montage-AI.log` (раньше туда шли только запросы к локальной модели).
 - «Загрузка и конвертация»: подсветка в левом меню переходит на выбранный раздел, а не остаётся на прежнем.
 - «Монтаж», «Субтитры на другом языке» с локальной моделью: перевод больше не застревает и не падает с ошибкой про токены — реплики идут пачками поменьше с пределом ответа по размеру пачки; пачка, которая не прошла, делится пополам и отправляется снова, а не обрывает весь перевод; реплики в каждой пачке нумеруются заново с единицы — локальная модель на второй и следующих пачках сбивалась в номерах, и перевод терялся (реплики оставались на исходном языке). «Исправить текст субтитров» и «Перевести субтитры» с локальной моделью тоже идут пачками поменьше.
 - «Монтаж»: окно в режиме одного окна сужается до 1170 точек (было 1100) — в самом узком окне панели не теснятся.
@@ -53,7 +78,14 @@
 
 **Changed**
 
+- Montage: preview no longer switches to the old path (ffmpeg chunks). Volume above 100%, EQ, pan and boost are prepared into the sound in the background within seconds; pictures and videos the system cannot read are copied through ffmpeg (videos even with light copies turned off). While a copy is being made, the clip is not seen or heard.
 - Montage: two buttons "[" and "]" next to bookmarks — range start and end (same as I and O, keys [ and ]); ⌥[ deletes everything before the zone, ⌥] everything after it, ⌥X clears the marks. Del with a zone set and no clips selected cuts the zone out of all tracks: with snapping on, the rest shifts left, otherwise a gap stays. Undo and Redo moved next to the zoom.
+- Montage: when the timeline is scrolled to the very start, changing the zoom keeps the start in place and the timeline grows only to the right In other cases: if the marker is on screen when zooming starts, the zoom goes from it; if not, from the middle of the visible part, and once the marker enters the screen from either side and reaches about the middle, the zoom goes from it (before, always from the middle).
+- Montage settings: a new "Timeline zoom" section: sensitivity of the trackpad pinch and ⌃ + mouse wheel, 25 to 300 % (default 100 %).
+- Montage: the trackpad pinch is read from the system's own events instead of a SwiftUI gesture: the gesture sometimes got stuck (for example after a ⌘⇧5 screenshot) and a click on the timeline moved the timeline to the marker.
+- Montage: a single trackpad pinch can no longer sweep the whole zoom range at once: the step per event is limited and a jump in value between events is skipped.
+- Montage: near the smallest scale the rate of change is reduced (slider, trackpad pinch, ⌃+wheel and ⌘−), so the timeline no longer collapses abruptly; the "about the middle" zone for picking up the marker is now very narrow.
+- Montage: the timeline can be zoomed out further horizontally: the smallest scale is when the whole project takes a fifth of the timeline width (before, when it barely fit). ⇧Z still fits the whole project in the window.
 - Montage: when an in–out zone appears, range repeat turns on by itself; the repeat icon is slightly larger.
 - Montage: the "Source" button under the preview no longer disappears when no clip is selected; it is shown inactive.
 - Montage: bookmarks menu: "Zone start" ([, I), "Zone end" (], O), "Delete before zone", "Delete after zone" (keys ⌥[ and ⌥]; with snapping the rest moves to the start), "Clear marks", "Delete zone"; a "clear zone marks" button sits between the "[" and "]" buttons.
@@ -63,6 +95,7 @@
 
 **Fixed**
 
+- Montage: fixed preview hanging when started from the last clip.
 - Montage: split (S, ⌘B) with hover preview on cuts at the orange line under the mouse instead of the red playhead; without hovering it cuts at the playhead as before.
 - Montage: the first click on the timeline after coming from another window was spent on regaining focus, so a clip drag needed a second try; the window now activates and the click works at once.
 - Montage: "Subtitles from clip speech" handled only the first clip when several were selected (e.g. a video cut by shot changes); now every selected clip is transcribed in turn and the subtitles are placed in one step.
@@ -70,6 +103,7 @@
 - Montage, “Subtitles in another language” with a local model: the model is asked only to translate the cues (one line each), and the program itself splits the text into 42-character lines — the request log showed the combined “translate and split” task was too much for it (it returned the original English, mixed up fields, drifted into Chinese). Replies with CJK characters in a translation to a language that doesn’t use them, with numbers in the text, or unchanged are discarded and the cue is asked again; a batch in which the model merged cues and returned fewer than it got is not accepted (the translation would land on neighbouring cues with a shift) and is split in half, and words that mix Cyrillic and Latin letters are discarded. The local-model request log is `~/Library/Logs/Montage-AI.log`.
 - AI assistant, local neural network: requests go to Ollama’s own endpoint with a 16k-token model window. If Ollama was started by something other than Start (for example its own app at login), the window was 2–4k, a long request was cut together with the instructions, and the model returned the text as is — for example, subtitles stayed untranslated.
 - AI assistant: “Could not read the assistant's reply” appears less often — when a reply is cut off at the length limit or empty (DeepSeek occasionally does this), the request is repeated once by itself, a cut-off one with twice the answer limit.
+- AI assistant: “Could not read the assistant's reply” with DeepSeek and similar services: “almost JSON” (a line break inside text, a comma before a closing bracket, comments) is now read; an unreadable reply is requested up to three times, and what arrived is written to `~/Library/Logs/Montage-AI.log` (before, only local-model requests went there).
 - Download and Convert: the highlight in the left menu moves to the chosen section instead of staying on the previous one.
 - Montage, “Subtitles in another language” with a local model: translation no longer gets stuck or fails with a token error — cues go in smaller batches with an answer limit sized to the batch; a batch that fails is split in half and sent again instead of stopping the whole translation; cues in every batch are numbered from one — on the second and later batches a local model got the numbers wrong and the translation was lost (cues stayed in the original language). “Fix subtitle text” and “Translate subtitles” with a local model also use smaller batches.
 - Montage: in single-window mode the window narrows down to 1170 points (was 1100), so the panels aren’t cramped at the narrowest size.

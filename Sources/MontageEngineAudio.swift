@@ -206,7 +206,12 @@ enum MEngineTap {
             process: { tap, frames, _, abl, framesOut, flagsOut in
                 var tr = CMTimeRange()
                 let st = MTAudioProcessingTapGetSourceAudio(tap, frames, abl, flagsOut, &tr, framesOut)
-                guard st == noErr else { return }
+                guard st == noErr else {
+                    // звука нет (конец потока, ошибка чтения): отдаём тишину нужной длины — поток не встаёт, время плеера идёт дальше
+                    for b in UnsafeMutableAudioBufferListPointer(abl) { if let d = b.mData { memset(d, 0, Int(b.mDataByteSize)) } }
+                    framesOut.pointee = frames
+                    return
+                }
                 let c = Unmanaged<MTapCtx>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
                 let t = tr.start.isValid ? CMTimeGetSeconds(tr.start) : -1
                 c.process(abl, frames: Int(framesOut.pointee), at: t)

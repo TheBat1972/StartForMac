@@ -267,7 +267,7 @@ final class MontageWindowController: NSObject, NSWindowDelegate {
             m.playhead += (shift ? 1 : 1.0 / Double(max(1, m.project.fps))); return true
         case 126: m.jumpToEdit(forward: false); return true                                                     // ↑ — к предыдущему стыку
         case 125: m.jumpToEdit(forward: true); return true                                                      // ↓ — к следующему стыку
-        case 6: if shift { m.pps = m.minPps; return true }; return false
+        case 6: if shift { m.pps = m.fitPps; return true }; return false
         case 24: if shift { m.zoomTimeline(by: 1.4); return true }; return false                               // ⇧+ — стол крупнее
         case 27: if shift { m.zoomTimeline(by: 1 / 1.4); return true }; return false                           // ⇧− — мельче                                       // ⇧Z — весь проект в окне стола
         case 43: m.playhead = max(0, m.playhead - 1.0 / Double(max(1, m.project.fps))); return true               // , — кадр назад
@@ -676,7 +676,7 @@ struct MontageTimelineZone: View {
                         Slider(value: Binding(get: { m.zoomPos }, set: { m.zoomPos = $0 }), in: 0...1)
                     }
                     .frame(width: 110, height: 22)
-                    .help(T("Масштаб стола. Левее — мельче (самый мелкий: все клипы на экране), правее — крупнее"))
+                    .help(T("Масштаб стола. Левее — мельче (самый мелкий: весь проект занимает пятую часть ширины стола), правее — крупнее"))
                     Image(systemName: "plus.magnifyingglass").foregroundColor(.secondary)
                     }
                 }
@@ -1940,7 +1940,9 @@ struct MontagePreview: View {
                     .buttonStyle(.borderless)
                     .disabled(m.sourcePath != nil ? m.sourceIsImage : m.playhead < 0.01)
                     .help(m.sourcePath != nil ? T("В начало файла") : T("В начало проекта (⌘←)"))
-                Slider(value: Binding(get: { min(m.playhead, max(0.1, m.total)) }, set: { m.playhead = $0 }), in: 0...max(0.1, m.total))
+                MLive(m: m, fps: 15) { t in
+                    Slider(value: Binding(get: { min(t, max(0.1, m.total)) }, set: { m.playhead = $0 }), in: 0...max(0.1, m.total))
+                }
                     .disabled(m.sourcePath != nil)
                     .simultaneousGesture(TapGesture(count: 2).onEnded { m.playFromMarker() })
                     .help(T("Линия времени всего проекта. Двойной щелчок — играть с этого места"))
@@ -1956,7 +1958,9 @@ struct MontagePreview: View {
                 Button { m.playhead = max(0, m.playhead - 1) } label: { Image(systemName: "gobackward.5") }
                     .help(T("На секунду назад (⇧←)"))
                 // время в одну строку при любой ширине окна
-                Text(mtTime(m.playhead) + " / " + mtTime(m.total)).mNum(12)
+                MLive(m: m, fps: 10) { t in
+                    Text(mtTime(t) + " / " + mtTime(m.total)).mNum(12)
+                }
                     .lineLimit(1).fixedSize()
                     .padding(.horizontal, 8).padding(.vertical, 2)
                     .background(Capsule().fill(Color.primary.opacity(0.07)))
@@ -2897,8 +2901,8 @@ struct MontageTimeline: View {
     @State private var openToken = 0
     @State private var rulerDrag = false
     @AppStorage("montageFollowMarker") private var followMarker = false
-    @State private var pinchStart: Double? = nil
     @State private var wheelMonitor = MWheelMonitor()
+    @State private var magnifyMonitor = MWheelMonitor()
     @State private var reserve: Double = 0          // запас пустого места справа (с): растёт при перетаскивании к краю, потом плавно убирается
     @State private var ticker = MTick()
     @State private var marquee: CGRect? = nil        // рамка выделения клипов мышкой
@@ -3084,28 +3088,34 @@ struct MontageTimeline: View {
                     .onAppear { m.tlViewW = Double(g.size.width) }
                     .onChange(of: g.size.width) { w in m.tlViewW = Double(w) }
             })
-            .simultaneousGesture(MagnificationGesture()
-                .onChanged { v in
-                    if pinchStart == nil { pinchStart = m.pps }
-                    m.pps = min(max((pinchStart ?? m.pps) * pow(Double(v), 0.6), m.minPps), m.maxPps)      // щипок на трекпаде: сведение — мельче, разведение — крупнее
-                }
-                .onEnded { _ in pinchStart = nil })
         }
         .onAppear {
             // ⌃ + колесо мыши (или прокрутка двумя пальцами) над столом: масштаб от середины видимого, как щипок
             guard wheelMonitor.token == nil else { return }
             let lk = link, mm = m
+            // щипок на трекпаде: события .magnify самой системы (раньше был жест SwiftUI, который иногда «залипал» и принимал касания за щипок).
+            // Каждое событие — готовая прибавка к масштабу, начало и конец жеста приходят с фазами, потерять конец нельзя
+            magnifyMonitor.token = NSEvent.addLocalMonitorForEvents(matching: .magnify) { [weak lk, weak mm] e in
+                guard let sv = lk?.horizontal, let mm = mm, e.window === sv.window,
+                      sv.bounds.contains(sv.convert(e.locationInWindow, from: nil)) else { return e }
+                let sens = MontageModel.zoomSens
+                let step = pow(max(0.2, 1 + Double(e.magnification)), 0.6 * sens)
+                // один щипок не должен проходить весь диапазон: шаг одного события ограничен (при высокой чувствительности — шире)
+                let cap = max(1, sens)
+                mm.zoomSoft(min(max(step, pow(0.8, cap)), pow(1.25, cap)))
+                return nil
+            }
             wheelMonitor.token = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak lk, weak mm] e in
                 guard e.modifierFlags.contains(.control), let sv = lk?.horizontal, let mm = mm, e.window === sv.window,
                       sv.bounds.contains(sv.convert(e.locationInWindow, from: nil)) else { return e }
-                let dy = Double(e.scrollingDeltaY) * (e.hasPreciseScrollingDeltas ? 0.012 : 0.1)
+                let dy = Double(e.scrollingDeltaY) * (e.hasPreciseScrollingDeltas ? 0.012 : 0.1) * MontageModel.zoomSens
                 guard abs(dy) > 0.0001 else { return nil }
-                mm.pps = min(max(mm.pps * exp(dy), mm.minPps), mm.maxPps)
+                mm.zoomSoft(exp(dy))
                 return nil
             }
         }
         .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in if m.sourcePath != nil { m.closeSource() } })      // любой щелчок по столу (линейка, названия дорожек) возвращает показ и фокус на монтаж
-        .onDisappear { ticker.stop(); if let t = wheelMonitor.token { NSEvent.removeMonitor(t); wheelMonitor.token = nil } }
+        .onDisappear { ticker.stop(); if let t = wheelMonitor.token { NSEvent.removeMonitor(t); wheelMonitor.token = nil }; if let t = magnifyMonitor.token { NSEvent.removeMonitor(t); magnifyMonitor.token = nil } }
         .onChange(of: followMarker) { on in if on { centerOn(m.playhead) } }      // включили слежение: сразу ставим маркер на середину
         .onAppear {
             // перед каждой сменой масштаба запоминаем середину видимой шкалы: масштаб идёт от неё в стороны
@@ -3120,13 +3130,36 @@ struct MontageTimeline: View {
                 mm.playhead = t
                 if mm.playerURL != nil { mm.userSeek?(t) } else { mm.restartPreviewSoon() }
             }
+            // Сеанс масштабирования: серия шагов с паузами короче 0,4 с (ползунок, щипок, колесо). Маркер был на экране в начале —
+            // масштаб идёт от него. Не было — от середины; если маркер въезжает в экран с любой стороны, он доезжает примерно до середины
+            // (проходит её или попадает в узкую полосу вокруг неё) и дальше масштаб идёт от него
+            var zoomAt = Date.distantPast
+            var zoomFromMarker = false
+            var zoomSide: Double? = nil
             mm.zoomHook = { [weak mm] new in
                 guard let mm = mm else { return }
                 lk.targetPps = new
                 guard lk.pending == nil, let sv = lk.horizontal else { return }
                 let vis = sv.contentView.bounds
                 let old = mm.pps
-                lk.pending = (Double((vis.minX + vis.width / 2) / CGFloat(old)), vis.width / 2)      // держим середину видимой шкалы
+                let px = CGFloat(mm.playhead) * CGFloat(old)
+                let visible = px >= vis.minX && px <= vis.maxX
+                let now = Date()
+                if now.timeIntervalSince(zoomAt) > 0.4 {          // новый сеанс
+                    // стол прижат к началу: если маркер левее середины или в самой узкой полосе около неё — сначала растёт вправо, маркер подхватится по дороге к середине;
+                    // если маркер правее этой полосы — масштаб идёт от него сразу
+                    zoomFromMarker = visible && (vis.minX >= 2 || Double(px - (vis.minX + vis.width / 2)) > Double(vis.width) * 0.03)
+                    zoomSide = nil
+                }
+                zoomAt = now
+                if visible {
+                    let d = Double(px - (vis.minX + vis.width / 2))
+                    if !zoomFromMarker, abs(d) < Double(vis.width) * 0.03 || (zoomSide.map { $0 * d < 0 } ?? false) { zoomFromMarker = true }
+                    zoomSide = d
+                } else { zoomSide = nil }
+                if zoomFromMarker && visible { lk.pending = (mm.playhead, px - vis.minX) }      // от маркера: он остаётся на том же месте экрана
+                else if vis.minX < 2 { lk.pending = (0, 0) }      // стол прижат к началу: левый край остаётся на месте, масштаб растёт только вправо
+                else { lk.pending = (Double((vis.minX + vis.width / 2) / CGFloat(old)), vis.width / 2) }      // иначе от середины видимой шкалы
                 for d in [0.1] { DispatchQueue.main.asyncAfter(deadline: .now() + d) { lk.applyPending() } }
             }
         }
@@ -3203,9 +3236,12 @@ struct MontageTimeline: View {
                     Button(T("Удалить")) { m.deleteTimelineMark(mk.id) }
                 }
             }
-            ZStack(alignment: .top) { MPlayheadLine().frame(height: rulerH); MPlayheadHead() }
-                .frame(width: 11, height: rulerH, alignment: .top)
-                .offset(x: CGFloat(m.playhead * m.pps) - 5.5, y: 0)
+            MLive(m: m) { t in
+                ZStack(alignment: .top) { MPlayheadLine().frame(height: rulerH); MPlayheadHead() }
+                    .frame(width: 11, height: rulerH, alignment: .top)
+                    .offset(x: CGFloat(t * m.pps) - 5.5, y: 0)
+            }
+                .frame(width: contentWidth, height: rulerH, alignment: .topLeading)
                 .opacity(followActive ? 0 : 1)
                 .allowsHitTesting(false)
         }
@@ -3276,8 +3312,11 @@ struct MontageTimeline: View {
                     .offset(x: CGFloat(mk.time * m.pps), y: 0)
                     .allowsHitTesting(false)
             }
-            MPlayheadLine().frame(height: rowsH)
-                .offset(x: CGFloat(m.playhead * m.pps) - 0.625, y: 0)
+            MLive(m: m) { t in
+                MPlayheadLine().frame(height: rowsH)
+                    .offset(x: CGFloat(t * m.pps) - 0.625, y: 0)
+            }
+                .frame(width: contentWidth, height: rowsH, alignment: .topLeading)
                 .opacity(followActive ? 0 : 1)
                 .allowsHitTesting(false)
         }
@@ -3293,6 +3332,21 @@ struct MontageTimeline: View {
 }
 
 /// Красный маркер при слежении: стол плавно едет под ним каждый кадр экрана, положение маркера между обновлениями плеера оценивается по времени
+/// Живое время маркера: во время проигрывания — прямо у плеера, с заданной частотой (модель маркер не публикует, чтобы не пересчитывать
+/// весь интерфейс); на паузе — сам маркер. Внутри — только то, что должно двигаться вживую
+struct MLive<Content: View>: View {
+    let m: MontageModel
+    var fps: Double = 30
+    @ViewBuilder let content: (Double) -> Content
+    var body: some View {
+        if m.playerURL != nil && m.isPlaying {
+            TimelineView(.animation(minimumInterval: 1 / fps)) { ctx in content(m.estimatedPlayhead(ctx.date)) }
+        } else {
+            content(m.playhead)
+        }
+    }
+}
+
 struct MFollowLine: View {
     @ObservedObject var m: MontageModel
     let link: MScrollLink

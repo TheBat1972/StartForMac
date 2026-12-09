@@ -2465,25 +2465,53 @@ final class MontageModel: ObservableObject {
         let e = playhead + (restarting ? 0 : min(0.25, max(0, now.timeIntervalSince(playheadStamp))))
         return min(max(0, e), max(total, playhead))
     }
-    @Published var playhead: Double = 0 {
-        didSet {
+    /// Красный маркер. Правка рукой (щелчок, клавиши, ползунок) оповещает интерфейс; во время проигрывания плеер пишет время
+    /// «тихо» (setPlayheadQuietly) — иначе 10 раз в секунду пересчитывались бы все панели: стол, каждый клип, свойства, библиотека.
+    /// Что должно двигаться вживую (маркер на столе, полоса и время под просмотром, титры слоем, приборы), берёт время у плеера сам (MLive)
+    private var playheadStore: Double = 0
+    var playhead: Double {
+        get { playheadStore }
+        set {
+            objectWillChange.send()
+            let old = playheadStore
+            playheadStore = clampPlayhead(newValue)
             playheadStamp = Date()
-            if abs(playhead - oldValue) > 0.001 { requestFrame(); UserDefaults.standard.set(playhead, forKey: "mt.playhead"); if !prepRunning { schedulePrep(delay: 2) } }
+            if abs(playheadStore - old) > 0.001 { requestFrame(); if !prepRunning { schedulePrep(delay: 2) } }
+            if !isPlaying { UserDefaults.standard.set(playheadStore, forKey: "mt.playhead") }
         }
+    }
+    /// Маркер не уходит за пределы монтажа (щелчок правее последнего клипа, кадр под мышью при пуске, шаг вправо в конце):
+    /// пуск всегда идёт с маркера, а за концом играть нечего
+    private func clampPlayhead(_ v: Double) -> Double {
+        let tot = total
+        if v < 0 { return 0 }
+        if tot > 0.05, v > tot { return tot }
+        return v
+    }
+    /// Время от плеера во время проигрывания: значение обновляется, интерфейс не пересчитывается
+    func setPlayheadQuietly(_ v: Double) {
+        playheadStore = clampPlayhead(v)
+        playheadStamp = Date()
     }
     /// Ширина видимой части стола, пиксели (сообщает сам стол)
     var tlViewW: Double = 0
-    /// Самый мелкий масштаб: все клипы на экране и виден хвостик после последнего
-    var minPps: Double {
+    /// Масштаб «весь проект в окне стола»: все клипы на экране и виден хвостик после последнего (⇧Z)
+    var fitPps: Double {
         guard tlViewW > 50 else { return 1 }
         return min(60, max(0.05, tlViewW / (total * 1.1 + 3)))
+    }
+    /// Самый мелкий масштаб: весь проект занимает пятую часть видимой ширины стола (но не крупнее масштаба «весь проект в окне»)
+    var minPps: Double {
+        guard tlViewW > 50 else { return 1 }
+        return min(fitPps, max(0.005, tlViewW / (5 * max(total, 1))))
     }
     /// Самый крупный масштаб (подбирается): одна секунда на всю видимую ширину стола
     var maxPps: Double { max(minPps * 2, tlViewW > 50 ? tlViewW : 1200) }
     /// Положение ползунка масштаба: 0 … 1 (от самого мелкого до самого крупного, по логарифму)
     var zoomPos: Double {
-        get { let lo = minPps; return min(1, max(0, log(max(pps, lo) / lo) / log(maxPps / lo))) }
-        set { let lo = minPps; pps = lo * pow(maxPps / lo, min(1, max(0, newValue))) }
+        // у мелкого края ход ползунка замедлен (степень 1,8): масштаб не схлопывается рывком у самого предела
+        get { let lo = minPps; let f = min(1, max(0, log(max(pps, lo) / lo) / log(maxPps / lo))); return pow(f, 1 / 1.8) }
+        set { let lo = minPps; pps = lo * pow(maxPps / lo, pow(min(1, max(0, newValue)), 1.8)) }
     }
     var zoomHook: ((Double) -> Void)?       // вызывается перед сменой масштаба: стол запоминает, что держать на месте
     @Published var pps: Double = 60 {
@@ -6238,6 +6266,7 @@ final class MontageModel: ObservableObject {
 
     /// Двойной щелчок по линии времени: играть с красного маркера
     func playFromMarker() {
+        MEngineView.Coordinator.trace(String(format: "Двойной щелчок: маркер %.2f, всего %.2f, плеер=%@, новый движок=%@", playhead, total, playerURL?.lastPathComponent ?? "нет", engineActive ? "да" : "нет"))
         restartWork?.cancel()
         restarting = false
         guard total >= 0.1, rendering == nil, ToolsManager.shared.tools != nil else { return }
@@ -6255,7 +6284,20 @@ final class MontageModel: ObservableObject {
     }
 
     /// ⌘+ / ⌘−: масштаб стола
-    func zoomTimeline(by f: Double) { pps = min(max(pps * f, minPps), maxPps) }
+    /// Чувствительность масштаба стола для щипка и колеса (настройки «Монтажа»): 1 — как обычно
+    static let zoomSensKey = "montage.zoomSens"
+    static var zoomSens: Double {
+        let v = UserDefaults.standard.double(forKey: zoomSensKey)
+        return v > 0 ? min(max(v, 0.25), 3) : 1
+    }
+    func zoomTimeline(by f: Double) { zoomSoft(f) }
+    /// Шаг масштаба в k раз (k < 1 — мельче) с мягкой посадкой: примерно в последней трети хода к самому мелкому масштабу уменьшение
+    /// замедляется (чем ближе к пределу, тем мельче шаг), чтобы стол не схлопывался рывком. Укрупнение идёт как есть
+    func zoomSoft(_ k0: Double) {
+        var k = k0
+        if k < 1, pps < minPps * 3 { k = pow(k, max(0.35, (pps / minPps - 1) / 2)) }
+        pps = min(max(pps * k, minPps), maxPps)
+    }
 
     /// ⌥← / ⌥→: выбранный клип (со связанными и выбранными вместе с ним) сдвигается на frames кадров, по тем же правилам, что перетаскивание
     func nudgeSelected(frames: Int) {
@@ -6310,10 +6352,17 @@ final class MontageModel: ObservableObject {
 
     func togglePlay() {
         shuttle = 0
+        // состояние просмотра в журнал при каждом пуске: если видео «не играет», по журналу видно, что мешает (журнал просмотра в настройках)
+        let df = DateFormatter(); df.dateFormat = "HH:mm:ss"
+        Self.buildLog.append(df.string(from: Date()) + " — Пуск: новый движок=\(engineActive), причина отказа=\(engineReason ?? "нет"), плеер=\(playerURL?.lastPathComponent ?? "нет"), играет=\(isPlaying), сборка=\(rendering != nil), вывод=\(exporting != nil), полный экран=\(fullscreenOpen), маркер=\(String(format: "%.2f", playhead)), всего=\(String(format: "%.2f", total))")
+        if Self.buildLog.count > 200 { Self.buildLog.removeFirst(Self.buildLog.count - 200) }
         skimToPlayhead()    // как в Final Cut: мышь над дорожками при просмотре наведением — пуск с её линии, иначе — от маркера
         // повтор отрезка: пуск снаружи отрезка начинается с его начала
         if engineActive, !isPlaying, let (a, b) = loopRange, playhead < a - 0.01 || playhead >= b - 0.05 { playhead = a }
         if engineActive && playerURL != MEngine.liveURL { renderPreview(); return }
+        // плеер уже стоит: пуск с конца монтажа (маркер на конце или правее — после удаления последних клипов) идёт с начала,
+        // как первый пуск; иначе плеер доигрывал бы последние 0,05 с и сразу вставал
+        if engineActive, !isPlaying, playhead >= total - 0.05 { playhead = 0 }
         if playerURL == nil { renderPreview() } else { isPlaying.toggle() }
     }
 
