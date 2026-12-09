@@ -82,6 +82,7 @@ final class MontageWindowController: NSObject, NSWindowDelegate {
     var hasOpenWindows: Bool { allWindows.contains { $0.isVisible || $0.isMiniaturized } }
 
     func show() {
+        WinKeys.skip = { [weak self] w in self?.isMine(w) ?? false }       // на столе ⌃Insert и ⇧Insert — свои: копируют и вставляют клипы
         if allWindows.isEmpty { Self.layout == 1 ? buildWindow() : buildPanels() }
         retitle()
         installMonitor()
@@ -1785,8 +1786,21 @@ struct MSkimOverlay: NSViewRepresentable {
         override var isFlipped: Bool { true }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         private var heldObs: NSObjectProtocol?
+        /// Все слои наведения (у каждого окна стола свой): по ним видно, нажата ли кнопка мыши на монтажном столе
+        static let all = NSHashTable<V>.weakObjects()
+        /// Щелчок пришёлся на дорожки стола или на линейку над ними (маркер)
+        static func onTimeline(_ e: NSEvent) -> Bool {
+            for v in all.allObjects where v.window === e.window && v.window != nil {
+                let p = v.convert(e.locationInWindow, from: nil)
+                var r = v.visibleRect
+                r.origin.y -= 40; r.size.height += 40          // линейка с маркером над дорожками
+                if r.contains(p) { return true }
+            }
+            return false
+        }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            Self.all.add(self)
             guard heldObs == nil else { return }
             // кнопка мыши зажата — тонкая оранжевая линия просмотра наведением исчезает, кадр берётся из-под маркера
             heldObs = NotificationCenter.default.addObserver(forName: .montageMouseHeld, object: nil, queue: .main) { [weak self] _ in

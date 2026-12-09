@@ -5,6 +5,7 @@
 **Добавлено**
 
 - «О программе»: ссылка на страницу проекта на GitHub.
+- Клавиши Windows во всём «Пуске» и его программах: `Ctrl+Insert` копирует, `Shift+Insert` вставляет (Настройки → «Управление» → «Клавиши Windows», по умолчанию выключено).
 - Помощник ИИ: в пустом поле ключа подсказка (пропадает, когда ключ вставлен), у кого его взять — «Спросите ключ у DeepSeek», «…у ChatGPT (OpenAI)», «…у OpenRouter» и т. д., по адресу сервиса.
 - «Монтаж»: привычные сочетания Windows — `Ctrl+Insert` копирует, `Shift+Insert` вставляет.
 - «Монтаж»: двойной щелчок по файлу в библиотеке и пункты «Добавить на V…/A…» кладут файл в конец дорожки (на пустую — в начало); «Добавить на дорожку по месту указателя» ставит его на выбранную дорожку на маркер — в промежуток или в стык (правое раздвигается), на занятое место — предупреждение. Клипы при вставке не режутся.
@@ -14,13 +15,16 @@
 
 **Изменено**
 
+- «Монтаж» стал заметно быстрее:
+  - при проигрывании стол, свойства и библиотека не пересчитываются 10 раз в секунду;
+  - пока тянешь клип, его край или маркер, просмотр не пересобирается и не моргает — кадр под маркером, сборка при отпускании;
+  - ползунки цвета, места, размера, поворота, прозрачности и правка титров меняют только картинку кадра;
+  - кадр просмотра — в размере окна: в маленьком окне легче, на большом экране чётче;
+  - громкость с затуханиями и дакингом и длинные проекты с сотнями клипов и титров считаются быстрее.
+- «Монтаж»: убран старый просмотр кусками через ffmpeg и настройка «Старый путь (через ffmpeg)»; ffmpeg остаётся для вывода и подготовки.
 - «Монтаж»: при включённом «Прилипании» удаление (⌫, «Удалить», ⌘X) сдвигает влево клипы, стоявшие встык с удалённым (или заехавшие на него переходом), вместе со связанными — до первой преграды; клипы, стоявшие с промежутком, остаются на месте. Без прилипания — как раньше.
-- «Монтаж»: перетаскивание и обрезка клипа легче — просмотр пересобирается не чаще 4 раз в секунду и окончательно, когда кнопку отпустили. Ползунки цвета, места, размера, поворота, прозрачности и правка титров меняют только картинку кадра, без пересборки звука и дорожек.
-- «Монтаж»: кадр в окне просмотра считается в размере самого окна (с учётом Retina и масштаба щипком): в маленьком окне просмотр легче, на большом экране картинка чётче.
-- «Монтаж»: убран старый просмотр кусками через ffmpeg и настройка «Старый путь (через ffmpeg)»: просмотр всегда идёт своим движком; ffmpeg остаётся для вывода и подготовки.
 - «Монтаж»: после сценариев, пунктов «Видео обработка» и команд помощнику окно «Выполнено действий» больше не появляется, если всё получилось; оно остаётся, только когда что-то пропущено, с причиной.
 - «Монтаж»: сценарий «Случайные переходы» стал «Расставить переходы…»: можно выбрать переход или случайные и задать длину перехода.
-- «Монтаж»: во время проигрывания стол, свойства и библиотека больше не пересчитываются 10 раз в секунду — живыми остаются только маркер, время, полоса под просмотром, титры и приборы. Просмотр легче, особенно на длинных проектах.
 
 **Исправлено**
 
@@ -33,6 +37,7 @@
 **Added**
 
 - About: a link to the project page on GitHub.
+- Windows keys everywhere in Start and its programs: `Ctrl+Insert` copies, `Shift+Insert` pastes (Settings → Control → “Windows keys”, off by default).
 - AI assistant: the empty key field hints where to get one — “Get a key from DeepSeek”, “…from ChatGPT (OpenAI)”, “…from OpenRouter” and so on, by the service address.
 - Montage: familiar Windows shortcuts — `Ctrl+Insert` copies, `Shift+Insert` pastes.
 - Montage: a double click on a library file and the “Add to V…/A…” items put the file at the end of the track (at the start of an empty one); “Add to a track at the playhead” puts it on the selected track at the marker — into a gap or a cut (everything to the right moves apart), and warns if the spot is occupied. Clips are never cut by an insertion.
@@ -42,13 +47,16 @@
 
 **Changed**
 
+- Montage is noticeably faster:
+  - during playback the timeline, properties and library are no longer recalculated 10 times a second;
+  - while you drag a clip, its edge or the marker, the preview is not rebuilt and does not flicker — it shows the frame at the marker and rebuilds on release;
+  - sliders for colour, position, size, rotation, opacity and title edits change only the frame picture;
+  - the preview frame matches the window size: lighter in a small window, sharper on a large screen;
+  - volume with fades and ducking and long projects with hundreds of clips and titles are computed faster.
+- Montage: the old chunked ffmpeg preview and the “Old path (via ffmpeg)” setting are removed; ffmpeg stays for export and preparation.
 - Montage: with Snapping on, deleting (⌫, Delete, ⌘X) moves left the clips that butted against the deleted one (or overlapped it with a transition), together with their linked clips, up to the first obstacle; clips that stood with a gap stay put. Without snapping — as before.
-- Montage: dragging and trimming a clip is lighter — the preview is rebuilt at most 4 times a second and finally when the button is released. Sliders for colour, position, size, rotation, opacity and title edits change only the frame picture, without rebuilding sound and tracks.
-- Montage: the preview frame is computed at the size of the preview window itself (Retina and pinch zoom included): lighter in a small window, sharper on a large screen.
-- Montage: the old chunked ffmpeg preview and the “Old path (via ffmpeg)” setting are removed: the preview always uses its own engine; ffmpeg stays for export and preparation.
 - Montage: after scenarios, “Video processing” items and assistant commands the “Actions done” window no longer appears when everything worked; it stays only when something was skipped, with the reason.
 - Montage: the “Random transitions” scenario is now “Place transitions…”: choose a transition or random ones and set the transition length.
-- Montage: during playback the timeline, properties and library are no longer recalculated 10 times a second — only the marker, time, the bar under the preview, titles and scopes stay live. Preview is lighter, especially on long projects.
 
 **Fixed**
 

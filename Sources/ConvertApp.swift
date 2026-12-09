@@ -79,6 +79,7 @@ enum ConvertStandalone {
 final class ConvertAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppTheme.apply()
+        WinKeys.install()
         setupMenu()
         NotificationCenter.default.addObserver(forName: .languageChanged, object: nil, queue: .main) { [weak self] _ in self?.setupMenu() }
         DCWindowController.shared.show()

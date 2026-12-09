@@ -6823,6 +6823,7 @@ struct SettingsView: View {
     }
 
     @State private var clipRemember = ClipboardHistory.remember
+    @AppStorage(WinKeys.key) private var winInsert = false
     @State private var updateAuto = AppUpdater.auto
     @State private var montageIcon = MontageInstall.isInstalled
     @State private var drawingIcon = DrawingInstall.isInstalled
@@ -7279,6 +7280,12 @@ struct SettingsView: View {
                                     .pickerStyle(.segmented).labelsHidden().frame(width: 150)
                                 }
                             }
+                        }
+                        sep()
+                        section(T("Клавиши Windows")) {
+                            toggleRow(T("⌃Insert — копировать, ⇧Insert — вставить"), winInsert) { winInsert = $0 }
+                            Text(T("Как в Windows, во всём «Пуске» и в его программах. Клавиша Insert есть на клавиатуре для PC."))
+                                .font(.caption).foregroundColor(.secondary)
                         }
                         sep()
                         section(T("Запись экрана")) {
@@ -9014,6 +9021,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if Watchdog.handOver() { exit(0) }          // перезапуск включён: запуск вручную передаётся агенту, чтобы «Пуск» был под наблюдением
         Watchdog.watchTermination()
         AppTheme.apply()
+        WinKeys.install()
         DispatchQueue.global(qos: .utility).async { cleanDropTemp() }
         setupMenu()
         TMExtras.bootstrap()

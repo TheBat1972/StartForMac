@@ -57,6 +57,7 @@ enum DrawingStandalone {
 final class DrawingAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppTheme.apply()
+        WinKeys.install()
         setupMenu()
         NotificationCenter.default.addObserver(forName: .languageChanged, object: nil, queue: .main) { [weak self] _ in self?.setupMenu() }
         DrawingWindowController.shared.show()

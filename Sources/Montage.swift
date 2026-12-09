@@ -2643,6 +2643,7 @@ final class MontageModel: ObservableObject {
             if !mouseHeld, oldValue {
                 // отложенная на время зажатой кнопки сборка просмотра — сразу (если перетаскивание уже закончилось; иначе её сделает endDrag)
                 if dragBase == nil, !gestureHold, dragEngineDirty { dragEngineDirty = false; updateEngine() }
+                else if engineActive { engineRev &+= 1 }      // кадр под маркером перерисовывается по нынешнему монтажу
                 requestFrame(delay: 0)
             }
         }
@@ -2653,6 +2654,8 @@ final class MontageModel: ObservableObject {
             NSEvent.addLocalMonitorForEvents(matching: kind) { [weak self] e in
                 guard let self = self else { return e }
                 if e.type == .leftMouseDown {
+                    // только жесты на монтажном столе (клипы, края, маркер); ползунки свойств и прочее — как обычно, с живым просмотром
+                    guard MSkimOverlay.V.onTimeline(e) else { return e }
                     self.mouseHeld = true
                     self.heldTimer?.invalidate()
                     // кнопку отпустили внутри элемента, который сам забирает события (ползунок), — монитор отпускания его не видит; поэтому ещё и опрос
