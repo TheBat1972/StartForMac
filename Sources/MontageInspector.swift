@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 struct MontageInspector: View {
     @ObservedObject var m: MontageModel
     @State private var pathAmp = 0.2
+    @State private var keyPropsOpen = false
     @State private var pathTurns = 1.0
 
     private func bind<V>(_ c: MClip, _ kp: WritableKeyPath<MClip, V>) -> Binding<V> {
@@ -103,63 +104,113 @@ struct MontageInspector: View {
         }
     }
 
-    /// Что запоминает ключ, кроме положения и размера: громкость, яркость, обрезка, размер текста
+    /// Что запоминает ключ, кроме положения и размера — по группам: положение титра, картинка, цвет, резкость, звук
     @ViewBuilder
     private func keyProps(_ c: MClip, _ k: MKey) -> some View {
-        DisclosureGroup(T("Свойства ключа")) {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { withAnimation(.easeInOut(duration: 0.15)) { keyPropsOpen.toggle() } } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundColor(.secondary)
+                        .rotationEffect(.degrees(keyPropsOpen ? 90 : 0)).frame(width: 12)
+                    Text(T("Свойства ключа"))
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if keyPropsOpen {
             VStack(alignment: .leading, spacing: 4) {
                 if c.kind == .title {
-                    row("X") {
+                    keyGroup(T("Положение"), "arrow.up.and.down.and.arrow.left.and.right", first: true)
+                    keyRow("X") {
                         Slider(value: Binding(get: { k.x }, set: { v in m.editKey(c.id, k.id) { $0.x = v } }), in: 0...1)
                         Text("\(Int((k.x * 100).rounded()))%").mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                         Color.clear.frame(width: 16, height: 1)
                     }
-                    row("Y") {
+                    keyRow("Y") {
                         Slider(value: Binding(get: { k.y }, set: { v in m.editKey(c.id, k.id) { $0.y = v } }), in: 0...1)
                         Text("\(Int((k.y * 100).rounded()))%").mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                         Color.clear.frame(width: 16, height: 1)
                     }
-                    row(T("Размер")) {
+                    keyRow(T("Размер")) {
                         Slider(value: Binding(get: { k.tsize ?? c.textSize }, set: { v in m.editKey(c.id, k.id) { $0.tsize = v } }), in: 0.03...0.25)
                         Text("\(Int(((k.tsize ?? c.textSize) * 100).rounded()))%").mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
                         Color.clear.frame(width: 16, height: 1)
                     }
-                }
-                if c.hasOwnSound {
-                    row(T("Громкость")) {
-                        Slider(value: Binding(get: { min(1, k.vol ?? c.volume) }, set: { v in m.editKey(c.id, k.id) { $0.vol = v < 0.03 ? 0 : v } }), in: 0...1)     // до 100 %: больше движок просмотра не умеет
-                        Text("\(Int((k.vol ?? c.volume) * 100))%").mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
-                        Color.clear.frame(width: 16, height: 1)
-                    }
+                    keyNum(c, k, T("Поворот"), \.ang, c.angle ?? 0, -180...180, pct: false, unit: "°")
+                    keyGroup(T("Текст"), "textformat")
+                    keyNum(c, k, T("Непрозрачность"), \.opa, c.opacity ?? 1, 0...1, pct: true)
                 }
                 if c.kind == .video || c.kind == .image {
                     let b = c.color ?? MColorAdj()
+                    keyGroup(T("Картинка"), "photo", first: true)
                     keyNum(c, k, T("Непрозрачность"), \.opa, c.opacity ?? 1, 0...1, pct: true)
+                    keyNum(c, k, T("Поворот"), \.ang, c.angle ?? 0, -180...180, pct: false, unit: "°")
+                    keyGroup(T("Цвет"), "paintpalette")
+                    keyNum(c, k, T("Экспозиция"), \.exp, b.exposure, -3...3, pct: false)
                     keyNum(c, k, T("Яркость"), \.bri, b.brightness, -1...1, pct: true)
                     keyNum(c, k, T("Контраст"), \.con, b.contrast, 0.2...2, pct: true)
+                    keyNum(c, k, T("Чёрная точка"), \.blk, b.blackPoint, 0...0.5, pct: true)
+                    keyNum(c, k, T("Белая точка"), \.wht, b.whitePoint, 0.5...1, pct: true)
                     keyNum(c, k, T("Цветность"), \.sat, b.saturation, 0...3, pct: true)
                     keyNum(c, k, T("Гамма"), \.gam, b.gamma, 0.5...2, pct: false)
                     keyNum(c, k, T("Оттенок"), \.hue, b.hue, -180...180, pct: false, unit: "°")
                     keyNum(c, k, T("Теплота"), \.warm, b.warmth, -1...1, pct: true)
+                    keyNum(c, k, T("Тон"), \.tnt, b.tint, -1...1, pct: true)
+                    keyGroup(T("Резкость и размытие"), "camera.filters")
                     keyNum(c, k, T("Резкость"), \.sharp, b.sharpness, 0...2, pct: false)
                     keyNum(c, k, T("Размытие"), \.blur, b.blur, 0...20, pct: false)
                 }
                 if c.hasOwnSound {
+                    keyGroup(T("Звук"), "speaker.wave.2", first: c.kind == .audio)
+                    keyRow(T("Громкость")) {
+                        Slider(value: Binding(get: { min(1, k.vol ?? c.volume) }, set: { v in m.editKey(c.id, k.id) { $0.vol = v < 0.03 ? 0 : v } }), in: 0...1)     // до 100 %: больше движок просмотра не умеет
+                        Text("\(Int((k.vol ?? c.volume) * 100))%").mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                        Color.clear.frame(width: 16, height: 1)
+                    }
+                    keyRow(T("Панорама")) {
+                        let pv = k.pan ?? (c.pan ?? 0)
+                        Slider(value: Binding(get: { k.pan ?? (c.pan ?? 0) }, set: { v in m.editKey(c.id, k.id) { $0.pan = abs(v) < 0.04 ? 0 : v } }), in: -1...1)
+                        Text(abs(pv) < 0.04 ? T("центр") : (pv < 0 ? "Л" : "П") + " \(Int(abs(pv) * 100))%")
+                            .mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+                        Color.clear.frame(width: 16, height: 1)
+                    }
                     keyNum(c, k, T("Низкие"), \.eqL, c.eqLow ?? 0, -15...15, pct: false, unit: " dB")
                     keyNum(c, k, T("Средние"), \.eqM, c.eqMid ?? 0, -15...15, pct: false, unit: " dB")
                     keyNum(c, k, T("Высокие"), \.eqH, c.eqHigh ?? 0, -15...15, pct: false, unit: " dB")
                 }
             }
             .padding(.top, 4)
+            }
         }
         .font(.caption)
+    }
+
+    /// Заголовок группы в свойствах ключа: значок и название, сверху — отступ и тонкая линия (кроме первой группы)
+    @ViewBuilder
+    private func keyGroup(_ title: String, _ symbol: String, first: Bool = false) -> some View {
+        if !first { Divider().padding(.top, 6) }
+        HStack(spacing: 5) {
+            Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).foregroundColor(.accentColor).frame(width: 14)
+            Text(title).font(.system(size: 11, weight: .semibold)).foregroundColor(.primary)
+        }
+        .padding(.top, first ? 0 : 2).padding(.bottom, 1)
+    }
+
+    /// Строка свойства ключа: подпись в одну строку (длинная — чуть мельче), чтобы «Непрозрачность» не разрывалась
+    private func keyRow<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(title).lineLimit(1).minimumScaleFactor(0.7).frame(width: 82, alignment: .trailing).foregroundColor(.secondary).font(.system(size: 11.5, weight: .medium))
+            content()
+            Spacer(minLength: 0)
+        }
     }
 
     /// Строка свойства ключа: показывает значение ключа (или обычное, пока ключ его не задал) и записывает только в этот ключ
     private func keyNum(_ c: MClip, _ k: MKey, _ title: String, _ kp: WritableKeyPath<MKey, Double?>, _ base: Double,
                         _ range: ClosedRange<Double>, pct: Bool, unit: String = "") -> some View {
         let val = k[keyPath: kp] ?? base
-        return row(title) {
+        return keyRow(title) {
             Slider(value: Binding(get: { k[keyPath: kp] ?? base }, set: { v in m.editKey(c.id, k.id) { $0[keyPath: kp] = v } }), in: range)
             Text(pct ? "\(Int((val * 100).rounded()))%" : (unit == "°" || unit == " dB" ? "\(Int(val.rounded()))\(unit)" : String(format: "%.1f", val)))
                 .mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
@@ -276,8 +327,41 @@ struct MontageInspector: View {
         }
     }
 
-    @ViewBuilder
+    /// Базовая часть клипа (длительность, скорость, стоп-кадр, стабилизация, разворот, появление и затухание) — свёрнутым разделом
     private func timingRows(_ c: MClip, _ sel: [MClip]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            looseRows(c, sel)
+            collapsible("timing", T("Время и скорость")) { timingRowsInner(c, sel) }
+        }
+    }
+
+    /// Стабилизация, появление и затухание — всегда на виду, без раздела
+    @ViewBuilder
+    private func looseRows(_ c: MClip, _ sel: [MClip]) -> some View {
+        if sel.allSatisfy({ $0.kind == .video && $0.freeze != true }) {
+            row(T("Стабилизация")) {
+                Picker("", selection: Binding(get: { (m.clip(c.id) ?? c).stab ?? 0 },
+                                              set: { v in m.editSelected { $0.stab = v == 0 ? nil : v } })) {
+                    Text(T("Нет")).tag(0); Text(T("Слабая")).tag(1); Text(T("Средняя")).tag(2); Text(T("Сильная")).tag(3)
+                }
+                .labelsHidden().fixedSize()
+                .help(T("Убирает дрожание камеры; изображение чуть увеличивается по краям. Сильная стабилизация дольше собирается."))
+            }
+        }
+        row(T("Появление")) {
+            Slider(value: bind(c, \.fadeIn), in: 0...10)
+            Text(String(format: "%.1f", c.fadeIn)).mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+            Color.clear.frame(width: 16, height: 1)
+        }
+        row(T("Затухание")) {
+            Slider(value: bind(c, \.fadeOut), in: 0...10)
+            Text(String(format: "%.1f", c.fadeOut)).mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
+            Color.clear.frame(width: 16, height: 1)
+        }
+    }
+
+    @ViewBuilder
+    private func timingRowsInner(_ c: MClip, _ sel: [MClip]) -> some View {
         if sel.allSatisfy({ $0.kind == .image || $0.kind == .title }) {
             row(T("Длительность")) {
                 Stepper(value: Binding(get: { c.outPoint }, set: { v in m.editSelected { $0.outPoint = max(0.5, v) } }),
@@ -333,16 +417,6 @@ struct MontageInspector: View {
                         .help(T("Кадр под маркером замирает на выбранное время, остальное сдвигается вправо"))
                 }
             }
-            if sel.allSatisfy({ $0.kind == .video && $0.freeze != true }) {
-                row(T("Стабилизация")) {
-                    Picker("", selection: Binding(get: { (m.clip(c.id) ?? c).stab ?? 0 },
-                                                  set: { v in m.editSelected { $0.stab = v == 0 ? nil : v } })) {
-                        Text(T("Нет")).tag(0); Text(T("Слабая")).tag(1); Text(T("Средняя")).tag(2); Text(T("Сильная")).tag(3)
-                    }
-                    .labelsHidden().fixedSize()
-                    .help(T("Убирает дрожание камеры; изображение чуть увеличивается по краям. Сильная стабилизация дольше собирается."))
-                }
-            }
             if c.freeze != true { row(T("Разворот")) {
                 Toggle(isOn: Binding(get: { m.clip(c.id)?.reversed == true },
                                      set: { v in m.setReversed(v) })) {
@@ -356,16 +430,6 @@ struct MontageInspector: View {
                 .help(T("Клип играется задом наперёд в своих границах: место на столе, длина и обрезка те же, звук тоже идёт назад. Края обрезки меняются местами сами."))
                 Spacer(minLength: 0)
             } }
-        }
-        row(T("Появление")) {
-            Slider(value: bind(c, \.fadeIn), in: 0...10)
-            Text(String(format: "%.1f", c.fadeIn)).mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
-            Color.clear.frame(width: 16, height: 1)
-        }
-        row(T("Затухание")) {
-            Slider(value: bind(c, \.fadeOut), in: 0...10)
-            Text(String(format: "%.1f", c.fadeOut)).mNum(10.5).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .trailing)
-            Color.clear.frame(width: 16, height: 1)
         }
         if c.kind == .title, c.crawl != true { animRows(c) }
         if sel.count == 1, c.compound != nil {
@@ -834,10 +898,11 @@ struct MontageInspector: View {
         withAnimation(.easeInOut(duration: 0.22)) { openRaw = parts.joined(separator: ",") }
     }
     private static let sectionSymbols: [String: String] = [
-        "text": "textformat", "color": "paintpalette", "crop": "crop", "anim": "diamond",
+        "timing": "timer", "text": "textformat", "color": "paintpalette", "crop": "crop", "anim": "diamond",
         "sound": "speaker.wave.2", "transition": "square.on.square", "frame": "aspectratio", "keying": "wand.and.stars", "automask": "person.crop.rectangle"]
     /// Цвета значков разделов — в стиле значков категорий главного меню; один раздел везде одного цвета
     private static let sectionColors: [String: Color] = [
+        "timing": Color(red: 0.50, green: 0.55, blue: 0.62),
         "text": Color(red: 0.45, green: 0.35, blue: 0.85), "color": Color(red: 0.92, green: 0.35, blue: 0.55),
         "crop": Color(red: 0.96, green: 0.55, blue: 0.10), "anim": Color(red: 0.90, green: 0.25, blue: 0.25),
         "sound": Color(red: 0.25, green: 0.70, blue: 0.40), "transition": Color(red: 0.20, green: 0.65, blue: 0.85),
@@ -1134,6 +1199,7 @@ struct MontageInspector: View {
                 Button { pb.wrappedValue = 0 } label: { Image(systemName: "arrow.counterclockwise") }
                     .buttonStyle(.plain).frame(width: 16).foregroundColor(.secondary).help(T("Сбросить"))
             }
+            .disabled(c.animPan)
         }
         if isOpen("sound"), sel.allSatisfy({ ($0.kind == .video && $0.hasAudio) || $0.kind == .audio }) {
             // постобработка звука клипа: нормализация по пику и усиление

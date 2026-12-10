@@ -249,9 +249,10 @@ struct EditorView: View {
     private var maxT: Double { max(0, dur - 0.05) }
 
     var body: some View {
-        VStack(spacing: 12) {
-            Text(title).font(.headline).lineLimit(1).truncationMode(.middle)
+        VStack(spacing: 8) {
+            ToolHeaderCard(symbol: "film", title: title, subtitle: L("ed.subVideo"))
 
+            // кадр под маркером
             ZStack {
                 Color.black
                 if let img = frames.image {
@@ -261,105 +262,124 @@ struct EditorView: View {
                 }
             }
             .frame(minHeight: 280)
-            .cornerRadius(8)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .padding(8)
+            .mZone()
 
-            HStack {
-                Text(formatTime(t, precise: true)).font(.system(.title3, design: .monospaced))
-                Spacer()
-                if dur > 0 {
-                    Text(LF("ed.remains", formatTime(edit.keptDuration(dur), precise: true), formatTime(dur, precise: true)))
-                        .foregroundColor(.secondary)
-                } else {
-                    Text(L("ed.detecting")).foregroundColor(.secondary)
+            TrimControls(dur: dur, edit: $edit, t: $t, cutMark: $cutMark, leading: { EmptyView() })
+
+            MButtonPanel(status: dur > 0 ? LF("ed.remains", formatTime(edit.keptDuration(dur), precise: true), formatTime(dur, precise: true))
+                                         : L("ed.detecting")) {
+                mPanelButton(L("ed.resetAll")) { edit = Edit(); cutMark = nil }
+                    .disabled(!edit.isActive && cutMark == nil)
+                mPanelButton(L("common.cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+                mPanelButton(L("common.done"), prominent: true) {
+                    VideoConverter.shared.setEdit(jobID, edit)
+                    dismiss()
                 }
+                .keyboardShortcut(.defaultAction)
             }
+        }
+        .padding(10)
+        .frame(width: 820, height: 720)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .mToolStyle()
+        .onChange(of: t) { frames.request($0) }
+        .onAppear { frames.request(0) }
+    }
 
-            Timeline(duration: dur, edit: edit, cutMark: cutMark, t: $t)
-                .frame(height: 34)
+}
 
-            HStack(spacing: 8) {
-                Button(L("ed.minus1")) { step(-1) }.keyboardShortcut(.leftArrow, modifiers: .shift)
-                Button(L("ed.minus01")) { step(-0.1) }.keyboardShortcut(.leftArrow, modifiers: [])
-                Button(L("ed.plus01")) { step(0.1) }.keyboardShortcut(.rightArrow, modifiers: [])
-                Button(L("ed.plus1")) { step(1) }.keyboardShortcut(.rightArrow, modifiers: .shift)
+/// Общая часть редакторов обрезки (видео и звук): время и длительность, полоса времени, шаги, «Начало здесь», «Конец здесь»,
+/// вырезание кусков и их список — в зоне окна, кнопки сгруппированы, как в окнах инструментов
+struct TrimControls<Leading: View>: View {
+    let dur: Double
+    @Binding var edit: Edit
+    @Binding var t: Double
+    @Binding var cutMark: Double?
+    @ViewBuilder var leading: () -> Leading
+
+    private var maxT: Double { max(0, dur - 0.05) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                leading()
+                Text(formatTime(t, precise: true)).font(.system(.title3, design: .monospaced))
                 Spacer()
                 HintText(L("ed.stepHint"))
             }
 
+            Timeline(duration: dur, edit: edit, cutMark: cutMark, t: $t)
+                .frame(height: 30)
+
             HStack(spacing: 8) {
-                Button { setStart() } label: { Label(L("ed.startHere"), systemImage: "arrow.right.to.line") }
-                    .keyboardShortcut("i", modifiers: [])
-                    .help(L("ed.startHelp"))
-                Button { setEnd() } label: { Label(L("ed.endHere"), systemImage: "arrow.left.to.line") }
-                    .keyboardShortcut("o", modifiers: [])
-                    .help(L("ed.endHelp"))
-                Divider().frame(height: 18)
-                Button { markCut() } label: {
-                    Label(cutMark == nil ? L("ed.cutMarkStart") : L("ed.cutMarkEnd"), systemImage: "scissors")
+                MToolGroup {
+                    Button(L("ed.minus1")) { step(-1) }.keyboardShortcut(.leftArrow, modifiers: .shift)
+                    Button(L("ed.minus01")) { step(-0.1) }.keyboardShortcut(.leftArrow, modifiers: [])
+                    Button(L("ed.plus01")) { step(0.1) }.keyboardShortcut(.rightArrow, modifiers: [])
+                    Button(L("ed.plus1")) { step(1) }.keyboardShortcut(.rightArrow, modifiers: .shift)
                 }
-                .keyboardShortcut("x", modifiers: [])
-                .help(L("ed.cutHelp"))
-                if cutMark != nil {
-                    Button(L("ed.cancelMark")) { cutMark = nil }
+                MToolGroup {
+                    Button { setStart() } label: { MLabel(L("ed.startHere"), "arrow.right.to.line", .green) }
+                        .keyboardShortcut("i", modifiers: [])
+                        .help(L("ed.startHelp"))
+                    Button { setEnd() } label: { MLabel(L("ed.endHere"), "arrow.left.to.line", .green) }
+                        .keyboardShortcut("o", modifiers: [])
+                        .help(L("ed.endHelp"))
                 }
-                Spacer()
+                MToolGroup {
+                    Button { markCut() } label: {
+                        MLabel(cutMark == nil ? L("ed.cutMarkStart") : L("ed.cutMarkEnd"), "scissors", .red)
+                    }
+                    .keyboardShortcut("x", modifiers: [])
+                    .help(L("ed.cutHelp"))
+                    if cutMark != nil {
+                        Button(L("ed.cancelMark")) { cutMark = nil }
+                    }
+                }
+                Spacer(minLength: 0)
             }
             .disabled(dur <= 0)
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(LF("ed.start", formatTime(edit.start, precise: true)))
-                    if edit.start > 0.01 {
-                        Button(L("ed.reset")) { edit.start = 0 }.buttonStyle(.link)
-                    }
-                    Text("·").foregroundColor(.secondary)
-                    Text(LF("ed.end", edit.end.map { formatTime($0, precise: true) } ?? L("ed.toEnd")))
-                    if edit.end != nil {
-                        Button(L("ed.reset")) { edit.end = nil }.buttonStyle(.link)
-                    }
+            HStack(spacing: 6) {
+                Text(LF("ed.start", formatTime(edit.start, precise: true)))
+                if edit.start > 0.01 {
+                    Button(L("ed.reset")) { edit.start = 0 }.buttonStyle(.link)
                 }
-                .font(.callout)
-                if !edit.cuts.isEmpty {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 3) {
-                            ForEach(edit.cuts) { cut in
-                                HStack(spacing: 6) {
-                                    Image(systemName: "scissors").foregroundColor(.red)
-                                    Button("\(formatTime(cut.from, precise: true)) – \(formatTime(cut.to, precise: true))") {
-                                        t = cut.from
-                                    }
-                                    .buttonStyle(.link)
-                                    Button { edit.cuts.removeAll { $0.id == cut.id } } label: {
-                                        Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .help(L("ed.dontCut"))
+                Text("·").foregroundColor(.secondary)
+                Text(LF("ed.end", edit.end.map { formatTime($0, precise: true) } ?? L("ed.toEnd")))
+                if edit.end != nil {
+                    Button(L("ed.reset")) { edit.end = nil }.buttonStyle(.link)
+                }
+            }
+            .font(.callout)
+            if !edit.cuts.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(edit.cuts) { cut in
+                            HStack(spacing: 6) {
+                                Image(systemName: "scissors").foregroundColor(.red)
+                                Button("\(formatTime(cut.from, precise: true)) – \(formatTime(cut.to, precise: true))") {
+                                    t = cut.from
                                 }
+                                .buttonStyle(.link)
+                                Button { edit.cuts.removeAll { $0.id == cut.id } } label: {
+                                    Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
+                                }
+                                .buttonStyle(.borderless)
+                                .help(L("ed.dontCut"))
                             }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(maxHeight: 80)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            HStack {
-                Button(L("ed.resetAll")) { edit = Edit(); cutMark = nil }
-                    .disabled(!edit.isActive && cutMark == nil)
-                Spacer()
-                Button(L("common.cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(L("common.done")) {
-                    VideoConverter.shared.setEdit(jobID, edit)
-                    dismiss()
-                }
-                .keyboardShortcut(.defaultAction).buttonStyle(MButtonStyle(prominent: true))
+                .frame(maxHeight: 70)
             }
         }
-        .padding(18)
-        .frame(width: 800, height: 700)
-        .onChange(of: t) { frames.request($0) }
-        .onAppear { frames.request(0) }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .mZone()
     }
 
     private func step(_ d: Double) { t = min(max(0, t + d), maxT) }

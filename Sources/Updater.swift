@@ -13,6 +13,9 @@ final class AppUpdater: ObservableObject {
 
     @Published var status = ""
     @Published var busy = false
+    /// Ход скачивания обновления (0…1); nil при busy — шаг без известной длины (распаковка, проверка, установка)
+    @Published var progress: Double?
+    private var progressObs: NSKeyValueObservation?
     /// Найденная новая версия: номер, описание из релиза (показываются в настройках с кнопкой «Обновить»)
     @Published var availableVersion: String?
     @Published var availableNotes = ""
@@ -168,6 +171,8 @@ final class AppUpdater: ObservableObject {
     private func fail(_ msg: String) {
         DispatchQueue.main.async {
             self.busy = false
+            self.progress = nil
+            self.progressObs = nil
             self.status = msg
             self.info(msg)
         }
@@ -202,9 +207,11 @@ final class AppUpdater: ObservableObject {
 
     private func install(_ url: URL, version: String) {
         busy = true
+        progress = 0
         status = T("Скачиваю обновление…")
-        URLSession.shared.downloadTask(with: url) { [weak self] tmp, resp, err in
+        let task = URLSession.shared.downloadTask(with: url) { [weak self] tmp, resp, err in
             guard let self = self else { return }
+            DispatchQueue.main.async { self.progressObs = nil; self.progress = nil }
             guard let tmp = tmp, err == nil, (resp as? HTTPURLResponse)?.statusCode == 200 else {
                 self.fail(T("Не удалось скачать обновление.")); return
             }
@@ -257,6 +264,18 @@ final class AppUpdater: ObservableObject {
             guard (try? p.run()) != nil else { self.fail(T("Не удалось установить обновление.")); return }
             p.waitUntilExit()
             DispatchQueue.main.async { NSApp.terminate(nil) }
-        }.resume()
+        }
+        // ход скачивания: проценты и мегабайты в строке состояния, полоса в настройках
+        progressObs = task.progress.observe(\.fractionCompleted, options: [.new]) { [weak self] pr, _ in
+            let f = pr.fractionCompleted
+            let done = Double(task.countOfBytesReceived) / 1_048_576, all = Double(task.countOfBytesExpectedToReceive) / 1_048_576
+            DispatchQueue.main.async {
+                guard let self = self, self.busy, self.progress != nil else { return }
+                self.progress = f
+                self.status = all > 0 ? String(format: T("Скачиваю обновление… %d %% (%.0f из %.0f МБ)"), Int(f * 100), done, all)
+                                      : T("Скачиваю обновление…")
+            }
+        }
+        task.resume()
     }
 }

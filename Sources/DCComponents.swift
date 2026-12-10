@@ -385,6 +385,10 @@ struct JobRow: View {
     var trimmedTo: Double? = nil
     var canEdit = true
     var onEdit: (() -> Void)? = nil
+    /// Значок и подсказки кнопки правки (по умолчанию — обрезка видео)
+    var editIcon = "scissors"
+    var editHelp = L("job.trimHelp")
+    var editedHelp = L("job.willTrim")
     let onRetry: () -> Void
     let onRemove: () -> Void
 
@@ -396,7 +400,7 @@ struct JobRow: View {
                 HStack(spacing: 6) {
                     Text(input.lastPathComponent).lineLimit(1).truncationMode(.middle)
                     if edited {
-                        Image(systemName: "scissors").foregroundColor(.accentColor).help(L("job.willTrim"))
+                        Image(systemName: editIcon).foregroundColor(.accentColor).help(editedHelp)
                     }
                 }
                 status
@@ -415,8 +419,8 @@ struct JobRow: View {
                 }
                 if !state.isRunning {
                     if let edit = onEdit {
-                        Button(action: edit) { Image(systemName: "scissors") }
-                            .help(L("job.trimHelp"))
+                        Button(action: edit) { Image(systemName: editIcon) }
+                            .help(editHelp)
                             .disabled(!canEdit)
                     }
                     Button(action: onRemove) { Image(systemName: "xmark") }

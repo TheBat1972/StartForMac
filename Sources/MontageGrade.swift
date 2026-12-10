@@ -402,13 +402,13 @@ struct MGradeView: View {
                     if tab == 1 { MSecondaryTab(m: m, id: c.id) }
                     if tab == 0 {
                     title(T("Первичная коррекция"))
-                    adjRow(c.id, T("Экспозиция"), \.exposure, -3...3, 0, kind: .ev)
+                    adjRow(c.id, T("Экспозиция"), \.exposure, -3...3, 0, kind: .ev).disabled(c.animExp)
                     adjRow(c.id, T("Контраст"), \.contrast, 0.2...2, 1).disabled(c.animCon)
-                    adjRow(c.id, T("Чёрная точка"), \.blackPoint, 0...0.5, 0)
-                    adjRow(c.id, T("Белая точка"), \.whitePoint, 0.5...1, 1)
+                    adjRow(c.id, T("Чёрная точка"), \.blackPoint, 0...0.5, 0).disabled(c.animBlk)
+                    adjRow(c.id, T("Белая точка"), \.whitePoint, 0.5...1, 1).disabled(c.animWht)
                     Text(T("Баланс белого")).font(.callout).foregroundColor(.secondary)
                     adjRow(c.id, T("Температура"), \.warmth, -1...1, 0).disabled(c.animWarm)
-                    adjRow(c.id, T("Тон"), \.tint, -1...1, 0)
+                    adjRow(c.id, T("Тон"), \.tint, -1...1, 0).disabled(c.animTnt)
                     Divider()
                     title(T("Колёса цвета"))
                     HStack(alignment: .top, spacing: 16) {

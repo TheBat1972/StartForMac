@@ -4,9 +4,10 @@ import UniformTypeIdentifiers
 extension MontageModel {
     /// Дорожки для вывода: выбранная дорожка или дорожки выбранных клипов
     var outputTracks: Set<Int> {
-        if let t = activeTrack { return [t] }
-        guard selection != nil else { return [] }
-        return Set(expandedSelection().map { $0.track })
+        // выбраны клипы — дорожки этих клипов; иначе дорожки, выбранные щелчком (⇧ — несколько)
+        if selection != nil { return Set(expandedSelection().map { $0.track }) }
+        guard let t = activeTrack else { return [] }
+        return extraTracks.union([t])
     }
     var canExportTracks: Bool { !outputTracks.isEmpty && total > 0.1 && exporting == nil && rendering == nil && ToolsManager.shared.tools != nil }
 

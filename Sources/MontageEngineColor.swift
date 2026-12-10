@@ -69,6 +69,10 @@ enum MEngineColor {
         if let v = k.gam { a.gamma = v }
         if let v = k.hue { a.hue = v }
         if let v = k.warm { a.warmth = v }
+        if let v = k.exp { a.exposure = v }
+        if let v = k.blk { a.blackPoint = v }
+        if let v = k.wht { a.whitePoint = v }
+        if let v = k.tnt { a.tint = v }
         return a
     }
 
@@ -276,11 +280,12 @@ enum MEngineColor {
     /// (размытие и резкость у ffmpeg считаются в точках исходника)
     static func apply(_ im0: CIImage, _ c: MClip, local: Double, ratio: CGFloat) -> CIImage {
         let colorKeys = c.animBri || c.animCon || c.animSat || c.animGam || c.animHue || c.animWarm || c.animSharp || c.animBlur
+            || c.animExp || c.animBlk || c.animWht || c.animTnt
         guard c.color != nil || colorKeys else { return im0 }
         let base = c.color ?? MColorAdj()
         var im = im0
         let ks = (c.keys ?? []).sorted { $0.t < $1.t }
-        let colorAnim = c.animBri || c.animCon || c.animSat || c.animGam || c.animHue || c.animWarm
+        let colorAnim = c.animBri || c.animCon || c.animSat || c.animGam || c.animHue || c.animWarm || c.animExp || c.animBlk || c.animWht || c.animTnt
         var cubeData: (Data, Int)?
         if colorAnim, ks.count >= 2 {
             // ключи цвета: точные таблицы ключей и плавная смесь между ними; пока их нет — приближённая по сглаженным значениям
@@ -302,6 +307,10 @@ enum MEngineColor {
                 cur.gamma = mkInterp(ks, local, ease: true) { $0.gam ?? base.gamma }
                 cur.hue = mkInterp(ks, local, ease: true) { $0.hue ?? base.hue }
                 cur.warmth = mkInterp(ks, local, ease: true) { $0.warm ?? base.warmth }
+                cur.exposure = mkInterp(ks, local, ease: true) { $0.exp ?? base.exposure }
+                cur.blackPoint = mkInterp(ks, local, ease: true) { $0.blk ?? base.blackPoint }
+                cur.whitePoint = mkInterp(ks, local, ease: true) { $0.wht ?? base.whitePoint }
+                cur.tint = mkInterp(ks, local, ease: true) { $0.tnt ?? base.tint }
                 if let cd = cube(cur) { cubeData = (cd.data, cd.dim) }
             }
         } else if let cd = cube(base) {

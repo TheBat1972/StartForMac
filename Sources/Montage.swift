@@ -476,6 +476,11 @@ struct MKey: Identifiable, Codable, Equatable {
     var eqL: Double? = nil        // низкие частоты
     var eqM: Double? = nil        // средние
     var eqH: Double? = nil        // высокие
+    var exp: Double? = nil        // экспозиция, ступени
+    var blk: Double? = nil        // чёрная точка
+    var wht: Double? = nil        // белая точка
+    var tnt: Double? = nil        // тон баланса белого
+    var pan: Double? = nil        // панорама звука, −1 (слева) … 1 (справа)
     var ease: Int? = nil          // как идёт отрезок от этого ключа к следующему: 0 ровно, 1 плавно, 2 разгон, 3 торможение, 4 ступенька, 5 своя кривая; nil — как у клипа
     var bz: [Double]? = nil       // своя кривая (ease = 5): x1, y1, x2, y2 кубической кривой Безье
 }
@@ -771,10 +776,15 @@ struct MClip: Identifiable, Codable, Equatable {
     var animWarm: Bool { kind != .title && anyKey(\.warm) }
     var animSharp: Bool { kind != .title && anyKey(\.sharp) }
     var animBlur: Bool { kind != .title && anyKey(\.blur) }
+    var animExp: Bool { kind != .title && anyKey(\.exp) }
+    var animBlk: Bool { kind != .title && anyKey(\.blk) }
+    var animWht: Bool { kind != .title && anyKey(\.wht) }
+    var animTnt: Bool { kind != .title && anyKey(\.tnt) }
+    var animPan: Bool { anyKey(\.pan) }
     var animEqL: Bool { anyKey(\.eqL) }
     var animEqM: Bool { anyKey(\.eqM) }
     var animEqH: Bool { anyKey(\.eqH) }
-    var animOpa: Bool { (kind == .video || kind == .image) && anyKey(\.opa) }
+    var animOpa: Bool { (kind == .video || kind == .image || kind == .title) && anyKey(\.opa) }
     var animAng: Bool { (kind == .video || kind == .image || kind == .title) && anyKey(\.ang) }
     var animCrop: Bool { (kind == .video || kind == .image) && keys?.contains { $0.crop != nil } == true }
     var animSize: Bool { kind == .title && keys?.contains { $0.tsize != nil } == true }
@@ -790,7 +800,7 @@ struct MClip: Identifiable, Codable, Equatable {
     /// Ключи меняют что-то кроме места и размера (громкость, яркость, прозрачность, цвет, обрезку, поворот)
     var animatesOther: Bool {
         guard let ks = keys, ks.count >= 2, let f = ks.first else { return false }
-        let kps: [KeyPath<MKey, Double?>] = [\.vol, \.bri, \.opa, \.con, \.sat, \.gam, \.hue, \.warm, \.sharp, \.blur, \.ang, \.eqL, \.eqM, \.eqH]
+        let kps: [KeyPath<MKey, Double?>] = [\.vol, \.bri, \.opa, \.con, \.sat, \.gam, \.hue, \.warm, \.sharp, \.blur, \.ang, \.eqL, \.eqM, \.eqH, \.exp, \.blk, \.wht, \.tnt, \.pan]
         for kp in kps where ks.contains(where: { abs(($0[keyPath: kp] ?? 1e9) - (f[keyPath: kp] ?? 1e9)) > 0.0001 }) { return true }
         return ks.contains { $0.crop != f.crop }
     }
@@ -1370,6 +1380,14 @@ enum MontageRender {
                     let px = Int((Double(W) * (c.tx ?? 0.5)).rounded()) - pw / 2, py = Int((Double(H) * (c.ty ?? 0.5)).rounded()) - ph / 2
                     var pf = ["format=rgba"]
                     if let po = c.plateOpacity, po < 0.995 { pf.append("colorchannelmixer=aa=\(n(max(0, po)))") }
+                    if c.animOpa || abs((c.opacity ?? 1) - 1) > 0.001 {
+                        // непрозрачность титра (по ключам — командами по времени куска)
+                        pf.append("colorchannelmixer@op\(step)=aa=\(n(max(0, min(1, c.opacity ?? 1))))")
+                        if c.animOpa {
+                            let sc = Self.cmdScript(c.keys ?? [], off: v.cs - c.start, target: "colorchannelmixer@op\(step)", params: [("aa", 1)], base: c.opacity ?? 1) { $0.opa.map { max(0, min(1, $0)) } }
+                            if !sc.isEmpty { pf.insert("sendcmd=c='\(sc)'", at: pf.count - 1) }
+                        }
+                    }
                     // затухание — по настоящим началу и концу клипа, а не по границам куска просмотра (иначе на стыке кусков подложка гасла и появлялась снова)
                     let fi = min(c.fadeIn, c.duration / 2), fo = min(c.fadeOut, c.duration / 2)
                     if fi > 0.01, c.start >= v.cs - 0.001 { pf.append("fade=t=in:st=0:d=\(n(fi)):alpha=1") }
@@ -1416,6 +1434,13 @@ enum MontageRender {
                     }
                     var alpha = ""
                     let fi = min(c.fadeIn, c.duration / 2), fo = min(c.fadeOut, c.duration / 2)
+                    var opaE = ""
+                    if c.animOpa, let ks = c.keys {
+                        let o = c.start - a
+                        let lt = o >= 0 ? "(t-\(n(o)))" : "(t+\(n(-o)))"
+                        opaE = "clip(\(keyExpr(ks, local: lt, ease: true) { $0.opa ?? (c.opacity ?? 1) }),0,1)"
+                    } else if abs((c.opacity ?? 1) - 1) > 0.001 { opaE = n(max(0, min(1, c.opacity ?? 1))) }
+                    if !opaE.isEmpty, fi <= 0.01, fo <= 0.01 { alpha = ":alpha='\(opaE)'" }
                     if fi > 0.01 || fo > 0.01 {
                         // настоящие начало и конец титра (в времени куска), а не обрезанные границей куска просмотра:
                         // иначе на стыке кусков титр гаснет и появляется снова
@@ -1423,7 +1448,7 @@ enum MontageRender {
                         var expr = "1"
                         if fo > 0.01 { expr = "if(gt(t,\(n(e0 - fo))),(\(n(e0))-t)/\(n(fo)),\(expr))" }
                         if fi > 0.01 { expr = "if(lt(t,\(n(s0 + fi))),(t-\(n(s0)))/\(n(fi)),\(expr))" }
-                        alpha = ":alpha='\(expr)'"
+                        alpha = opaE.isEmpty ? ":alpha='\(expr)'" : ":alpha='(\(expr))*\(opaE)'"
                     }
                     var sizeStr = "\(max(8, Int(Double(H) * c.textSize)) * ss)"
                     if c.animSize, let ks = c.keys {
@@ -1580,11 +1605,11 @@ enum MontageRender {
                 }
                 if let k = c.color {
                     // экспозиция (ступени = степени двойки) и чёрная/белая точки: сначала выставляют яркость, чтобы тени и света не срезались
-                    if abs(k.exposure) > 0.01 {
+                    if abs(k.exposure) > 0.01, !c.animExp {
                         let f = n(pow(2, k.exposure))
                         filters.append("lutrgb=r='clip(val*\(f),minval,maxval)':g='clip(val*\(f),minval,maxval)':b='clip(val*\(f),minval,maxval)'")
                     }
-                    if k.blackPoint > 0.003 || k.whitePoint < 0.997 {
+                    if k.blackPoint > 0.003 || k.whitePoint < 0.997, !c.animBlk, !c.animWht {
                         let b = n(min(0.5, max(0, k.blackPoint))), w = n(max(k.blackPoint + 0.05, min(1, k.whitePoint)))
                         filters.append("colorlevels=rimin=\(b):gimin=\(b):bimin=\(b):rimax=\(w):gimax=\(w):bimax=\(w)")
                     }
@@ -1596,6 +1621,21 @@ enum MontageRender {
                     let loc = "(t+\(n(off)))"
                     var cmds: [String] = []
                     let cmdAt = filters.count
+                    if c.animExp {
+                        // экспозиция по ключам: фильтр exposure (ступени, как у ползунка), значение — командами по времени клипа
+                        filters.append("exposure@ex\(step)=exposure=\(n(base.exposure))")
+                        cmds.append(cmdScript(ks, off: off, target: "exposure@ex\(step)", params: [("exposure", 1)], base: base.exposure) { $0.exp.map { min(3, max(-3, $0)) } })
+                    }
+                    if c.animBlk || c.animWht {
+                        let b0 = min(0.5, max(0, base.blackPoint)), w0 = max(0.5, min(1, base.whitePoint))
+                        filters.append("colorlevels@lv\(step)=rimin=\(n(b0)):gimin=\(n(b0)):bimin=\(n(b0)):rimax=\(n(w0)):gimax=\(n(w0)):bimax=\(n(w0))")
+                        if c.animBlk {
+                            cmds.append(cmdScript(ks, off: off, target: "colorlevels@lv\(step)", params: [("rimin", 1), ("gimin", 1), ("bimin", 1)], base: b0) { $0.blk.map { min(0.5, max(0, $0)) } })
+                        }
+                        if c.animWht {
+                            cmds.append(cmdScript(ks, off: off, target: "colorlevels@lv\(step)", params: [("rimax", 1), ("gimax", 1), ("bimax", 1)], base: w0) { $0.wht.map { max(0.5, min(1, $0)) } })
+                        }
+                    }
                     let eqAnim = c.animBri || c.animCon || c.animSat || c.animGam
                     if eqAnim {
                         let be = keyExpr(ks, local: loc, ease: true) { $0.bri ?? base.brightness }
@@ -1617,7 +1657,12 @@ enum MontageRender {
                         let w = n(base.warmth * 0.3), cw = n(-base.warmth * 0.3)
                         filters.append("colorbalance=rs=\(w):bs=\(cw):rm=\(w):bm=\(cw):rh=\(w):bh=\(cw)")
                     }
-                    if abs(base.tint) > 0.003 {
+                    if c.animTnt {
+                        filters.append("colorbalance@tn\(step)=rs=0:gs=0:bs=0:rm=0:gm=0:bm=0:rh=0:gh=0:bh=0")
+                        cmds.append(cmdScript(ks, off: off, target: "colorbalance@tn\(step)",
+                                              params: [("rs", 0.15), ("gs", -0.3), ("bs", 0.15), ("rm", 0.15), ("gm", -0.3), ("bm", 0.15), ("rh", 0.15), ("gh", -0.3), ("bh", 0.15)],
+                                              base: base.tint) { $0.tnt })
+                    } else if abs(base.tint) > 0.003 {
                         // тон баланса белого: пурпурнее (+) или зеленее (−)
                         let g = n(-base.tint * 0.3), rb = n(base.tint * 0.15)
                         filters.append("colorbalance=rs=\(rb):gs=\(g):bs=\(rb):rm=\(rb):gm=\(g):bm=\(rb):rh=\(rb):gh=\(g):bh=\(rb)")
@@ -2132,7 +2177,11 @@ enum MontageRender {
                     af.append("afade=t=out:st=\(n(max(0, c.end - fo - v.cs))):d=\(n(fo))")
                 }
                 af.append("aformat=sample_rates=48000:channel_layouts=stereo")
-                if let pn = c.pan, abs(pn) > 0.01 {
+                if c.animPan, let ks = c.keys {
+                    // панорама по ключам: доля каждого канала считается по времени клипа
+                    let pe = keyExpr(ks, local: "(t+\(n(v.cs - c.start)))", ease: true) { min(1, max(-1, $0.pan ?? (c.pan ?? 0))) }
+                    af.append("aeval=exprs='val(0)*min(1,1-(\(pe)))|val(1)*min(1,1+(\(pe)))':c=same")
+                } else if let pn = c.pan, abs(pn) > 0.01 {
                     let p = min(1, max(-1, pn))
                     af.append("pan=stereo|c0=\(n(min(1, 1 - p)))*c0|c1=\(n(min(1, 1 + p)))*c1")
                 }
@@ -2412,7 +2461,7 @@ final class MontageModel: ObservableObject {
         didSet {
             menuRev &+= 1
             UserDefaults.standard.set(selection?.uuidString, forKey: "mt.sel")
-            if selection != nil { activeTrack = nil }
+            if selection != nil { activeTrack = nil; extraTracks = [] }
             if let s = selection { sourcePath = nil; mediaSel = nil; mediaMulti.removeAll(); extra.remove(s) } else { extra.removeAll() }
             if soloMode { refreshView() }
         }
@@ -3283,12 +3332,18 @@ final class MontageModel: ObservableObject {
             k.gam = cur(c.animGam, b.gamma, \.gam); k.hue = cur(c.animHue, b.hue, \.hue)
             k.warm = cur(c.animWarm, b.warmth, \.warm); k.sharp = cur(c.animSharp, b.sharpness, \.sharp)
             k.blur = cur(c.animBlur, b.blur, \.blur)
+            k.exp = cur(c.animExp, b.exposure, \.exp); k.blk = cur(c.animBlk, b.blackPoint, \.blk)
+            k.wht = cur(c.animWht, b.whitePoint, \.wht); k.tnt = cur(c.animTnt, b.tint, \.tnt)
             k.ang = c.animAng ? cur(c.animAng, 0, \.ang) : (ks.isEmpty ? c.angle : nil)
             k.opa = cur(c.animOpa, c.opacity ?? 1, \.opa)
             k.eqL = cur(c.animEqL, c.eqLow ?? 0, \.eqL); k.eqM = cur(c.animEqM, c.eqMid ?? 0, \.eqM); k.eqH = cur(c.animEqH, c.eqHigh ?? 0, \.eqH)
         }
+        if c.kind == .title {
+            k.opa = c.animOpa ? mkInterp(ks, local, ease: true) { $0.opa ?? (c.opacity ?? 1) } : nil
+        }
         if c.hasOwnSound {
             k.vol = c.animVol ? mkInterp(ks, local, ease: true) { $0.vol ?? c.volume } : c.volume
+            k.pan = c.animPan ? mkInterp(ks, local, ease: true) { $0.pan ?? (c.pan ?? 0) } : nil
         }
         return k
     }
@@ -3547,7 +3602,8 @@ final class MontageModel: ObservableObject {
             c.animKind = nil
             if let b = kb { c.box = b }
             if c.animCrop { c.crop = (kc?.isActive == true) ? kc : nil }
-            if c.animBri || c.animCon || c.animSat || c.animGam || c.animHue || c.animWarm || c.animSharp || c.animBlur {
+            if c.animBri || c.animCon || c.animSat || c.animGam || c.animHue || c.animWarm || c.animSharp || c.animBlur
+                || c.animExp || c.animBlk || c.animWht || c.animTnt {
                 var k = c.color ?? MColorAdj()
                 func at(_ kp: KeyPath<MKey, Double?>, _ base: Double) -> Double { mkInterp(ks, local, ease: true) { $0[keyPath: kp] ?? base } }
                 if c.animBri { k.brightness = at(\.bri, k.brightness) }
@@ -3558,6 +3614,10 @@ final class MontageModel: ObservableObject {
                 if c.animWarm { k.warmth = at(\.warm, k.warmth) }
                 if c.animSharp { k.sharpness = at(\.sharp, k.sharpness) }
                 if c.animBlur { k.blur = at(\.blur, k.blur) }
+                if c.animExp { k.exposure = at(\.exp, k.exposure) }
+                if c.animBlk { k.blackPoint = at(\.blk, k.blackPoint) }
+                if c.animWht { k.whitePoint = at(\.wht, k.whitePoint) }
+                if c.animTnt { k.tint = at(\.tnt, k.tint) }
                 c.color = k.isActive ? k : nil
             }
             func eqAt(_ kp: KeyPath<MKey, Double?>, _ base: Double?) -> Double? {
@@ -3568,6 +3628,10 @@ final class MontageModel: ObservableObject {
             if c.animEqM { c.eqMid = eqAt(\.eqM, c.eqMid) }
             if c.animEqH { c.eqHigh = eqAt(\.eqH, c.eqHigh) }
             if c.animVol { c.volume = mkInterp(ks, local, ease: true) { $0.vol ?? c.volume } }
+            if c.animPan {
+                let pn = mkInterp(ks, local, ease: true) { $0.pan ?? (c.pan ?? 0) }
+                c.pan = abs(pn) < 0.04 ? nil : pn
+            }
             if c.animOpa {
                 let o = mkInterp(ks, local, ease: true) { $0.opa ?? (c.opacity ?? 1) }
                 c.opacity = o < 0.999 ? o : nil
@@ -3674,7 +3738,8 @@ final class MontageModel: ObservableObject {
                 if c.kind != .title, let d = def { ks[i].x = d.x; ks[i].y = d.y; ks[i].w = d.w; ks[i].h = d.h }
             }
             ks.removeAll { $0.vol == nil && $0.bri == nil && $0.tsize == nil && $0.con == nil && $0.sat == nil && $0.gam == nil
-                && $0.hue == nil && $0.warm == nil && $0.sharp == nil && $0.blur == nil && $0.eqL == nil && $0.eqM == nil && $0.eqH == nil && $0.opa == nil && c.kind != .title }
+                && $0.hue == nil && $0.warm == nil && $0.sharp == nil && $0.blur == nil && $0.eqL == nil && $0.eqM == nil && $0.eqH == nil && $0.opa == nil
+                && $0.exp == nil && $0.blk == nil && $0.wht == nil && $0.tnt == nil && $0.pan == nil && c.kind != .title }
             c.keys = ks.isEmpty ? nil : ks
         }
     }
@@ -5536,6 +5601,26 @@ final class MontageModel: ObservableObject {
     /// Вставляет скопированное так, что самый левый клип встаёт на указатель; дорожки сохраняются
     /// Дорожка, выбранная щелчком по её названию или по пустому месту: туда пойдёт вставка
     @Published var activeTrack: Int?
+    /// Дорожки, добавленные к выбору ⇧-щелчком (вместе с activeTrack): их выводит «Вывод выбранных дорожек»
+    @Published var extraTracks: Set<Int> = []
+    /// Щелчок по дорожке: обычный выбирает одну, с ⇧ — добавляет или убирает из выбора
+    func pickTrack(_ t: Int, add: Bool) {
+        if add, selection == nil, let a = activeTrack {
+            if t == a { if let n = extraTracks.min() { activeTrack = n; extraTracks.remove(n) } }
+            else if extraTracks.contains(t) { extraTracks.remove(t) } else { extraTracks.insert(t) }
+            return
+        }
+        if add, selection != nil {
+            // выбран клип: его дорожки уже подсвечены — ⇧-щелчок добавляет к ним эту, выбор клипов снимается
+            let tr = Set(expandedSelection().map { $0.track }).union([t])
+            selection = nil
+            let first = tr.contains(t) && tr.count > 1 ? (tr.subtracting([t]).min() ?? t) : t
+            activeTrack = first
+            extraTracks = tr.subtracting([first])
+            return
+        }
+        selection = nil; extraTracks = []; activeTrack = t
+    }
     /// Время под мышью над дорожками (nil — мышь не над дорожками): двойной щелчок по клипу или дорожке ставит сюда маркер
     var hoverTime: Double?
     func markerToHover() {
@@ -5545,6 +5630,7 @@ final class MontageModel: ObservableObject {
     }
     /// Дорожка, подсвеченная как выбранная: выбранная щелчком, а если выбран клип — его дорожка
     var litTrack: Int? { activeTrack ?? selected?.track }
+    func isLit(_ t: Int) -> Bool { litTrack == t || (selection == nil && extraTracks.contains(t)) }
 
     /// Скопированное с дорожками, перенесёнными на выбранную дорожку (если она того же вида — видео/звук)
     /// Раскладка буфера по дорожкам: видео — от выбранной видеодорожки вверх, звук — от выбранной звуковой дальше (A1 → A2 …);

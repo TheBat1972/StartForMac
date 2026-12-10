@@ -25,6 +25,7 @@ struct ImageJob: Identifiable {
     let id = UUID()
     let input: URL
     let inputSize: Int64
+    var edit = ImgEdit()           // поворот, отражение, кадрирование, цвет (мини-редактор)
     var state: JobState = .waiting
 }
 
@@ -101,6 +102,12 @@ final class ImageConverter: ObservableObject {
     func retry(_ id: UUID) { if let i = jobs.firstIndex(where: { $0.id == id }), jobs[i].state.canRetry { jobs[i].state = .waiting } }
     func clearFinished() { jobs.removeAll { $0.state.isFinished } }
     func clearAll() { jobs.removeAll { !$0.state.isRunning } }
+    /// Правка из мини-редактора; уже сделанная картинка снова встаёт в очередь
+    func setEdit(_ id: UUID, _ e: ImgEdit) {
+        guard let i = jobs.firstIndex(where: { $0.id == id }), !jobs[i].state.isRunning else { return }
+        jobs[i].edit = e
+        if jobs[i].state.isFinished { jobs[i].state = .waiting }
+    }
 
     func start() {
         guard !isRunning else { return }
@@ -126,7 +133,7 @@ final class ImageConverter: ObservableObject {
         let fmt = format, q = quality, side = maxSide, strip = stripMeta, exact = exactSize, fit = fitMode
         let dir = defaultOutputDir(for: job.input)
         DispatchQueue.global(qos: .userInitiated).async {
-            let r = Self.convert(job.input, format: fmt, quality: q, maxSide: side, strip: strip, dir: dir, exact: exact, fit: fit)
+            let r = Self.convert(job.input, format: fmt, quality: q, maxSide: side, strip: strip, dir: dir, exact: exact, fit: fit, edit: job.edit)
             DispatchQueue.main.async {
                 if let k = self.jobs.firstIndex(where: { $0.id == job.id }) {
                     switch r {
@@ -143,7 +150,7 @@ final class ImageConverter: ObservableObject {
 
     /// Читает картинку, при необходимости уменьшает (с учётом поворота из EXIF) и записывает в выбранном формате
     static func convert(_ input: URL, format: ImgFormat, quality: Int, maxSide: Int, strip: Bool, dir: URL,
-                        exact: (w: Int, h: Int)? = nil, fit: Int = 1) -> Result<URL, ImgError> {
+                        exact: (w: Int, h: Int)? = nil, fit: Int = 1, edit: ImgEdit = ImgEdit()) -> Result<URL, ImgError> {
         guard let src = CGImageSourceCreateWithURL(input as CFURL, nil), CGImageSourceGetCount(src) > 0,
               let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] else {
             return .failure(ImgError(message: L("img.errOpen")))
@@ -152,13 +159,19 @@ final class ImageConverter: ObservableObject {
         let h = (props[kCGImagePropertyPixelHeight] as? Int) ?? 0
         let longest = max(w, h)
         // не увеличиваем: если нужная сторона больше исходной, размер остаётся прежним
-        let target = exact != nil ? longest : ((maxSide > 0 && maxSide < longest) ? maxSide : longest)
+        // с правкой картинка читается целиком: кадрирование берёт часть, уменьшение — уже после правки
+        let target = (exact != nil || edit.isActive) ? longest : ((maxSide > 0 && maxSide < longest) ? maxSide : longest)
         let opts: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: max(target, 1)]
         guard var cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else {
             return .failure(ImgError(message: L("img.errOpen")))
+        }
+        // мини-редактор: поворот, отражение, кадрирование, цвет; затем уменьшение по длинной стороне (если нет точного размера)
+        if edit.isActive {
+            guard let e = edit.render(cg, maxSide: exact == nil ? maxSide : 0) else { return .failure(ImgError(message: L("img.errWrite"))) }
+            cg = e
         }
         // формат результата: «Как есть» оставляет JPEG, PNG, HEIC и TIFF, остальное (WebP, GIF, BMP…) станет PNG
         var out = format
@@ -246,6 +259,7 @@ func chooseImageFiles() -> [URL] {
 struct ImagesView: View {
     @ObservedObject var c = ImageConverter.shared
     @State private var targeted = false
+    @State private var editing: EditTarget?
 
     var body: some View {
         SectionPage {
@@ -323,6 +337,10 @@ struct ImagesView: View {
                 List {
                     ForEach(c.jobs) { job in
                         JobRow(input: job.input, inputSize: job.inputSize, duration: nil, state: job.state,
+                               edited: job.edit.isActive,
+                               canEdit: !job.state.isRunning,
+                               onEdit: { editing = EditTarget(id: job.id) },
+                               editIcon: "slider.horizontal.3", editHelp: L("job.editImageHelp"), editedHelp: L("job.willEditImage"),
                                onRetry: { c.retry(job.id) }, onRemove: { c.remove(job.id) })
                     }
                 }
@@ -344,5 +362,8 @@ struct ImagesView: View {
             }
         }
         .fileDrop(targeted: $targeted) { c.add($0) }
+        .sheet(item: $editing) { target in
+            ImageEditorView(jobID: target.id)
+        }
     }
 }

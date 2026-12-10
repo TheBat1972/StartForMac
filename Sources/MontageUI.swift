@@ -3117,10 +3117,10 @@ struct MontageTimeline: View {
                                 if m.sourcePath == nil { MLevelBar(m: m, track: t, vertical: true).frame(width: 7).padding(.vertical, 5).padding(.trailing, 3) }
                             }
                                 .frame(width: labelW, height: rowH)
-                                .background(m.litTrack == t ? Color.accentColor.opacity(0.35) : rowColor(t, 0))
+                                .background(m.isLit(t) ? Color.accentColor.opacity(0.35) : rowColor(t, 0))
                                 .contentShape(Rectangle())
-                                .onTapGesture { m.selection = nil; m.activeTrack = t }
-                                .help(T("Щелчок выбирает дорожку: туда пойдёт вставка"))
+                                .onTapGesture { m.pickTrack(t, add: NSEvent.modifierFlags.contains(.shift)) }
+                                .help(T("Щелчок выбирает дорожку: туда пойдёт вставка. С ⇧ — выбрать несколько (для вывода)"))
                                 .contextMenu {
                                     Button(T("Выделить всю дорожку") + "\t⌃⌘A") { m.selectTrack(t) }
                                     Divider()
@@ -3340,7 +3340,7 @@ struct MontageTimeline: View {
         ZStack(alignment: .topLeading) {
             VStack(spacing: 0) {
                 ForEach(Array(MTracks.order.enumerated()), id: \.element) { i, t in
-                    Rectangle().fill(m.litTrack == t ? Color.accentColor.opacity(0.18) : rowColor(t, i)).frame(width: contentWidth, height: rowH)
+                    Rectangle().fill(m.isLit(t) ? Color.accentColor.opacity(0.18) : rowColor(t, i)).frame(width: contentWidth, height: rowH)
                         .overlay(m.trackLocked(t) ? Color.orange.opacity(0.10) : Color.clear)
                         .overlay(Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1), alignment: .bottom)
                         .contentShape(Rectangle())
@@ -3349,7 +3349,8 @@ struct MontageTimeline: View {
                             let h = m.hoverTime
                             let playing = m.playerURL == MEngine.liveURL && m.isPlaying
                             if !playing && (NSApp.currentEvent?.clickCount ?? 1) < 2 { m.markerTo(h) }
-                            m.deferTap { if playing { m.markerTo(h) }; m.selection = nil; m.activeTrack = t }
+                            let add = NSEvent.modifierFlags.contains(.shift)
+                            m.deferTap { if playing { m.markerTo(h) }; m.pickTrack(t, add: add) }
                         }
                 }
             }
@@ -4174,6 +4175,7 @@ func mKeyBadges(_ c: MClip, _ k: MKey) -> [(symbol: String, name: String)] {
         r.append(("arrow.up.and.down.and.arrow.left.and.right", T("Место")))
         if k.ang != nil { r.append(("rotate.right", T("Поворот"))) }
         if k.tsize != nil { r.append(("textformat.size", T("Размер текста"))) }
+        if k.opa != nil { r.append(("circle.lefthalf.filled", T("Прозрачность"))) }
         return r
     }
     if c.kind == .video || c.kind == .image {
@@ -4181,11 +4183,13 @@ func mKeyBadges(_ c: MClip, _ k: MKey) -> [(symbol: String, name: String)] {
         if k.ang != nil { r.append(("rotate.right", T("Поворот"))) }
         if k.crop != nil { r.append(("crop", T("Обрезка"))) }
         if k.opa != nil { r.append(("circle.lefthalf.filled", T("Прозрачность"))) }
-        if k.bri != nil || k.con != nil || k.sat != nil || k.gam != nil || k.hue != nil || k.warm != nil || k.sharp != nil || k.blur != nil {
+        if k.bri != nil || k.con != nil || k.sat != nil || k.gam != nil || k.hue != nil || k.warm != nil || k.sharp != nil || k.blur != nil
+            || k.exp != nil || k.blk != nil || k.wht != nil || k.tnt != nil {
             r.append(("slider.horizontal.3", T("Настройки видео")))
         }
     }
     if k.vol != nil { r.append(("speaker.wave.2.fill", T("Громкость"))) }
+    if k.pan != nil { r.append(("arrow.left.and.right", T("Панорама"))) }
     if k.eqL != nil || k.eqM != nil || k.eqH != nil { r.append(("waveform", T("Эквалайзер"))) }
     return r
 }

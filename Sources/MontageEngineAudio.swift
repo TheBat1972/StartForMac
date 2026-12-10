@@ -18,6 +18,7 @@ struct MTapSeg {
     var keys: [MKey] = []
     var aL = false, aM = false, aH = false
     var pan = 0.0
+    var aP = false                // панорама по ключам
     var boost: Float = 1          // усиление выше 100 % (с ограничителем): всегда здесь, в том числе для заранее обработанного звука
     var live = true               // низкие, средние, высокие и панорама — всегда на лету (в заранее готовый файл они не входят)
     var fxBands: [(f: Double, q: Double, g: Double)] = []   // параметрический эквалайзер «Эффектов», если звук не готовился заранее
@@ -28,8 +29,8 @@ struct MTapSeg {
             fxBands = fx.bands.filter { abs($0.g) > 0.05 }.prefix(6).map { (min(20000, max(20, $0.f)), min(10, max(0.1, $0.q)), min(18, max(-18, $0.g))) }
         }
         low = c.eqLow ?? 0; mid = c.eqMid ?? 0; high = c.eqHigh ?? 0
-        aL = c.animEqL; aM = c.animEqM; aH = c.animEqH
-        if aL || aM || aH { keys = (c.keys ?? []).sorted { $0.t < $1.t } }
+        aL = c.animEqL; aM = c.animEqM; aH = c.animEqH; aP = c.animPan
+        if aL || aM || aH || aP { keys = (c.keys ?? []).sorted { $0.t < $1.t } }
         pan = min(1, max(-1, c.pan ?? 0))
         boost = Float(pow(10, min(12, max(0, c.gainDB ?? 0)) / 20))
     }
@@ -38,14 +39,21 @@ struct MTapSeg {
     var needsTap: Bool { needsDSP || boost > 1.001 }
 
     var needsDSP: Bool {
-        live && (aL || aM || aH || abs(low) > 0.05 || abs(mid) > 0.05 || abs(high) > 0.05 || abs(pan) > 0.01 || !fxBands.isEmpty)
+        live && (aL || aM || aH || aP || abs(low) > 0.05 || abs(mid) > 0.05 || abs(high) > 0.05 || abs(pan) > 0.01 || !fxBands.isEmpty)
     }
 
     var sig: String {
         guard live else { return "\(s)p\(boost)" }
         var out = "\(s):\(e):\(low):\(mid):\(high):\(pan):\(boost):" + fxBands.map { "\($0.f)/\($0.q)/\($0.g)" }.joined(separator: ";")
+        if aP { out += "P" + keys.map { "\($0.t)/\($0.pan ?? -99)" }.joined(separator: ";") }
         if aL || aM || aH { out += keys.map { "\($0.t)/\($0.eqL ?? -99)/\($0.eqM ?? -99)/\($0.eqH ?? -99)" }.joined(separator: ";") }
         return out
+    }
+
+    /// Панорама в момент x (секунды от начала клипа)
+    func panAt(_ x: Double) -> Double {
+        guard aP, !keys.isEmpty else { return pan }
+        return min(1, max(-1, mkInterp(keys, x, ease: true) { $0.pan ?? pan }))
     }
 
     /// Усиления трёх полос в момент x (секунды от начала клипа)
@@ -144,10 +152,11 @@ final class MTapCtx {
         guard n > 0, !chans.isEmpty else { return }
         // эквалайзер и панорама
         if dsp, let s = s {
+            let pn = s.panAt(t - s.s)
             for (ch, (p, st)) in chans.enumerated() {
                 var pg: Float = 1
-                if abs(s.pan) > 0.01 {
-                    if ch == 0 { pg = Float(min(1, 1 - s.pan)) } else if ch == 1 { pg = Float(min(1, 1 + s.pan)) }
+                if abs(pn) > 0.01 {
+                    if ch == 0 { pg = Float(min(1, 1 - pn)) } else if ch == 1 { pg = Float(min(1, 1 + pn)) }
                 }
                 let zi = min(ch, 7) * 2
                 for j in 0..<n {

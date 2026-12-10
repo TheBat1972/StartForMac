@@ -119,6 +119,10 @@ enum MEngineTitles {
         var a = 1.0
         if fo > 0.01, t > c.end - fo { a = max(0, (c.end - t) / fo) }
         if fi > 0.01, t - c.start < fi { a = max(0, (t - c.start) / fi) }
+        // непрозрачность титра: по ключам или постоянная
+        if c.animOpa, let ks = c.keys {
+            a *= max(0, min(1, mkInterp(ks.sorted { $0.t < $1.t }, t - c.start, ease: true) { $0.opa ?? (c.opacity ?? 1) }))
+        } else { a *= max(0, min(1, c.opacity ?? 1)) }
         return a
     }
 

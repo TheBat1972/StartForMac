@@ -6968,7 +6968,11 @@ struct SettingsView: View {
                                         }
                                         .frame(maxHeight: 180)
                                     }
-                                    if updater.busy { Text(updater.status).font(.caption).foregroundColor(.secondary) }
+                                    if updater.busy {
+                                        // ход обновления: полоса по скачиванию, затем бегущая полоса (распаковка, проверка, установка)
+                                        if let f = updater.progress { ProgressView(value: f).progressViewStyle(.linear) }
+                                        else { ProgressView().progressViewStyle(.linear) }
+                                    }
                                 }
                                 .padding(10)
                                 // мягкая плашка: лёгкий оттенок акцента и тонкая рамка вместо яркого оранжевого

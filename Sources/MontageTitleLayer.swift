@@ -181,6 +181,9 @@ struct MTitleOverlayItem: View {
         var alpha = 1.0
         if fo > 0.01, t > c.end - fo { alpha = max(0, (c.end - t) / fo) }
         if fi > 0.01, local < fi { alpha = max(0, local / fi) }
+        if c.animOpa, let ks = c.keys {
+            alpha *= max(0, min(1, mkInterp(ks.sorted { $0.t < $1.t }, local, ease: true) { $0.opa ?? (c.opacity ?? 1) }))
+        } else { alpha *= max(0, min(1, c.opacity ?? 1)) }
         let f = CTFontCreateCopyWithAttributes(met.font, met.px * k, nil, nil)
         let boxW = box.width * k
         let align: TextAlignment = c.textAlign == 1 ? .center : (c.textAlign == 2 ? .trailing : .leading)

@@ -58,6 +58,7 @@ struct AudioJob: Identifiable {
     let inputSize: Int64
     var duration: Double? = nil
     var probed = false
+    var edit = Edit()              // обрезка и вырезанные куски (мини-редактор, как у видео)
     var state: JobState = .waiting
 }
 
@@ -107,6 +108,12 @@ final class AudioConverter: ObservableObject {
     }
 
     func remove(_ id: UUID) { jobs.removeAll { $0.id == id && !$0.state.isRunning } }
+    /// Правка из мини-редактора; уже сделанный файл снова встаёт в очередь
+    func setEdit(_ id: UUID, _ e: Edit) {
+        guard let i = jobs.firstIndex(where: { $0.id == id }), !jobs[i].state.isRunning else { return }
+        jobs[i].edit = e
+        if jobs[i].state.isFinished { jobs[i].state = .waiting }
+    }
     func retry(_ id: UUID) { if let i = jobs.firstIndex(where: { $0.id == id }), jobs[i].state.canRetry { jobs[i].state = .waiting } }
     func clearFinished() { jobs.removeAll { $0.state.isFinished } }
     /// Очищает окно: убирает всё, кроме файла, который конвертируется прямо сейчас
@@ -183,10 +190,26 @@ final class AudioConverter: ObservableObject {
                 }
                 return
             }
-            let duration = job.duration ?? MediaInfo.probe(t, job.input).duration
-            var args = ["-hide_banner", "-nostdin", "-y",
-                        "-i", job.input.path,
-                        "-vn", "-map", "0:a:0", "-map_metadata", "0"]
+            var duration = job.duration ?? MediaInfo.probe(t, job.input).duration
+            var args = ["-hide_banner", "-nostdin", "-y", "-i", job.input.path, "-vn"]
+            // мини-редактор: оставляемые куски склеиваются по порядку
+            if job.edit.isActive, let d = duration, d > 0 {
+                let segs = job.edit.keep(d)
+                guard !segs.isEmpty else {
+                    DispatchQueue.main.async { self.complete(id, temp: temp, output: output, status: -1, error: L("aud.allCut")) }
+                    return
+                }
+                func num(_ v: Double) -> String { String(format: "%.3f", v) }
+                var parts: [String] = []
+                for (n, g) in segs.enumerated() {
+                    parts.append("[0:a:0]atrim=start=\(num(g.a)):end=\(num(g.b)),asetpts=PTS-STARTPTS[a\(n)]")
+                }
+                parts.append((0..<segs.count).map { "[a\($0)]" }.joined() + "concat=n=\(segs.count):v=0:a=1[ac]")
+                args += ["-filter_complex", parts.joined(separator: ";"), "-map", "[ac]", "-map_metadata", "0"]
+                duration = job.edit.keptDuration(d)
+            } else {
+                args += ["-map", "0:a:0", "-map_metadata", "0"]
+            }
             args += fmt.encodeArgs(kbps: kbps)
             args += ["-progress", "pipe:1", "-nostats", "-loglevel", "error", "-f", fmt.muxer, temp.path]
             let r = FFmpegRunner.run(t.ffmpeg, args: args, duration: duration,
@@ -249,6 +272,7 @@ struct AudioView: View {
     @ObservedObject var c = AudioConverter.shared
     @ObservedObject var tm = ToolsManager.shared
     @State private var targeted = false
+    @State private var editing: EditTarget?
 
     var body: some View {
         SectionPage {
@@ -284,6 +308,11 @@ struct AudioView: View {
                 List {
                     ForEach(c.jobs) { job in
                         JobRow(input: job.input, inputSize: job.inputSize, duration: job.duration, state: job.state,
+                               edited: job.edit.isActive,
+                               trimmedTo: job.duration.map { job.edit.keptDuration($0) },
+                               canEdit: tm.tools != nil && !job.state.isRunning,
+                               onEdit: { editing = EditTarget(id: job.id) },
+                               editHelp: L("job.trimAudioHelp"), editedHelp: L("job.willTrimAudio"),
                                onRetry: { c.retry(job.id) }, onRemove: { c.remove(job.id) })
                     }
                 }
@@ -305,5 +334,8 @@ struct AudioView: View {
             }
         }
         .fileDrop(targeted: $targeted) { c.add($0) }
+        .sheet(item: $editing) { target in
+            AudioEditorView(jobID: target.id)
+        }
     }
 }

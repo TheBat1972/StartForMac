@@ -1,6 +1,62 @@
 # Что нового / What's new
 
-### Версия 24.3
+### Версия 24.6
+
+**Добавлено**
+
+- «Монтаж»: ключи теперь есть у панорамы звука, экспозиции, чёрной и белой точек, тона и у непрозрачности титров.
+- «Монтаж»: ⇧-щелчок по дорожке выбирает несколько дорожек — «Вывод выбранных дорожек в библиотеку» выводит их все.
+
+**Изменено**
+
+- «Монтаж»: «Свойства ключа» разбиты на группы — положение (у титров), картинка, цвет, резкость и размытие, звук; появился ползунок поворота.
+- «Монтаж»: длительность, скорость, стоп-кадр, разворот и составной клип собраны в сворачиваемый раздел свойств «Время и скорость»; стабилизация, появление и затухание остались сверху без раздела.
+
+**Исправлено**
+
+### Version 24.6
+
+**Added**
+
+- Montage: key frames now cover sound pan, exposure, black and white points, tint and title opacity.
+- Montage: ⇧-click on a track picks several tracks — “Export selected tracks to the library” outputs all of them.
+
+**Changed**
+
+- Montage: “Key properties” are grouped — position (titles), picture, colour, sharpness and blur, sound; a rotation slider was added.
+- Montage: duration, speed, freeze frame, reverse and compound clip are gathered into the collapsible “Time and speed” properties section; stabilization, fade-in and fade-out stay on top outside any section.
+
+**Fixed**
+
+### Версия 24.5
+
+**Добавлено**
+
+- «Загрузка и конвертация»: мини-редактор картинок — поворот, отражение, кадрирование рамкой (свободно или в пропорции), яркость, контраст, насыщенность и чёрно-белое.
+- «Загрузка и конвертация»: мини-редактор в аудио конверторе — форма волны, прослушивание, обрезка начала и конца и вырезание кусков, как у видео.
+- Обновление: в настройках видно, как идёт скачивание (полоса, проценты и мегабайты), а затем установка.
+
+**Изменено**
+
+- «Загрузка и конвертация»: окна редакторов обрезки видео и звука оформлены как окна инструментов.
+
+**Исправлено**
+
+### Version 24.5
+
+**Added**
+
+- Download and Convert: a mini image editor — rotate, flip, crop with a frame (free or to an aspect ratio), brightness, contrast, saturation and black and white.
+- Download and Convert: a mini editor in the audio converter — waveform, listening, trimming the start and end and cutting out parts, as for video.
+- Update: Settings show the download progress (bar, percent and megabytes) and then the installation.
+
+**Changed**
+
+- Download and Convert: the video and audio trim editor windows are styled like the tool windows.
+
+**Fixed**
+
+### Версия 24.4
 
 **Добавлено**
 
@@ -11,6 +67,7 @@
 
 **Изменено**
 
+- Сборка «Пуска» пошаговая: пересобирается только изменённое, а обычная сборка компилирует arm64 и Intel одновременно.
 - Настройка «Клавиши Windows» перенесена в раздел «Finder и рабочий стол».
 - «Монтаж»: «Убрать паузы…» обрабатывает каждый выбранный клип по его тишине; с прилипанием всё собирается вплотную, без прилипания на месте пауз остаются промежутки.
 
@@ -18,7 +75,7 @@
 
 - «Монтаж»: «Убрать паузы…» с несколькими выбранными клипами больше не создаёт лишних связанных клипов и наложений.
 
-### Version 24.3
+### Version 24.4
 
 **Added**
 
@@ -29,6 +86,7 @@
 
 **Changed**
 
+- The StartForMac build is incremental: only what changed is rebuilt, and the regular build compiles arm64 and Intel at the same time.
 - The “Windows keys” setting moved to the “Finder and desktop” section.
 - Montage: “Remove silences…” handles each selected clip by its own silence; with Snapping on everything closes up, with it off gaps stay where the pauses were.
 

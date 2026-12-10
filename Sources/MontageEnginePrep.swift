@@ -76,7 +76,7 @@ enum MEnginePrep {
     /// Эквалайзер (в том числе по ключам), панорама, усиление выше 100 %
     static func hasDSP(_ c: MClip) -> Bool {
         c.animEqL || c.animEqM || c.animEqH || abs(c.eqLow ?? 0) > 0.05 || abs(c.eqMid ?? 0) > 0.05 || abs(c.eqHigh ?? 0) > 0.05
-            || abs(c.pan ?? 0) > 0.01 || (c.gainDB ?? 0) > 0.05
+            || abs(c.pan ?? 0) > 0.01 || c.animPan || (c.gainDB ?? 0) > 0.05
     }
 
     // MARK: картинка
@@ -122,9 +122,10 @@ enum MEnginePrep {
     static func audio(_ c: MClip) -> String? {
         // в файл входит вся обработка звука клипа, кроме громкости, нормализации и затуханий (их движок делает сам на лету)
         let eqKeys = (c.animEqL || c.animEqM || c.animEqH) ? (c.keys ?? []).sorted { $0.t < $1.t }.map { "\(n($0.t))/\($0.eqL ?? -99)/\($0.eqM ?? -99)/\($0.eqH ?? -99)" }.joined(separator: ";") : ""
+        let panKeys = c.animPan ? (c.keys ?? []).sorted { $0.t < $1.t }.map { "\(n($0.t))/\($0.pan ?? -99)" }.joined(separator: ";") : ""
         let key = hash(["audio3", version, c.path, n(c.inPoint), n(c.outPoint), n(c.speed), c.isRev ? "rev" : "",
                         js(c.voice), c.fx?.isActive == true ? js(c.fx) : "",
-                        n(c.eqLow ?? 0), n(c.eqMid ?? 0), n(c.eqHigh ?? 0), eqKeys, n(c.pan ?? 0), n(max(0, c.gainDB ?? 0)), n(fileGain(c))].joined(separator: "|"))
+                        n(c.eqLow ?? 0), n(c.eqMid ?? 0), n(c.eqHigh ?? 0), eqKeys, n(c.pan ?? 0), panKeys, n(max(0, c.gainDB ?? 0)), n(fileGain(c))].joined(separator: "|"))
         let out = dir.appendingPathComponent(key + ".wav")
         if FileManager.default.fileExists(atPath: out.path) { return touch(out) }
         let span = max(0.05, c.outPoint - c.inPoint)
@@ -164,7 +165,10 @@ enum MEnginePrep {
         if fileGain(c) > 1 { af.append("volume=\(n(fileGain(c)))") }
         if let fx = c.fx, fx.isActive { af += fx.post }
         af.append("aformat=sample_rates=48000:channel_layouts=stereo")
-        if let pn = c.pan, abs(pn) > 0.01 {
+        if c.animPan, let ks = c.keys {
+            let pe = MontageRender.keyExpr(ks, local: "(t)", ease: true) { min(1, max(-1, $0.pan ?? (c.pan ?? 0))) }
+            af.append("aeval=exprs='val(0)*min(1,1-(\(pe)))|val(1)*min(1,1+(\(pe)))':c=same")
+        } else if let pn = c.pan, abs(pn) > 0.01 {
             let p = min(1, max(-1, pn))
             af.append("pan=stereo|c0=\(n(min(1, 1 - p)))*c0|c1=\(n(min(1, 1 + p)))*c1")
         }
@@ -234,7 +238,7 @@ enum MEnginePrep {
         // ключи остаются только ради цвета: место, размер, угол, обрезка, прозрачность и звук — у движка
         sc.keys = c.keys.map { ks in ks.map { k in
             var k = k
-            k.x = 0; k.y = 0; k.w = 1; k.h = 1; k.crop = nil; k.ang = nil; k.opa = nil; k.vol = nil; k.eqL = nil; k.eqM = nil; k.eqH = nil
+            k.x = 0; k.y = 0; k.w = 1; k.h = 1; k.crop = nil; k.ang = nil; k.opa = nil; k.vol = nil; k.eqL = nil; k.eqM = nil; k.eqH = nil; k.pan = nil
             return k
         } }
         var sub = p

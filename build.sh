@@ -11,6 +11,10 @@
 #   ./build.sh dev                     — самая быстрая сборка для проверки правок: только под архитектуру
 #                                        этого Mac, без оптимизации, с той же подписью, что и обычная сборка
 #                                        (чтобы не сбрасывались разрешения), без архива и нотаризации
+#
+# Сборка пошаговая: промежуточные файлы компилятора лежат в build/ (отдельно для dev и обычной сборки и для каждой
+# архитектуры), и в следующий раз пересобирается только изменённое и то, что от него зависит. Обычная сборка компилирует
+# arm64 и Intel одновременно. Собрать всё с нуля: удалить папку build/
 set -e
 cd "$(dirname "$0")"
 # ./build.sh dev: одна архитектура (этого Mac), без -O, без подписи Developer ID
@@ -32,11 +36,37 @@ STAGE="$TMP/$APP"
 [ -z "$DEV" ] && rm -f "$ZIP" || true
 mkdir -p "$STAGE/Contents/MacOS" "$STAGE/Contents/Resources"
 
+# Пошаговая компиляция одной архитектуры в постоянную папку build/<режим>-<архитектура>
+MODE=$([ -n "$DEV" ] && echo dev || echo rel)
+NCPU=$(sysctl -n hw.ncpu 2>/dev/null || echo 4)
+build_arch() {
+  local A="$1" D="build/$MODE-$1"
+  mkdir -p "$D"
+  # список выходных файлов компилятора: для каждого исходника свой объектный файл и файл зависимостей
+  {
+    printf '{\n  "": {"swift-dependencies": "%s/master.swiftdeps"}' "$D"
+    for F in Sources/*.swift; do
+      B=$(basename "$F" .swift)
+      printf ',\n  "%s": {"object": "%s/%s.o", "swift-dependencies": "%s/%s.swiftdeps"}' "$F" "$D" "$B" "$D" "$B"
+    done
+    printf '\n}\n'
+  } > "$D/map.new"
+  # список тот же — старый файл не трогаем (новое время изменения не должно сбивать пошаговую сборку)
+  if cmp -s "$D/map.new" "$D/map.json"; then rm -f "$D/map.new"; else mv "$D/map.new" "$D/map.json"; fi
+  # имя модуля — как было раньше (по имени выходного файла), чтобы ничего в программе не поменялось
+  swiftc $OPT -target "$A-apple-macos12.0" -module-name "$A" -incremental -enable-batch-mode -j "$NCPU" \
+    -output-file-map "$D/map.json" Sources/*.swift -o "$D/$A"
+}
 LIPO=""
+PIDS=""
 for A in $ARCHS; do
-  swiftc $OPT -target "$A-apple-macos12.0" Sources/*.swift -o "$TMP/$A"
-  LIPO="$LIPO $TMP/$A"
+  build_arch "$A" &
+  PIDS="$PIDS $!"
+  LIPO="$LIPO build/$MODE-$A/$A"
 done
+FAIL=0
+for P in $PIDS; do wait "$P" || FAIL=1; done
+[ "$FAIL" = 0 ] || { echo "Сборка не удалась"; exit 1; }
 lipo -create $LIPO -output "$STAGE/Contents/MacOS/StartForMac"
 
 cp Info.plist "$STAGE/Contents/Info.plist"
