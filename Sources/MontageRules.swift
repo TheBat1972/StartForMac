@@ -178,4 +178,41 @@ extension MontageModel {
         project = p
         return true
     }
+
+    /// Закрыть место ушедших клипов (удаление с прилипанием; уход группы на другую дорожку — всегда).
+    /// На каждой дорожке, откуда ушли клипы, кусок — от начала первого ушедшего до конца последнего; всё, что правее начала куска,
+    /// едет влево на его длину (промежутки справа остаются), не дальше первой преграды в пределах этого расстояния.
+    /// Связанные с ними едут на столько же; всё сдвигаемое — одно целое: упёрлась одна дорожка — остановились все, сдвиг —
+    /// по самому короткому куску. exclude — ушедшие клипы (уже удалены или стоят в другом месте). Возвращает первые сдвинутые
+    /// клипы каждой дорожки (по ним с прилипанием втягиваются переходы)
+    @discardableResult
+    func rippleClose(_ p: inout MProject, gone: [MClip], base: MProject, exclude: Set<UUID>) -> [UUID] {
+        var piece: [Int: (s: Double, e: Double)] = [:]
+        for g in gone {
+            let o = piece[g.track]
+            piece[g.track] = (min(o?.s ?? g.start, g.start), max(o?.e ?? g.end, g.end))
+        }
+        guard !piece.isEmpty else { return [] }
+        var pre: [UUID: MClip] = [:]
+        for q in base.clips { pre[q.id] = q }
+        var ids: [UUID] = []
+        for q in p.clips where !exclude.contains(q.id) {
+            guard let pc = piece[q.track], let b = pre[q.id], b.start >= pc.s - 0.001 else { continue }
+            ids.append(q.id)
+        }
+        guard !ids.isEmpty else { return [] }
+        let unit = linkedClosure(Set(ids), in: p).subtracting(exclude)
+        var s = -(piece.values.map { $0.e - $0.s }.min() ?? 0)
+        for m in p.clips where unit.contains(m.id) {
+            if trackLocked(m.track) { return [] }
+            s = max(s, leftRoom(m, in: p, except: unit, pre: pre))
+        }
+        guard s < -0.0005 else { return [] }
+        for k in p.clips.indices where unit.contains(p.clips[k].id) { p.clips[k].start = max(0, p.clips[k].start + s) }
+        var firsts: [Int: MClip] = [:]
+        for m in p.clips where unit.contains(m.id) && piece[m.track] != nil {
+            if firsts[m.track].map({ m.start < $0.start }) ?? true { firsts[m.track] = m }
+        }
+        return firsts.values.map { $0.id }
+    }
 }

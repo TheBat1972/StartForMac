@@ -1,5 +1,29 @@
 # Что нового / What's new
 
+### Версия 24.1
+
+**Добавлено**
+
+**Изменено**
+
+- «Монтаж»: перенос клипа или группы мышью на другую дорожку вставляет их в ближайший к указателю промежуток или стык; на каждой дорожке группа раздвигает клипы правее на всю свою длину, клипы левее не двигаются. С прилипанием после отпускания мыши переходы на стыках вставки втягиваются.
+- «Монтаж»: дорожки, с которых ушли перенесённые клипы, закрываются: всё правее сдвигается влево на длину ушедшего куска, промежутки остаются.
+- «Монтаж»: удаление с прилипанием сдвигает всё правее на длину удалённого куска на каждой дорожке (промежутки остаются, не дальше преграды; связанные дорожки едут вместе), переходы подъехавших клипов втягиваются.
+
+**Исправлено**
+
+### Version 24.1
+
+**Added**
+
+**Changed**
+
+- Montage: dragging a clip or a group to another track inserts it into the gap or cut nearest to the pointer; on each track the group moves the clips to its right apart by its full length, clips to the left stay put. With Snapping on, transitions at the insertion joins slide in once the mouse is released.
+- Montage: tracks the moved clips left are closed up: everything to the right moves left by the length of the piece that left, gaps stay.
+- Montage: deleting with Snapping on moves everything to the right left by the length of the deleted piece on each track (gaps stay, no further than an obstacle; linked tracks move together), and transitions of the clips that moved up slide in.
+
+**Fixed**
+
 ### Версия 24.0
 
 **Добавлено**
