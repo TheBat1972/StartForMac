@@ -79,7 +79,7 @@ enum SettingsIndex {
             e("control", "Жест", "Открывать «StartForMac» жестом: большой + три пальца", "жест тачпад трекпад щипок gesture trackpad pinch"),
             e("control", "Буфер обмена", "Умный буфер обмена — ⇧⌘V", "история копирования вставка clipboard history paste"),
             e("control", "Буфер обмена", "Запоминать историю между запусками", "буфер обмена история запускать clipboard remember"),
-            e("control", "Клавиши Windows", "⌃Insert — копировать, ⇧Insert — вставить", "insert инсерт ctrl shift контрол шифт копировать вставить windows виндовс клавиши copy paste pc"),
+            e("finder", "Finder и рабочий стол", "⌃Insert — копировать, ⇧Insert — вставить", "insert инсерт ctrl shift контрол шифт копировать вставить windows виндовс клавиши copy paste pc finder файндер файлы"),
             e("control", "Запись экрана", "Отправлять новые записи экрана в конвертор", "запись экрана видео конвертер screen recording convert"),
             e("control", "Запись экрана", "Начинать конвертацию сразу, без кнопки «Старт»", "запись экрана конвертация автоматически start"),
             e("control", "Запись экрана", "Папка слежения:", "запись экрана папка следить куда сохраняются watched folder screen recording"),

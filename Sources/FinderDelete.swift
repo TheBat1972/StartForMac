@@ -2,7 +2,7 @@ import Cocoa
 
 // MARK: - Delete в Finder отправляет файлы в Корзину
 //
-// В Finder в Корзину файлы отправляет только ⌘⌫. Здесь, пока Finder активен, обычный Delete (⌫ и ⌦) превращается в ⌘⌫,
+// В Finder в Корзину файлы отправляет только ⌘⌫. Здесь, пока Finder активен, обычный Delete (⌫, ⌦ и Del цифровой клавиатуры) превращается в ⌘⌫,
 // как в Windows. Поля ввода (переименование, поиск), диалоги и листы Finder не затрагиваются: там Delete остаётся обычным.
 // Файлы не удаляются насовсем: они попадают в Корзину, как при ⌘⌫. Для перехвата клавиш нужен доступ
 // «Управление устройством и доступ к данным» (в ранних версиях macOS: «Универсальный доступ»).
@@ -88,7 +88,8 @@ final class FinderDelete {
         guard type == .keyDown,
               event.getIntegerValueField(.eventSourceUserData) != FinderDelete.marker else { return pass }
         let key = event.getIntegerValueField(.keyboardEventKeycode)
-        guard key == 51 || key == 117 else { return pass }                   // ⌫ или ⌦
+        // ⌫, ⌦ или Del на цифровой клавиатуре клавиатуры для PC (у Мака она приходит как «.» цифрового блока, код 65)
+        guard key == 51 || key == 117 || key == 65 else { return pass }
         let mods = event.flags.intersection([.maskCommand, .maskShift, .maskAlternate, .maskControl])
         guard mods.isEmpty || mods == .maskShift else { return pass }
         if mods.isEmpty && !FinderDelete.enabled { return pass }

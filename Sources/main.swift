@@ -7282,12 +7282,6 @@ struct SettingsView: View {
                             }
                         }
                         sep()
-                        section(T("Клавиши Windows")) {
-                            toggleRow(T("⌃Insert — копировать, ⇧Insert — вставить"), winInsert) { winInsert = $0 }
-                            Text(T("Как в Windows, во всём «Пуске» и в его программах. Клавиша Insert есть на клавиатуре для PC."))
-                                .font(.caption).foregroundColor(.secondary)
-                        }
-                        sep()
                         section(T("Запись экрана")) {
                             toggleRow(T("Отправлять новые записи экрана в конвертор"), mc.screenRecAutoOn) { mc.setScreenRecAuto($0) }
                             toggleRow(T("Начинать конвертацию сразу, без кнопки «Старт»"), mc.screenRecStartOn, disabled: !mc.screenRecAutoOn) { mc.setScreenRecStart($0) }
@@ -7356,11 +7350,15 @@ struct SettingsView: View {
                                 .font(.caption).foregroundColor(.secondary)
                             sep()
                             toggleRow(T("Delete в Finder — в Корзину"), mc.finderDeleteOn) { mc.setFinderDelete($0) }
-                            Text(T("В Finder клавиша Delete (⌫ и ⌦) отправляет выделенные файлы в Корзину, как в Windows, без ⌘. Файлы не удаляются насовсем: их можно вернуть из Корзины. В полях ввода (переименование, поиск), в диалогах и листах Delete остаётся обычным. Нужен доступ «Управление устройством и доступ к данным» (в ранних версиях macOS: «Универсальный доступ»): программа запросит его при включении."))
+                            Text(T("В Finder клавиша Delete (⌫, ⌦ и Del на цифровой клавиатуре) отправляет выделенные файлы в Корзину, как в Windows, без ⌘. Файлы не удаляются насовсем: их можно вернуть из Корзины. В полях ввода (переименование, поиск), в диалогах и листах Delete остаётся обычным. Нужен доступ «Управление устройством и доступ к данным» (в ранних версиях macOS: «Универсальный доступ»): программа запросит его при включении."))
                                 .font(.caption).foregroundColor(.secondary)
                             sep()
                             toggleRow(T("⇧Delete в Finder — удалить мимо Корзины"), mc.finderDeleteNowOn) { mc.setFinderDeleteNow($0) }
                             Text(T("В Finder ⇧Delete удаляет выделенные файлы сразу, минуя Корзину (как ⇧Del в Windows и ⌥⌘⌫ в macOS). Finder сам спросит подтверждение, вернуть такие файлы будет нельзя. В полях ввода, диалогах и листах ⇧Delete остаётся обычным. Нужен доступ «Управление устройством и доступ к данным» (в ранних версиях macOS: «Универсальный доступ»): программа запросит его при включении."))
+                                .font(.caption).foregroundColor(.secondary)
+                            sep()
+                            toggleRow(T("⌃Insert — копировать, ⇧Insert — вставить"), winInsert) { winInsert = $0; WinKeys.syncFinder() }
+                            Text(T("Как в Windows, во всём «Пуске», в его программах и в Finder. Клавиша Insert есть на клавиатуре для PC. Для Finder нужен доступ «Управление устройством и доступ к данным»."))
                                 .font(.caption).foregroundColor(.secondary)
                             sep()
                             toggleRow(T("«Создать» в контекстном меню Finder"), mc.finderNewOn) { mc.setFinderNew($0) }
@@ -9022,6 +9020,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Watchdog.watchTermination()
         AppTheme.apply()
         WinKeys.install()
+        WinKeys.syncFinder()                  // ⌃Insert и ⇧Insert и в Finder (если настройка включена)
         DispatchQueue.global(qos: .utility).async { cleanDropTemp() }
         setupMenu()
         TMExtras.bootstrap()
