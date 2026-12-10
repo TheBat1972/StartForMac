@@ -1508,12 +1508,23 @@ struct MEngineView: NSViewRepresentable {
             co.jumping = false
             if co.player.rate != 0 {
                 co.player.pause()
+                // пауза двойным щелчком по столу: маркер и кадр — на место щелчка
+                if let s = m.stopAt {
+                    m.stopAt = nil
+                    co.seek(s, force: true)
+                    DispatchQueue.main.async { [weak m] in m?.playhead = s }
+                    return
+                }
                 // маркер встаёт туда, где плеер остановился, а не на последнее отправленное положение (иначе кадр отскочит назад)
                 let pos = co.player.currentTime().seconds
                 if pos.isFinite {
                     co.lastTarget = pos
                     DispatchQueue.main.async { [weak m] in m?.playhead = pos }
                 }
+            } else if let s = m.stopAt {
+                m.stopAt = nil              // плеер уже стоял — маркер всё равно на место щелчка
+                co.seek(s, force: true)
+                DispatchQueue.main.async { [weak m] in m?.playhead = s }
             } else if abs(co.clampT(m.frameTime) - co.lastTarget) > 0.0005 {
                 co.seek(m.frameTime)             // пауза: кадр под маркером (или под мышью, или на краю обрезки) — сразу, без сборки
             }

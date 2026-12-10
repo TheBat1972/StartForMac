@@ -5831,7 +5831,29 @@ final class MontageModel: ObservableObject {
     /// Перенос клипа; дорожка меняется только на подходящую по типу. Клипы на одной дорожке не наезжают друг на друга
     /// Состояние проекта в начале перетаскивания: каждый шаг считается от него, поэтому раздвижку можно «отмотать» назад
     var dragBase: MProject?
-    func beginDrag() { dragBase = project; dragGrab = 0; dragLastDT = 0; dragVisited = false; dragTouched = [:]; dragSticky = [:]; dragCancelled = false }
+    /// Одиночный щелчок по столу выполняется с задержкой на время двойного щелчка: если пришёл второй щелчок (пуск или пауза),
+    /// первый ничего не выбирает. Второй щелчок двойного сам ничего не делает
+    private var tapWork: DispatchWorkItem?
+    func deferTap(_ f: @escaping () -> Void) {
+        tapWork?.cancel(); tapWork = nil
+        if (NSApp.currentEvent?.clickCount ?? 1) >= 2 { return }
+        let w = DispatchWorkItem { [weak self] in self?.tapWork = nil; f() }
+        tapWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + min(NSEvent.doubleClickInterval, 0.3), execute: w)
+    }
+    func cancelTap() { tapWork?.cancel(); tapWork = nil }
+    /// Проигрывание запущено двойным щелчком по столу: при слежении за маркером стол не прыгает (маркер остаётся там, где был на экране)
+    var followKeepOffset = false
+    /// Пауза двойным щелчком по столу: куда встать маркеру (плеер встаёт туда же, а не там, где его застала пауза)
+    var stopAt: Double?
+    /// Маркер на заданное время (снятое в момент щелчка)
+    func markerTo(_ t: Double?) {
+        guard let t = t else { return }
+        endSkim()
+        playhead = min(max(0, t), max(0, total))
+    }
+
+    func beginDrag() { cancelTap(); dragBase = project; dragGrab = 0; dragLastDT = 0; dragVisited = false; dragTouched = [:]; dragSticky = [:]; dragCancelled = false }
     /// Клип в этом перетаскивании уже побывал на другой дорожке: вернувшись на родную, он больше не упирается в соседей, а встаёт перед/после них (они раздвигаются)
     var dragVisited = false
     /// Где клип схвачен мышью: время от его начала до точки захвата (на другой дорожке место определяет указатель, а не край клипа)

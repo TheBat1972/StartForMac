@@ -64,6 +64,11 @@ final class MontageWindowController: NSObject, NSWindowDelegate {
     private var panels: [NSWindow] = []
     private var monitor: Any?
     private var clickMonitor: Any?
+    private var upMonitor: Any?
+    /// Двойной щелчок по столу (дорожки, клипы, линейка) — пуск и пауза; выделение и выбранная дорожка остаются, какими были до щелчка
+    private var beforeClick: (sel: UUID?, extra: Set<UUID>, track: Int?)?
+    private var pendingDouble = false
+    private var pendingTime: Double?
     private var tearingDown = false
     private let model = MontageModel.shared
 
@@ -200,9 +205,34 @@ final class MontageWindowController: NSObject, NSWindowDelegate {
     }
 
     private func installMonitor() {
+        if upMonitor == nil {
+            upMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] e in
+                guard let self = self, self.pendingDouble else { return e }
+                self.pendingDouble = false
+                // после того как сам щелчок отработал (выбор клипа, дорожки) — всё возвращается как было, и пуск или пауза
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self else { return }
+                    let m = self.model
+                    if let b = self.beforeClick { m.selection = b.sel; m.extra = b.extra; m.activeTrack = b.track }
+                    // маркер — туда, где щёлкнули; стоял — пуск отсюда, играл — пауза, и маркер остаётся на месте щелчка
+                    let t = self.pendingTime
+                    self.pendingTime = nil
+                    let playing = m.playerURL == MEngine.liveURL && m.isPlaying
+                    if !playing, let t = t { m.playhead = t }
+                    if !playing { m.followKeepOffset = true } else { m.stopAt = t }
+                    m.togglePlay()
+                }
+                return e
+            }
+        }
         // щелчок вне поля ввода снимает с него фокус — иначе ⌘C, ⌘V и другие сочетания достаются полю поиска, а не монтажу
         if clickMonitor == nil {
             clickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
+                if let self = self, MSkimOverlay.V.onTimeline(e), !e.modifierFlags.contains(.command), !e.modifierFlags.contains(.shift),
+                   !e.modifierFlags.contains(.option), !e.modifierFlags.contains(.control) {
+                    if e.clickCount == 1 { self.beforeClick = (self.model.selection, self.model.extra, self.model.activeTrack) }
+                    else if e.clickCount == 2 { self.pendingDouble = true; self.pendingTime = MSkimOverlay.V.timeAt(e) ?? self.model.hoverTime }
+                }
                 // первый щелчок по неактивному окну монтажа не «тратится» на активацию: окно становится главным до разбора щелчка и тот сразу работает (тащит клип, ставит маркер)
                 if let self = self, let w = e.window, self.isMine(w), !w.isKeyWindow, w.canBecomeKey, NSApp.modalWindow == nil, !(w is NSPanel) {
                     w.makeKeyAndOrderFront(nil)
@@ -950,6 +980,8 @@ struct MontageProjectBar: View {
                         .help(T("Опишите словами, что искать в речи клипа: помощник отметит места по смыслу"))
                     Button(T("Почистить речь…")) { m.aiCleanSpeech() }.disabled(m.selection == nil).disabled(!ok)
                         .help(T("Запинки, слова-паразиты и повторы фраз: помощник покажет список, вырежется только после подтверждения"))
+                    Button(T("Убрать паузы…")) { m.removeSilence() }.disabled(m.selection == nil)
+                        .help(T("Найти тишину в звуке выбранного клипа и вырезать её, остальное сдвинется вплотную"))
                 }
                 Menu(T("Для публикации")) {
                     Button(T("Главы и описание…")) { m.aiChapters() }.disabled(m.selection == nil).disabled(!ok)
@@ -1789,6 +1821,16 @@ struct MSkimOverlay: NSViewRepresentable {
         /// Все слои наведения (у каждого окна стола свой): по ним видно, нажата ли кнопка мыши на монтажном столе
         static let all = NSHashTable<V>.weakObjects()
         /// Щелчок пришёлся на дорожки стола или на линейку над ними (маркер)
+        /// Время под щелчком (на дорожках и на линейке над ними), nil — щелчок не по столу
+        static func timeAt(_ e: NSEvent) -> Double? {
+            for v in all.allObjects where v.window === e.window && v.window != nil {
+                let p = v.convert(e.locationInWindow, from: nil)
+                var r = v.visibleRect
+                r.origin.y -= 40; r.size.height += 40
+                if r.contains(p), let m = v.m { return max(0, Double(p.x) / max(0.0001, m.pps)) }
+            }
+            return nil
+        }
         static func onTimeline(_ e: NSEvent) -> Bool {
             for v in all.allObjects where v.window === e.window && v.window != nil {
                 let p = v.convert(e.locationInWindow, from: nil)
@@ -3205,10 +3247,17 @@ struct MontageTimeline: View {
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("mtlH")).onChanged { v in
                     rulerDrag = true
-                    m.playhead = max(0, Double(v.location.x) / m.pps)
+                    let t = max(0, Double(v.location.x) / m.pps)
+                    // во время проигрывания простой щелчок по линейке ставит маркер после паузы двойного щелчка: двойной — пауза,
+                    // и тогда маркер заранее не прыгает (стол не уезжает за ним); тянут по линейке — маркер идёт сразу
+                    if m.playerURL == MEngine.liveURL && m.isPlaying && abs(v.translation.width) < 3 {
+                        if v.translation == .zero { m.deferTap { m.playhead = t } }
+                        return
+                    }
+                    m.cancelTap()
+                    m.playhead = t
                 }.onEnded { _ in rulerDrag = false })
-                .simultaneousGesture(TapGesture(count: 2).onEnded { m.playFromMarker() })
-                .help(T("Щелчок — поставить маркер, двойной щелчок — играть с этого места"))
+                .help(T("Щелчок — поставить маркер, двойной щелчок по столу — пуск или пауза"))
             if m.hasMarks {
                 let a = CGFloat((m.project.markIn ?? 0) * m.pps), b = CGFloat((m.project.markOut ?? m.total) * m.pps)
                 ZStack(alignment: .topLeading) {
@@ -3295,14 +3344,20 @@ struct MontageTimeline: View {
                         .overlay(m.trackLocked(t) ? Color.orange.opacity(0.10) : Color.clear)
                         .overlay(Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 1), alignment: .bottom)
                         .contentShape(Rectangle())
-                        .onTapGesture { m.selection = nil; m.activeTrack = t; m.markerToHover() }      // любой щелчок по дорожке — маркер сюда
+                        .onTapGesture {
+                            // любой щелчок по дорожке — маркер сюда; выбор дорожки — после паузы двойного щелчка (двойной — пуск или пауза)
+                            let h = m.hoverTime
+                            let playing = m.playerURL == MEngine.liveURL && m.isPlaying
+                            if !playing && (NSApp.currentEvent?.clickCount ?? 1) < 2 { m.markerTo(h) }
+                            m.deferTap { if playing { m.markerTo(h) }; m.selection = nil; m.activeTrack = t }
+                        }
                 }
             }
             .contentShape(Rectangle())
             .onTapGesture { m.selection = nil }
             .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("mtl"))
                 .onChanged { v in
-                    if marquee == nil { marqueeBase = NSEvent.modifierFlags.contains(.shift) ? m.selectedIDs : [] }
+                    if marquee == nil { m.cancelTap(); marqueeBase = NSEvent.modifierFlags.contains(.shift) ? m.selectedIDs : [] }
                     let r = CGRect(x: min(v.startLocation.x, v.location.x), y: min(v.startLocation.y, v.location.y),
                                    width: abs(v.location.x - v.startLocation.x), height: abs(v.location.y - v.startLocation.y))
                     marquee = r
@@ -3382,6 +3437,9 @@ struct MLive<Content: View>: View {
 struct MFollowLine: View {
     @ObservedObject var m: MontageModel
     let link: MScrollLink
+    /// Пуск двойным щелчком по столу: маркер держится там же на экране, где был при пуске (стол не прыгает к середине)
+    private final class Anchor { var off: CGFloat? }
+    @State private var anchor = Anchor()
 
     var body: some View {
         TimelineView(.animation) { ctx in
@@ -3393,6 +3451,7 @@ struct MFollowLine: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .allowsHitTesting(false)
+        .onDisappear { m.followKeepOffset = false }
     }
 
     /// Ставит стол так, чтобы маркер был посередине (у краёв — как получится); возвращает положение маркера на экране
@@ -3402,7 +3461,12 @@ struct MFollowLine: View {
         let vis = sv.contentView.bounds
         let docW = sv.documentView?.frame.width ?? 0
         let px = CGFloat(est * m.pps)
-        let want = min(max(0, px - vis.width / 2), max(0, docW - vis.width))
+        var off = vis.width / 2
+        if m.followKeepOffset {
+            if anchor.off == nil { anchor.off = min(max(0, px - vis.minX), vis.width - 1) }
+            off = anchor.off ?? off
+        }
+        let want = min(max(0, px - off), max(0, docW - vis.width))
         var now = want
         let gap = want - vis.minX
         if abs(gap) > 8 {
@@ -3719,6 +3783,15 @@ struct MClipView: View {
             if clip.kind == .video || clip.kind == .image { m.finishMatchColor(reference: clip, at: Double(v.location.x) / max(1, m.pps)) } else { m.cancelMatchColorPick() }
         }, including: m.matchPicking ? .all : .none)
         .onTapGesture {
+            // обычный щелчок (без ⇧, не в режиме образца и связывания): маркер сюда, выбор клипа — после паузы двойного щелчка;
+            // пришёл второй щелчок — это пуск или пауза, первый ничего не выбирает. Во время проигрывания и маркер ждёт (иначе прыжок)
+            if !m.matchPicking && m.linkingFrom == nil && !NSEvent.modifierFlags.contains(.shift) {
+                let t = m.hoverTime, id = clip.id
+                let playing = m.playerURL == MEngine.liveURL && m.isPlaying
+                if !playing && (NSApp.currentEvent?.clickCount ?? 1) < 2 { m.markerTo(t) }
+                m.deferTap { if playing { m.markerTo(t) }; m.extra.removeAll(); m.selection = id }
+                return
+            }
             if !m.matchPicking && m.linkingFrom == nil { m.markerToHover() }      // любой щелчок по клипу — маркер сюда (кроме выбора образца и связывания)
             if m.matchPicking {
                 // клип-образец уже выбран жестом выше

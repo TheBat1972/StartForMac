@@ -1,5 +1,35 @@
 # Что нового / What's new
 
+### Версия 24.2
+
+**Добавлено**
+
+- «Монтаж»: «Убрать паузы…» есть и в меню «Речь и поиск» помощника ИИ (работает без помощника).
+- «Монтаж»: двойной щелчок по столу (дорожки, клипы, линейка) ставит маркер на место щелчка и запускает проигрывание, а если оно идёт — останавливает; выбор клипа и дорожки не меняется.
+
+**Изменено**
+
+- «Монтаж»: «Убрать паузы…» обрабатывает каждый выбранный клип по его тишине; с прилипанием всё собирается вплотную, без прилипания на месте пауз остаются промежутки.
+
+**Исправлено**
+
+- «Монтаж»: «Убрать паузы…» с несколькими выбранными клипами больше не создаёт лишних связанных клипов и наложений.
+
+### Version 24.2
+
+**Added**
+
+- Montage: “Remove silences…” is also in the AI assistant’s “Speech and search” menu (works without the assistant).
+- Montage: a double click on the timeline (tracks, clips, ruler) moves the marker to the click and starts playback, or stops it if it is playing; the clip and track selection stays as it was.
+
+**Changed**
+
+- Montage: “Remove silences…” handles each selected clip by its own silence; with Snapping on everything closes up, with it off gaps stay where the pauses were.
+
+**Fixed**
+
+- Montage: “Remove silences…” with several selected clips no longer creates extra linked clips and overlaps.
+
 ### Версия 24.1
 
 **Добавлено**
