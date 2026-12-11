@@ -292,13 +292,20 @@ struct ImageEditorView: View {
                 .allowsHitTesting(false)
             Rectangle().strokeBorder(Color.white, lineWidth: 1.5)
                 .frame(width: r.width, height: r.height).offset(x: r.minX, y: r.minY)
+                .allowsHitTesting(false)
+            // перемещение: жест на неподвижной области всей картинки (а не на самой рамке, которая едет за мышью); берётся, если нажали внутри рамки
+            Color.clear
+                .frame(width: fit.width, height: fit.height).offset(x: fit.minX, y: fit.minY)
                 .contentShape(Rectangle())
-                .gesture(DragGesture().onChanged { v in
-                    if dragStart == nil { dragStart = c }
+                .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("imgCrop")).onChanged { v in
+                    if dragStart == nil {
+                        guard r.contains(v.startLocation) else { return }
+                        dragStart = c
+                    }
                     guard let s0 = dragStart else { return }
                     var n = s0
-                    n.origin.x = min(max(0, s0.minX + v.translation.width / fit.width), 1 - s0.width)
-                    n.origin.y = min(max(0, s0.minY + v.translation.height / fit.height), 1 - s0.height)
+                    n.origin.x = max(0, min(s0.minX + v.translation.width / fit.width, 1 - s0.width))
+                    n.origin.y = max(0, min(s0.minY + v.translation.height / fit.height, 1 - s0.height))
                     edit.crop = n
                 }.onEnded { _ in dragStart = nil })
             ForEach(0..<4, id: \.self) { k in
@@ -307,13 +314,14 @@ struct ImageEditorView: View {
                     .frame(width: 12, height: 12)
                     .shadow(color: .black.opacity(0.4), radius: 1)
                     .offset(x: px - 6, y: py - 6)
-                    .gesture(DragGesture().onChanged { v in
+                    .gesture(DragGesture(coordinateSpace: .named("imgCrop")).onChanged { v in
                         if dragStart == nil { dragStart = c }
                         guard let s0 = dragStart else { return }
                         edit.crop = resized(s0, corner: k, dx: v.translation.width / fit.width, dy: v.translation.height / fit.height)
                     }.onEnded { _ in dragStart = nil })
             }
         }
+        .coordinateSpace(name: "imgCrop")
     }
 
     /// Рамка после того, как угол k (0 — левый верхний, 1 — правый верхний, 2 — левый нижний, 3 — правый нижний) сдвинули на dx, dy

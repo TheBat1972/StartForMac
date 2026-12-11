@@ -34,19 +34,23 @@ final class ImageConverter: ObservableObject {
 
     @Published var jobs: [ImageJob] = []
     @Published private(set) var isRunning = false
-    @Published var format: ImgFormat { didSet { UserDefaults.standard.set(format.rawValue, forKey: "img.format") } }
-    @Published var quality: Int { didSet { UserDefaults.standard.set(quality, forKey: "img.quality") } }
+    @Published var format: ImgFormat { didSet { UserDefaults.standard.set(format.rawValue, forKey: "img.format"); settingsChanged() } }
+    @Published var quality: Int { didSet { UserDefaults.standard.set(quality, forKey: "img.quality"); settingsChanged() } }
     /// Длинная сторона в пикселях; 0 — как в оригинале, -1 — своё значение из customSide
-    @Published var sizeChoice: Int { didSet { UserDefaults.standard.set(sizeChoice, forKey: "img.size") } }
-    @Published var customSide: String { didSet { UserDefaults.standard.set(customSide, forKey: "img.customSide") } }
+    @Published var sizeChoice: Int { didSet { UserDefaults.standard.set(sizeChoice, forKey: "img.size"); settingsChanged() } }
+    @Published var customSide: String { didSet { UserDefaults.standard.set(customSide, forKey: "img.customSide"); settingsChanged() } }
     /// 0 — по длинной стороне (только уменьшение), 1 — точный размер «ширина × высота»
-    @Published var sizeMode: Int { didSet { UserDefaults.standard.set(sizeMode, forKey: "img.sizeMode") } }
-    @Published var exactW: String { didSet { UserDefaults.standard.set(exactW, forKey: "img.exactW") } }
-    @Published var exactH: String { didSet { UserDefaults.standard.set(exactH, forKey: "img.exactH") } }
+    @Published var sizeMode: Int { didSet { UserDefaults.standard.set(sizeMode, forKey: "img.sizeMode"); settingsChanged() } }
+    @Published var exactW: String { didSet { UserDefaults.standard.set(exactW, forKey: "img.exactW"); settingsChanged() } }
+    @Published var exactH: String { didSet { UserDefaults.standard.set(exactH, forKey: "img.exactH"); settingsChanged() } }
     /// Как вогнать в точный размер: 0 — растянуть, 1 — вписать целиком (поля), 2 — заполнить (лишнее обрезается)
-    @Published var fitMode: Int { didSet { UserDefaults.standard.set(fitMode, forKey: "img.fitMode") } }
+    @Published var fitMode: Int { didSet { UserDefaults.standard.set(fitMode, forKey: "img.fitMode"); settingsChanged() } }
     /// Убирать из файла геопозицию, модель камеры и прочие метаданные (по умолчанию — да)
-    @Published var stripMeta: Bool { didSet { UserDefaults.standard.set(stripMeta, forKey: "img.strip") } }
+    /// Сделать иконку: 0 — нет, 1 — .icns (Mac), 2 — .ico (Windows), 3 — папка AppIcon.appiconset для Xcode
+    @Published var iconKind: Int { didSet { UserDefaults.standard.set(iconKind, forKey: "img.icon"); settingsChanged() } }
+    /// Иконка со скруглением и мягкой тенью, как у приложений macOS (картинка заполняет скруглённый квадрат)
+    @Published var iconRound: Bool { didSet { UserDefaults.standard.set(iconRound, forKey: "img.iconRound"); settingsChanged() } }
+    @Published var stripMeta: Bool { didSet { UserDefaults.standard.set(stripMeta, forKey: "img.strip"); settingsChanged() } }
 
     static let sizes = [0, 3840, 2560, 1920, 1600, 1280, 1024, 800, 640]
     private var stopRequested = false
@@ -54,6 +58,8 @@ final class ImageConverter: ObservableObject {
     init() {
         let d = UserDefaults.standard
         format = ImgFormat(rawValue: d.string(forKey: "img.format") ?? "") ?? .keep
+        iconKind = min(3, max(0, d.integer(forKey: "img.icon")))
+        iconRound = d.bool(forKey: "img.iconRound")
         let q = d.integer(forKey: "img.quality")
         quality = (30...100).contains(q) ? q : 80
         let s = d.object(forKey: "img.size") as? Int ?? 0
@@ -98,6 +104,12 @@ final class ImageConverter: ObservableObject {
         }
     }
 
+    /// Настройки поменялись: уже сделанные картинки снова встают в очередь, кнопка «Конвертировать» загорается
+    private func settingsChanged() {
+        guard !isRunning else { return }
+        for i in jobs.indices { if case .done = jobs[i].state { jobs[i].state = .waiting } }
+    }
+
     func remove(_ id: UUID) { jobs.removeAll { $0.id == id && !$0.state.isRunning } }
     func retry(_ id: UUID) { if let i = jobs.firstIndex(where: { $0.id == id }), jobs[i].state.canRetry { jobs[i].state = .waiting } }
     func clearFinished() { jobs.removeAll { $0.state.isFinished } }
@@ -130,14 +142,14 @@ final class ImageConverter: ObservableObject {
         }
         jobs[i].state = .running(-1)
         let job = jobs[i]
-        let fmt = format, q = quality, side = maxSide, strip = stripMeta, exact = exactSize, fit = fitMode
+        let icon = iconKind, round = iconRound, fmt = format, q = quality, side = maxSide, strip = stripMeta, exact = exactSize, fit = fitMode
         let dir = defaultOutputDir(for: job.input)
         DispatchQueue.global(qos: .userInitiated).async {
-            let r = Self.convert(job.input, format: fmt, quality: q, maxSide: side, strip: strip, dir: dir, exact: exact, fit: fit, edit: job.edit)
+            let r = Self.convert(job.input, format: fmt, quality: q, maxSide: side, strip: strip, dir: dir, exact: exact, fit: fit, edit: job.edit, icon: icon, round: round)
             DispatchQueue.main.async {
                 if let k = self.jobs.firstIndex(where: { $0.id == job.id }) {
                     switch r {
-                    case .success(let url): self.jobs[k].state = .done(output: url, size: fileSize(url))
+                    case .success(let url): self.jobs[k].state = .done(output: url, size: Self.itemSize(url))
                     case .failure(let e): self.jobs[k].state = .failed(e.message)
                     }
                 }
@@ -150,7 +162,7 @@ final class ImageConverter: ObservableObject {
 
     /// Читает картинку, при необходимости уменьшает (с учётом поворота из EXIF) и записывает в выбранном формате
     static func convert(_ input: URL, format: ImgFormat, quality: Int, maxSide: Int, strip: Bool, dir: URL,
-                        exact: (w: Int, h: Int)? = nil, fit: Int = 1, edit: ImgEdit = ImgEdit()) -> Result<URL, ImgError> {
+                        exact: (w: Int, h: Int)? = nil, fit: Int = 1, edit: ImgEdit = ImgEdit(), icon: Int = 0, round: Bool = false) -> Result<URL, ImgError> {
         guard let src = CGImageSourceCreateWithURL(input as CFURL, nil), CGImageSourceGetCount(src) > 0,
               let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] else {
             return .failure(ImgError(message: L("img.errOpen")))
@@ -160,7 +172,7 @@ final class ImageConverter: ObservableObject {
         let longest = max(w, h)
         // не увеличиваем: если нужная сторона больше исходной, размер остаётся прежним
         // с правкой картинка читается целиком: кадрирование берёт часть, уменьшение — уже после правки
-        let target = (exact != nil || edit.isActive) ? longest : ((maxSide > 0 && maxSide < longest) ? maxSide : longest)
+        let target = (icon != 0 || exact != nil || edit.isActive) ? longest : ((maxSide > 0 && maxSide < longest) ? maxSide : longest)
         let opts: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
@@ -182,6 +194,7 @@ final class ImageConverter: ObservableObject {
             else if t?.conforms(to: .tiff) == true { out = .tiff }
             else { out = .png }
         }
+        if icon != 0 { return makeIcon(cg, base: input.deletingPathExtension().lastPathComponent, kind: icon, dir: dir, round: round) }
         // точный размер: картинка вгоняется в ширину × высоту (здесь можно и увеличивать)
         if let e = exact {
             let alpha = out == .png || out == .tiff || out == .heic
@@ -246,6 +259,118 @@ final class ImageConverter: ObservableObject {
     }
 }
 
+extension ImageConverter {
+    /// Квадрат side×side: картинка вписана целиком, поля прозрачные
+    static func iconSquare(_ cg: CGImage, _ side: Int, round: Bool = false) -> CGImage? {
+        guard let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .high
+        let S = CGFloat(side), iw = CGFloat(cg.width), ih = CGFloat(cg.height)
+        if round {
+            // сетка иконок macOS: тело 80 % холста, углы около 22 %, мягкая тень снизу; картинка заполняет тело
+            let body = S * 0.8047, r = body * 0.2237
+            let box = CGRect(x: (S - body) / 2, y: (S - body) / 2, width: body, height: body)
+            let path = CGPath(roundedRect: box, cornerWidth: r, cornerHeight: r, transform: nil)
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: -S * 0.01), blur: S * 0.025, color: CGColor(gray: 0, alpha: 0.35))
+            ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+            ctx.addPath(path); ctx.fillPath()
+            ctx.restoreGState()
+            ctx.saveGState()
+            ctx.addPath(path); ctx.clip()
+            let kf = max(body / iw, body / ih)
+            ctx.draw(cg, in: CGRect(x: (S - iw * kf) / 2, y: (S - ih * kf) / 2, width: iw * kf, height: ih * kf))
+            ctx.restoreGState()
+            return ctx.makeImage()
+        }
+        let k = min(S / iw, S / ih)
+        ctx.draw(cg, in: CGRect(x: (S - iw * k) / 2, y: (S - ih * k) / 2, width: iw * k, height: ih * k))
+        return ctx.makeImage()
+    }
+
+    /// Размер файла или всей папки (набор иконок для Xcode — папка)
+    static func itemSize(_ u: URL) -> Int64 {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: u.path, isDirectory: &isDir), isDir.boolValue,
+              let en = FileManager.default.enumerator(at: u, includingPropertiesForKeys: [.fileSizeKey]) else { return fileSize(u) }
+        var n: Int64 = 0
+        for case let f as URL in en { n += fileSize(f) }
+        return n
+    }
+
+    static func pngData(_ cg: CGImage) -> Data? {
+        let d = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(d, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dest, cg, nil)
+        return CGImageDestinationFinalize(dest) ? d as Data : nil
+    }
+
+    private static func freeURL(_ dir: URL, _ base: String, _ ext: String) -> URL {
+        var url = dir.appendingPathComponent(base + (ext.isEmpty ? "" : "." + ext))
+        var n = 1
+        while FileManager.default.fileExists(atPath: url.path) {
+            url = dir.appendingPathComponent("\(base) (\(n))" + (ext.isEmpty ? "" : "." + ext))
+            n += 1
+        }
+        return url
+    }
+
+    /// Иконка из картинки: 1 — .icns, 2 — .ico, 3 — AppIcon.appiconset для Xcode (внутри папки «имя-icon»)
+    static func makeIcon(_ cg: CGImage, base: String, kind: Int, dir: URL, round: Bool = false) -> Result<URL, ImgError> {
+        let fail = Result<URL, ImgError>.failure(ImgError(message: L("img.errWrite")))
+        func sq(_ s: Int) -> CGImage? { iconSquare(cg, s, round: round) }
+        let fm = FileManager.default
+        switch kind {
+        case 1:
+            let url = freeURL(dir, base + "-icon", "icns")
+            let temp = dir.appendingPathComponent("." + url.lastPathComponent + ".partial")
+            try? fm.removeItem(at: temp)
+            guard let t = UTType("com.apple.icns"), let dest = CGImageDestinationCreateWithURL(temp as CFURL, t.identifier as CFString, 6, nil) else { return fail }
+            for s in [16, 32, 128, 256, 512, 1024] { if let im = sq(s) { CGImageDestinationAddImage(dest, im, nil) } }
+            guard CGImageDestinationFinalize(dest) else { try? fm.removeItem(at: temp); return fail }
+            do { try fm.moveItem(at: temp, to: url) } catch { try? fm.removeItem(at: temp); return .failure(ImgError(message: error.localizedDescription)) }
+            return .success(url)
+        case 2:
+            // .ico: заголовок, записи и PNG-картинки внутри (так понимают Windows с Vista и браузеры)
+            let sizes = [16, 24, 32, 48, 64, 128, 256]
+            var pngs: [(Int, Data)] = []
+            for s in sizes { if let im = sq(s), let d = pngData(im) { pngs.append((s, d)) } }
+            guard !pngs.isEmpty else { return fail }
+            var out = Data()
+            func le16(_ v: Int) { out.append(UInt8(v & 255)); out.append(UInt8((v >> 8) & 255)) }
+            func le32(_ v: Int) { for i in 0..<4 { out.append(UInt8((v >> (8 * i)) & 255)) } }
+            le16(0); le16(1); le16(pngs.count)
+            var off = 6 + 16 * pngs.count
+            for (s, d) in pngs {
+                out.append(UInt8(s >= 256 ? 0 : s)); out.append(UInt8(s >= 256 ? 0 : s)); out.append(0); out.append(0)
+                le16(1); le16(32); le32(d.count); le32(off)
+                off += d.count
+            }
+            for (_, d) in pngs { out.append(d) }
+            let url = freeURL(dir, base + "-icon", "ico")
+            do { try out.write(to: url, options: .atomic) } catch { return .failure(ImgError(message: error.localizedDescription)) }
+            return .success(url)
+        default:
+            // набор для Xcode: «имя-icon/AppIcon.appiconset» с PNG всех размеров и Contents.json (iPhone, iPad и Mac)
+            let outer = freeURL(dir, base + "-icon", "")
+            let set = outer.appendingPathComponent("AppIcon.appiconset")
+            do { try fm.createDirectory(at: set, withIntermediateDirectories: true) } catch { return .failure(ImgError(message: error.localizedDescription)) }
+            for s in [16, 32, 64, 128, 256, 512, 1024] {
+                guard let im = sq(s), let d = pngData(im) else { return fail }
+                do { try d.write(to: set.appendingPathComponent("icon_\(s).png")) } catch { return .failure(ImgError(message: error.localizedDescription)) }
+            }
+            var imgs = ["{\"filename\":\"icon_1024.png\",\"idiom\":\"universal\",\"platform\":\"ios\",\"size\":\"1024x1024\"}"]
+            for (pt, sc) in [(16, 1), (16, 2), (32, 1), (32, 2), (128, 1), (128, 2), (256, 1), (256, 2), (512, 1), (512, 2)] {
+                imgs.append("{\"filename\":\"icon_\(pt * sc).png\",\"idiom\":\"mac\",\"scale\":\"\(sc)x\",\"size\":\"\(pt)x\(pt)\"}")
+            }
+            let json = "{\"images\":[" + imgs.joined(separator: ",") + "],\"info\":{\"author\":\"xcode\",\"version\":1}}"
+            do { try json.write(to: set.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8) } catch { return .failure(ImgError(message: error.localizedDescription)) }
+            return .success(outer)
+        }
+    }
+}
+
 func chooseImageFiles() -> [URL] {
     let p = NSOpenPanel()
     p.allowsMultipleSelection = true
@@ -264,13 +389,29 @@ struct ImagesView: View {
     var body: some View {
         SectionPage {
             VStack(alignment: .leading, spacing: 9) {
-                OptionRow(L("pre.title"), alignment: .center) { PresetBar(presets: c.presets) }
-                OptionRow(L("common.format")) {
-                    Picker("", selection: $c.format) {
-                        ForEach(ImgFormat.allCases) { Text($0.title).tag($0) }
+                if c.iconKind == 0 {
+                    OptionRow(L("pre.title"), alignment: .center) { PresetBar(presets: c.presets) }
+                    OptionRow(L("common.format")) {
+                        Picker("", selection: $c.format) {
+                            ForEach(ImgFormat.allCases) { Text($0.title).tag($0) }
+                        }
+                        .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    }
+                }
+                OptionRow(L("img.icon")) {
+                    Picker("", selection: $c.iconKind) {
+                        Text(L("img.iconNone")).tag(0)
+                        Text(".icns").tag(1)
+                        Text(".ico").tag(2)
+                        Text("Xcode").tag(3)
                     }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
                 }
+                if c.iconKind != 0 {
+                    OptionRow("") { Toggle(L("img.iconRound"), isOn: $c.iconRound).toggleStyle(.checkbox) }
+                    OptionRow("") { HintText(L("img.iconHint")) }
+                }
+                if c.iconKind == 0 {
                 OptionRow(L("img.size")) {
                     Picker("", selection: $c.sizeMode) {
                         Text(L("img.byLongSide")).tag(0)
@@ -325,6 +466,7 @@ struct ImagesView: View {
                 }
                 OptionRow(L("img.meta")) {
                     Toggle(L("img.metaStrip"), isOn: $c.stripMeta).toggleStyle(.checkbox)
+                }
                 }
                 OptionRow(L("common.saveTo")) { Text(L("common.toDownloads")) }
             }

@@ -2633,7 +2633,7 @@ private let translations: [String: String] = [
     "Выбрать файл…": "Choose File…",
     "Вернуть исходную иконку": "Restore Original Icon",
     "Иконка для «%@»": "Icon for “%@”",
-    "Выберите картинку (PNG, JPEG, ICNS…)": "Choose an image (PNG, JPEG, ICNS…)",
+    "Выберите картинку (PNG, JPEG, ICNS, ICO…)": "Choose an image (PNG, JPEG, ICNS, ICO…)",
     "P — пауза, Esc — заново": "P — pause, Esc — restart",
     "Запишем результат?": "Save your score?",
     "Если в программе есть несохранённые данные, она сама спросит, что делать": "If an app has unsaved data, it will ask what to do",

@@ -4,7 +4,12 @@
 
 **Добавлено**
 
+- «Сменить иконку…»: файл с диска можно выбрать и в форматах ICO и WebP.
+- «Загрузка и конвертация»: в картинках параметр «Иконка» — из картинки получается .icns для Mac, .ico для Windows и сайтов или набор AppIcon.appiconset для Xcode; переключатель скругляет углы и добавляет тень, как у иконок macOS.
+
 **Изменено**
+
+- «Загрузка и конвертация»: в картинках при смене настроек уже сделанные файлы снова встают в очередь, и кнопка «Конвертировать» загорается.
 
 **Исправлено**
 
@@ -12,7 +17,12 @@
 
 **Added**
 
+- “Change icon…”: ICO and WebP files can now be chosen from disk.
+- Download and Convert: the Pictures section has an “Icon” option — a picture becomes an .icns file for Mac, an .ico file for Windows and websites, or an AppIcon.appiconset set for Xcode; a switch rounds the corners and adds a shadow like macOS icons.
+
 **Changed**
+
+- Download and Convert: in Pictures, changing a setting puts already converted files back in the queue and lights up the Convert button.
 
 **Fixed**
 

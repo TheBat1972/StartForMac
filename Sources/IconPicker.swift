@@ -166,10 +166,10 @@ final class IconPickerController: NSObject, NSWindowDelegate {
     private func pickFile(apply: @escaping (NSImage) -> Void) {
         guard let w = window else { return }
         let panel = NSOpenPanel()
-        panel.message = T("Выберите картинку (PNG, JPEG, ICNS…)")
+        panel.message = T("Выберите картинку (PNG, JPEG, ICNS, ICO…)")
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        panel.allowedContentTypes = [.png, .jpeg, .icns, .tiff, .gif, .heic, .bmp]
+        panel.allowedContentTypes = [.png, .jpeg, .icns, .ico, .tiff, .gif, .heic, .bmp, .webP]
         panel.beginSheetModal(for: w) { response in
             guard response == .OK, let url = panel.url else { return }
             if let img = NSImage(contentsOf: url) { apply(img) }
