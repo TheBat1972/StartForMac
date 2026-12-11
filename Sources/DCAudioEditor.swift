@@ -129,7 +129,7 @@ struct AudioEditorView: View {
                 let w = g.size.width
                 let x: (Double) -> CGFloat = { v in dur > 0 ? CGFloat(v / dur) * w : 0 }
                 ZStack(alignment: .leading) {
-                    Color(nsColor: .textBackgroundColor)
+                    MTheme.panel
                     if let img = wave.image {
                         Image(nsImage: img).resizable().frame(width: w, height: g.size.height)
                     } else {
@@ -180,7 +180,7 @@ struct AudioEditorView: View {
         }
         .padding(10)
         .frame(width: 820, height: 620)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(MTheme.window)
         .mToolStyle()
         .onAppear {
             audio.onTime = { s in fromPlayer = true; t = min(s, maxT) }

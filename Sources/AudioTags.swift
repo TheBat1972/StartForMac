@@ -529,7 +529,7 @@ struct ATPanel: View {
         }
         .padding(10)
         .frame(minWidth: 980, minHeight: 640)
-        .background(Color(NSColor.windowBackgroundColor))
+        .background(MTheme.window)
         .onChange(of: m.selection) { _ in m.selectionChanged() }
         .onDrop(of: [UTType.fileURL], isTargeted: $dropTargeted) { providers in
             for p in providers { loadDroppedFile(p) { u in DispatchQueue.main.async { m.add([u]) } } }

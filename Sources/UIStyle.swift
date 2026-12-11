@@ -15,16 +15,37 @@ enum MTheme {
     /// Контур поплотнее: у выпуклых элементов и миниатюр
     static let hairlineStrong = dyn(NSColor.black.withAlphaComponent(0.18), NSColor.white.withAlphaComponent(0.18))
     /// Бликовая кромка сверху: в светлой теме белая, в тёмной едва заметная
-    static let highlight = dyn(NSColor.white.withAlphaComponent(0.9), NSColor.white.withAlphaComponent(0.08))
+    static let highlight = dyn(NSColor.white.withAlphaComponent(0.6), NSColor.white.withAlphaComponent(0.08))
     /// Утопленное поле (поиск, переключатели)
     static let fieldFill = dyn(NSColor.black.withAlphaComponent(0.05), NSColor.white.withAlphaComponent(0.07))
     /// Приподнятая поверхность (выбранный сегмент, кнопка)
-    static let raisedTop = dyn(NSColor(white: 1.0, alpha: 1), NSColor(white: 1.0, alpha: 0.17))
+    static let raisedTop = dyn(NSColor(white: 0.985, alpha: 1), NSColor(white: 1.0, alpha: 0.17))
     static let raisedBottom = dyn(NSColor(white: 0.935, alpha: 1), NSColor(white: 1.0, alpha: 0.10))
+    /// Фон зон-карточек: мягче системного (в светлой теме не чисто белый, в тёмной не почти чёрный)
+    static let panel = dyn(NSColor(white: 0.955, alpha: 1), NSColor(white: 0.185, alpha: 1))
     /// Тень: в тёмной теме глубже, чтобы читалась
     /// Внутренняя тень утопленных полей
     static let innerShadow = dyn(NSColor.black.withAlphaComponent(0.16), NSColor.black.withAlphaComponent(0.50))
     static let shadow = dyn(NSColor.black.withAlphaComponent(0.13), NSColor.black.withAlphaComponent(0.45))
+}
+
+extension MTheme {
+    /// Фон окон: в тёмной теме чуть светлее системного почти-чёрного, в светлой — как системный
+    static let windowNS = NSColor(name: nil) { ap in
+        ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.15, alpha: 1) : NSColor(white: 0.925, alpha: 1)
+    }
+    static let window = Color(nsColor: windowNS)
+    private static var observing = false
+    /// Обычные окна (с системным фоном) получают этот мягкий фон при показе: окна инструментов, настройки, «Монтаж»
+    static func installWindowTone() {
+        guard !observing else { return }
+        observing = true
+        NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { n in
+            guard let w = n.object as? NSWindow, w.styleMask.contains(.titled), !(w is NSPanel), w.isOpaque,
+                  w.backgroundColor == NSColor.windowBackgroundColor else { return }
+            w.backgroundColor = windowNS
+        }
+    }
 }
 
 extension MTheme {
@@ -72,7 +93,7 @@ extension View {
     func mZone() -> some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         return self
-            .background(shape.fill(Color(nsColor: .controlBackgroundColor)))
+            .background(shape.fill(MTheme.panel))
             .clipShape(shape)
             .overlay(shape.strokeBorder(MTheme.hairline, lineWidth: 0.75).allowsHitTesting(false))
             .overlay(shape.strokeBorder(LinearGradient(colors: [MTheme.highlight, .clear], startPoint: .top, endPoint: .center), lineWidth: 0.75)
@@ -487,7 +508,7 @@ extension View {
     func mDialog(radius: CGFloat = 12) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         return self
-            .background(shape.fill(Color(nsColor: .windowBackgroundColor)))
+            .background(shape.fill(MTheme.panel))
             .clipShape(shape)
             .overlay(shape.strokeBorder(MTheme.hairlineStrong, lineWidth: 0.75).allowsHitTesting(false))
             .overlay(shape.strokeBorder(LinearGradient(colors: [MTheme.highlight, .clear], startPoint: .top, endPoint: .center), lineWidth: 0.75)

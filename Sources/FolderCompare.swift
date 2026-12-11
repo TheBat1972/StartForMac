@@ -502,7 +502,7 @@ struct CmpPanel: View {
         }
         .padding(10)
         .frame(minWidth: 900, minHeight: 560)
-        .background(Color(NSColor.windowBackgroundColor))
+        .background(MTheme.window)
         .sheet(item: $diffRow) { r in CmpDiffView(row: r) { diffRow = nil } }
     }
 }

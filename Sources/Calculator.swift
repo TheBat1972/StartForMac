@@ -26,7 +26,7 @@ struct DigitalDisplay: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 12).fill(Color(NSColor.controlBackgroundColor))
+            RoundedRectangle(cornerRadius: 12).fill(MTheme.panel)
             RoundedRectangle(cornerRadius: 12).stroke(Color.gray.opacity(0.55), lineWidth: 1)
             VStack(alignment: .trailing, spacing: 0) {
                 // ячейки памяти: M1 слева, M2 справа, рядом мелко — содержимое

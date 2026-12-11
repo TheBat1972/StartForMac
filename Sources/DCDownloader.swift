@@ -332,7 +332,7 @@ struct DownloadView: View {
                         .allowsHitTesting(false)
                     }
                 }
-                .background(Color(NSColor.textBackgroundColor))
+                .background(MTheme.panel)
             }
         } bottom: {
             HStack {

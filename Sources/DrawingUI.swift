@@ -888,7 +888,7 @@ struct DPanel: View {
         }
         .padding(10)
         .frame(minWidth: 900, minHeight: 560)
-        .background(Color(NSColor.windowBackgroundColor))
+        .background(MTheme.window)
         .onDrop(of: [UTType.fileURL], isTargeted: $dropTargeted) { providers in
             if let p = providers.first { loadDroppedFile(p) { u in DispatchQueue.main.async { m.open(url: u) } } }
             return true

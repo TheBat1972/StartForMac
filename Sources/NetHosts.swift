@@ -113,7 +113,7 @@ struct HostsView: View {
                 }
                 .padding(8).frame(maxWidth: .infinity, alignment: .leading)
             }
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color(NSColor.textBackgroundColor)))
+            .background(RoundedRectangle(cornerRadius: 8).fill(MTheme.panel))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.15)))
             Text(T("Файл hosts сопоставляет имена сайтов с адресами раньше любого DNS. Запись с адресом 0.0.0.0 или 127.0.0.1 «гасит» сайт: он не открывается. Обычные строки (localhost, broadcasthost) не трогаем."))
                 .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)

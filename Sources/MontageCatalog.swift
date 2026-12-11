@@ -14,7 +14,7 @@ struct MontageCatalogView: View {
         }
         .padding(10)
         .frame(minWidth: 460, minHeight: 420)
-        .background(Color(NSColor.windowBackgroundColor))
+        .background(MTheme.window)
     }
 }
 

@@ -267,6 +267,15 @@ final class MontageWindowController: NSObject, NSWindowDelegate {
             if e.keyCode == 6 { shift ? m.redo() : m.undo(); return true }       // ⌘Z, ⇧⌘Z
             if e.keyCode == 1 { MontageIO.save(m, asNew: shift); return true }  // ⌘S, ⇧⌘S
             if e.keyCode == 31 { MontageIO.open(m); return true }                // ⌘O
+            if e.keyCode == 45 && !shift && !e.modifierFlags.contains(.option) { m.newRequest += 1; return true }      // ⌘N — новый проект
+            if e.keyCode == 3 && !e.modifierFlags.contains(.control) {       // ⌘F — вывод в файл; ⇧⌘F — выбранные дорожки в библиотеку; ⌥⇧⌘F — быстрый черновой
+                let alt = e.modifierFlags.contains(.option)
+                if shift && alt { if m.total >= 0.1, m.engineActive { m.draftExport() } }
+                else if shift { if m.canExportTracks { m.exportSelectedTracksToLibrary() } }
+                else if !alt { m.exportRequest += 1 }
+                else { return false }
+                return true
+            }
             let alt = e.modifierFlags.contains(.option)
             if e.keyCode == 0 && e.modifierFlags.contains(.control) && !shift && !alt { m.selectTrack(); return true }   // ⌃⌘A — выделить всю дорожку
             if e.keyCode == 0 && !shift && !alt { m.selectAllClips(); return true }    // ⌘A — выделить весь монтаж
@@ -441,7 +450,7 @@ struct MontageBusyOverlay: View {
                     }
                 }
                 .padding(.horizontal, 30).padding(.vertical, 22)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Color(NSColor.windowBackgroundColor)))
+                .background(RoundedRectangle(cornerRadius: 12).fill(MTheme.panel))
                 .shadow(radius: 12)
             }
             .contentShape(Rectangle())
@@ -851,10 +860,10 @@ struct MontageProjectBar: View {
         let cur = "\(m.project.width)x\(m.project.height)"
         HStack(spacing: 8) {
             MFrozenMenu(key: mfKey("L744\(ToolsManager.shared.tools != nil)\(m.engineActive)")) {      // ffmpeg и движок в ключе: меню не застревает в состоянии «ещё не готово»
-                Button(T("Открыть")) { MontageIO.open(m) }
-                Button(T("Сохранить")) { MontageIO.save(m, asNew: false) }
-                Button(T("Сохранить как…")) { MontageIO.save(m, asNew: true) }
-                Button(T("Новый проект")) { confirmNew() }
+                Button(T("Открыть")) { MontageIO.open(m) }.keyboardShortcut("o", modifiers: .command)
+                Button(T("Сохранить")) { MontageIO.save(m, asNew: false) }.keyboardShortcut("s", modifiers: .command)
+                Button(T("Сохранить как…")) { MontageIO.save(m, asNew: true) }.keyboardShortcut("s", modifiers: [.command, .shift])
+                Button(T("Новый проект")) { confirmNew() }.keyboardShortcut("n", modifiers: .command)
                 Divider()
                 Menu(T("Размер кадра")) {
                     if !Self.presets.contains(where: { $0.1 == cur }) {
@@ -888,12 +897,12 @@ struct MontageProjectBar: View {
                     }
                 }
                 Divider()
-                Button(T("Вывод в файл…")) { showExport = true }
+                Button(T("Вывод в файл…")) { showExport = true }.keyboardShortcut("f", modifiers: .command)
                     .disabled(m.total < 0.1 || ToolsManager.shared.tools == nil)
-                Button(T("Быстрый черновой вывод…")) { m.draftExport() }
+                Button(T("Быстрый черновой вывод…")) { m.draftExport() }.keyboardShortcut("f", modifiers: [.command, .shift, .option])
                     .disabled(m.total < 0.1 || !m.engineActive)
                     .help(T("Тем же движком, что и просмотр, системным кодировщиком — в разы быстрее обычного вывода. Для показа и согласования: H.264, без общей громкости проекта, эффекты в качестве просмотра. В пределах отметок «вход» и «выход», если они стоят."))
-                Button(T("Вывод выбранных дорожек в библиотеку…")) { m.exportSelectedTracksToLibrary() }
+                Button(T("Вывод выбранных дорожек в библиотеку…")) { m.exportSelectedTracksToLibrary() }.keyboardShortcut("f", modifiers: [.command, .shift])
                     .disabled(!m.canExportTracks)
                     .help(T("Выводит в файл только выбранную дорожку или дорожки выбранных клипов, в пределах отметок «вход» и «выход», и сразу кладёт файл в библиотеку."))
                 Menu(T("Экспорт для другой программы")) {
@@ -933,6 +942,8 @@ struct MontageProjectBar: View {
             }
             .menuStyle(.borderlessButton).fixedSize().mMenuIcon("folder", .purple)
             .help(T("Открыть и сохранить проект, размер кадра, частота кадров, вывод в файл"))
+            .onChange(of: m.newRequest) { _ in confirmNew() }
+            .onChange(of: m.exportRequest) { _ in if m.total >= 0.1, ToolsManager.shared.tools != nil { showExport = true } }
             HStack(spacing: 5) {
             MFrozenMenu(key: mfKey("L_ai\(AIClient.ready)")) {
                 let ok = AIClient.ready         // без настроенного помощника (сеть или локальная модель) пункты, которым он нужен, серые
@@ -1212,7 +1223,7 @@ struct MediaBin: View {
                     if let n = askMontageName(T("Новая папка"), initial: "") { m.addFolder(named: n) }
                 } label: {
                     Image(systemName: "folder.fill.badge.plus").font(.system(size: 15, weight: .medium))
-                        .foregroundColor(Color(nsColor: Self.folderBlue))
+                        .foregroundColor(.accentColor)
                 }
                     .buttonStyle(MIconButtonStyle()).help(T("Новая папка"))
             }
@@ -3062,7 +3073,7 @@ struct MontageTimeline: View {
                 Button { m.playhead = 0 } label: {
                     Image(systemName: "backward.end.fill").font(.system(size: 11, weight: .medium)).foregroundColor(.secondary)
                         .frame(width: labelW, height: rulerH)
-                        .background(Color(nsColor: .controlBackgroundColor))
+                        .background(MTheme.panel)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -3243,7 +3254,7 @@ struct MontageTimeline: View {
         let bl = barLanes
         return ZStack(alignment: .topLeading) {
             MRuler(pps: m.pps, width: contentWidth, height: rulerH)
-                .background(Color(nsColor: .controlBackgroundColor))
+                .background(MTheme.panel)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("mtlH")).onChanged { v in
                     rulerDrag = true

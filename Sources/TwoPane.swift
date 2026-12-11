@@ -1517,7 +1517,7 @@ struct TPPaneView: View {
     private var hitsOverlay: some View {
         if searching {
             ZStack(alignment: .top) {
-                Color(NSColor.textBackgroundColor)
+                MTheme.panel
                 if search.hits.isEmpty {
                     Text(T("Ничего не найдено")).foregroundColor(.secondary).padding(.top, 24)
                 } else {

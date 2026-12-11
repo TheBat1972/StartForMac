@@ -1,6 +1,6 @@
 # Что нового / What's new
 
-### Версия 24.7
+### Версия 24.8
 
 **Добавлено**
 
@@ -8,11 +8,35 @@
 
 **Исправлено**
 
-### Version 24.7
+### Version 24.8
 
 **Added**
 
 **Changed**
+
+**Fixed**
+
+### Версия 24.7
+
+**Добавлено**
+
+- «Монтаж»: горячие клавиши ⌘N (новый проект), ⌘F (вывод в файл), ⇧⌘F (вывод выбранных дорожек) и ⌥⇧⌘F (быстрый черновой вывод); в меню «Проект» у команд показаны сочетания.
+
+**Изменено**
+
+- Редизайн: фон панелей, всплывающих окон, диалогов, полей и областей в «Монтаже» и в окнах инструментов мягче — в светлой теме не чисто белый, в тёмной не почти чёрный; блики и приподнятые кнопки стали спокойнее. Фон самих окон в тёмной теме светлее прежнего почти-чёрного: окна инструментов, настройки «Пуска» и «Монтажа». Расположение элементов не менялось.
+
+**Исправлено**
+
+### Version 24.7
+
+**Added**
+
+- Montage: ⌘N (new project), ⌘F (export to file), ⇧⌘F (export selected tracks) and ⌥⇧⌘F (quick draft export) shortcuts; the Project menu now shows the shortcuts.
+
+**Changed**
+
+- Redesign: softer backgrounds of panels, pop-up windows, dialogs, fields and areas in Montage and the tool windows — not pure white in light mode, not near-black in dark mode; highlights and raised buttons are calmer. The window background in dark mode is lighter than the former near-black: tool windows and the Start and Montage settings. Layout is unchanged.
 
 **Fixed**
 

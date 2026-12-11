@@ -92,6 +92,7 @@ enum MontageStandalone {
 
 final class MontageAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        MTheme.installWindowTone()
         AppTheme.apply()
         setupMenu()
         NotificationCenter.default.addObserver(forName: .languageChanged, object: nil, queue: .main) { [weak self] _ in self?.setupMenu() }
@@ -152,10 +153,9 @@ final class MontageAppDelegate: NSObject, NSApplicationDelegate {
 
         let fileItem = NSMenuItem(); main.addItem(fileItem)
         let file = NSMenu(title: T("Файл")); fileItem.submenu = file
-        file.addItem(withTitle: T("Открыть проект…"), action: #selector(openProjectItem), keyEquivalent: "o").target = self
-        file.addItem(withTitle: T("Сохранить"), action: #selector(saveProjectItem), keyEquivalent: "s").target = self
-        let asNew = file.addItem(withTitle: T("Сохранить как…"), action: #selector(saveProjectAsItem), keyEquivalent: "s")
-        asNew.keyEquivalentModifierMask = [.command, .shift]
+        file.addItem(withTitle: T("Открыть проект…"), action: #selector(openProjectItem), keyEquivalent: "").target = self      // сочетания ⌘O, ⌘S, ⇧⌘S ловит окно (и показывает меню «Проект»)
+        file.addItem(withTitle: T("Сохранить"), action: #selector(saveProjectItem), keyEquivalent: "").target = self
+        let asNew = file.addItem(withTitle: T("Сохранить как…"), action: #selector(saveProjectAsItem), keyEquivalent: "")
         asNew.target = self
         file.addItem(.separator())
         let exch = NSMenuItem(title: T("Экспорт для другой программы"), action: nil, keyEquivalent: "")

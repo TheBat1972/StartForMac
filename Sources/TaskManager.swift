@@ -783,7 +783,7 @@ struct TMRootView: View {
             .mZone()                     // содержимое вкладки — карточка, как зоны «Монтажа»
         }
         .padding(10)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(MTheme.window)
         .frame(minWidth: 800, minHeight: 440)
     }
 }

@@ -282,7 +282,7 @@ struct EditorView: View {
         }
         .padding(10)
         .frame(width: 820, height: 720)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(MTheme.window)
         .mToolStyle()
         .onChange(of: t) { frames.request($0) }
         .onAppear { frames.request(0) }

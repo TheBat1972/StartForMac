@@ -199,7 +199,7 @@ struct ImageEditorView: View {
         }
         .padding(10)
         .frame(width: 820, height: 720)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(MTheme.window)
         .mToolStyle()
         .onAppear(perform: load)
         .onChange(of: edit) { _ in redraw() }

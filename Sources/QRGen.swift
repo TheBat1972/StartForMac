@@ -669,7 +669,7 @@ struct QRPanel: View {
         }
         .padding(10)
         .frame(minWidth: 960, minHeight: 640)
-        .background(Color(NSColor.windowBackgroundColor))
+        .background(MTheme.window)
     }
 
     // MARK: категории

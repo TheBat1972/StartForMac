@@ -400,7 +400,7 @@ struct VRPanel: View {
         }
         .padding(10)
         .frame(minWidth: 760, minHeight: 520)
-        .background(Color(NSColor.windowBackgroundColor))
+        .background(MTheme.window)
         .onDrop(of: [UTType.fileURL], isTargeted: $dropTargeted) { providers in
             if m.mode == 1 {
                 var urls: [URL] = []

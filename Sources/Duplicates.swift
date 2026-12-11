@@ -519,7 +519,7 @@ struct DupPanel: View {
         }
         .padding(10)
         .frame(minWidth: 660, minHeight: 460)
-        .background(Color(NSColor.windowBackgroundColor))
+        .background(MTheme.window)
         .onDrop(of: [UTType.fileURL], isTargeted: $dropTargeted) { providers in dropFolder(providers) }
         .overlay {
             if dropTargeted {

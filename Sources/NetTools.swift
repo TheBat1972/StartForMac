@@ -478,7 +478,7 @@ struct NetToolsView: View {
                                 .padding(8)
                             Color.clear.frame(height: 1).id("end")
                         }
-                        .background(RoundedRectangle(cornerRadius: 8).fill(Color(NSColor.textBackgroundColor)))
+                        .background(RoundedRectangle(cornerRadius: 8).fill(MTheme.panel))
                         .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.15)))
                         .onChange(of: r.output) { _ in sp.scrollTo("end") }
                     }

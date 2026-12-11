@@ -1590,7 +1590,7 @@ struct PermissionsOverlay: View {
             }
             .frame(width: 560, height: 560)
             // окно разрешений — карточка с тонким контуром, бликом и мягкой тенью, как в «Монтаже»
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(NSColor.windowBackgroundColor)))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(MTheme.panel))
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(MTheme.hairlineStrong, lineWidth: 0.75))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(LinearGradient(colors: [MTheme.highlight, .clear], startPoint: .top, endPoint: .center), lineWidth: 0.75).padding(0.75))
@@ -3418,7 +3418,7 @@ struct DiskPanel: View {
         }
         .padding(10)
         .frame(minWidth: 640, minHeight: 440)
-        .background(Color(NSColor.windowBackgroundColor))
+        .background(MTheme.window)
         .onDrop(of: [UTType.fileURL], isTargeted: $dropTargeted) { providers in dropFolder(providers) }
         .overlay {
             if dropTargeted {
@@ -6907,7 +6907,7 @@ struct SettingsView: View {
             .padding(.top, 6)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(NSColor.windowBackgroundColor))
+        .background(MTheme.window)
     }
     @ObservedObject private var nav = SettingsNavigator.shared
 
@@ -8598,7 +8598,7 @@ struct RootView: View {
         }
         .frame(width: toolsSize.width, height: min(toolsSize.height, maxHeight))
         // меню «Инструменты» — карточка с тонким контуром, бликом и мягкой тенью, как в «Монтаже» (на пробу)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(NSColor.windowBackgroundColor)))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(MTheme.panel))
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(MTheme.hairlineStrong, lineWidth: 0.75))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(LinearGradient(colors: [MTheme.highlight, .clear], startPoint: .top, endPoint: .center), lineWidth: 0.75).padding(0.75))
@@ -9020,6 +9020,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        MTheme.installWindowTone()
         if Watchdog.handOver() { exit(0) }          // перезапуск включён: запуск вручную передаётся агенту, чтобы «Пуск» был под наблюдением
         Watchdog.watchTermination()
         AppTheme.apply()
