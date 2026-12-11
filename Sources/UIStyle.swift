@@ -471,9 +471,18 @@ enum MMarkPalette {
         Color(red: 0.20, green: 0.65, blue: 0.85), Color(red: 0.90, green: 0.25, blue: 0.25),
         Color(red: 0.96, green: 0.55, blue: 0.10), Color(red: 0.25, green: 0.70, blue: 0.40),
         Color(red: 0.45, green: 0.35, blue: 0.85), Color(red: 0.92, green: 0.35, blue: 0.55),
-        Color(red: 0.20, green: 0.72, blue: 0.55), Color(red: 0.55, green: 0.40, blue: 0.30)]
-    static let names = ["Голубой", "Красный", "Оранжевый", "Зелёный", "Фиолетовый", "Розовый", "Бирюзовый", "Коричневый"]
+        Color(red: 0.20, green: 0.72, blue: 0.55), Color(red: 0.55, green: 0.40, blue: 0.30), Color(red: 0.98, green: 0.80, blue: 0.10), Color(red: 0.55, green: 0.56, blue: 0.60)]
+    static let names = ["Голубой", "Красный", "Оранжевый", "Зелёный", "Фиолетовый", "Розовый", "Бирюзовый", "Коричневый", "Жёлтый", "Серый"]
+    static let problem = 1   // красный: закладки файла о проблемах («Проверить проект»)
+    static let base = 2      // оранжевый: обычный цвет закладок (как значок закладок на кадре в библиотеке)
     static func color(_ i: Int?) -> Color { colors[min(max(i ?? 0, 0), colors.count - 1)] }
+}
+
+extension MMark {
+    /// Цвет закладки файла: выбранный в окне закладок; без выбора — фиолетовая у найденного объекта (по ней строится маска), оранжевая у обычной
+    var fileColor: Color { MMarkPalette.color(color ?? (pt != nil ? 4 : MMarkPalette.base)) }
+    /// Какой цвет получит закладка на линии времени, сделанная из этой закладки файла
+    var tableColor: Int { color ?? (pt != nil ? 4 : MMarkPalette.base) }
 }
 
 /// Раскладка закладок на линии времени по «этажам»: стоящие рядом не перекрываются ни флажком, ни подписью

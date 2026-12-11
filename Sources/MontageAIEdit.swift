@@ -104,7 +104,7 @@ extension MontageModel {
             var n = 0
             for h in hits {
                 for c in project.clips where c.path == h.media.path && h.mark.time >= c.inPoint - 0.01 && h.mark.time <= c.outPoint + 0.01 {
-                    addTimelineMark(at: c.start + (h.mark.time - c.inPoint) / c.speed, text: h.mark.text)
+                    addTimelineMark(at: c.start + (h.mark.time - c.inPoint) / c.speed, text: h.mark.text, color: 7)   // коричневый
                     n += 1
                 }
             }
@@ -353,7 +353,7 @@ extension MontageModel {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
             } else if r == 2 {
-                for p in parts { self.addTimelineMark(at: p.0, text: p.1) }
+                for p in parts { self.addTimelineMark(at: p.0, text: p.1, color: 8) }   // жёлтый
                 self.message = String(format: T("Закладок на столе: %d"), parts.count)
             }
         }

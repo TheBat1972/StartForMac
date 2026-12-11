@@ -180,7 +180,7 @@ extension MontageModel {
             return y
         }
         let others = project.clips.filter { $0.id != c.id }
-        func vOrd(_ x: MClip) -> Int? { x.isVisual ? min(x.track, MTracks.maxEach - 1) : nil }
+        func vOrd(_ x: MClip) -> Int? { x.isVisual ? min(x.track, MTracks.maxVideo - 1) : nil }
         func aOrd(_ x: MClip) -> Int? { x.isVisual ? nil : max(0, x.track - cv) }
         func busy(video: Bool, ord: Int, _ x: MClip) -> Bool {
             let count = video ? MTracks.video : MTracks.audio
@@ -195,7 +195,7 @@ extension MontageModel {
             let lo = mine.compactMap { video ? vOrd($0) : aOrd($0) }.min() ?? 0
             let hi = mine.compactMap { video ? vOrd($0) : aOrd($0) }.max() ?? 0
             var b = from
-            while b + (hi - lo) < MTracks.maxEach {
+            while b + (hi - lo) < (video ? MTracks.maxVideo : MTracks.maxAudio) {
                 if !mine.contains(where: { busy(video: video, ord: b + ((video ? vOrd($0) : aOrd($0)) ?? 0) - lo, $0) }) { return b - lo }
                 b += 1
             }

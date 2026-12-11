@@ -193,7 +193,7 @@ extension MontageModel {
                 out += "\n\n" + chapters.map { aiClock($0.at - origin) + " " + $0.title }.joined(separator: "\n")
                 let r = self.aiShowText(T("Главы и описание"), out, buttons: [T("Поставить главы закладками"), T("Копировать текст"), T("Закрыть")])
                 if r == 0 {
-                    for ch in chapters { self.addTimelineMark(at: ch.at, text: ch.title) }
+                    for ch in chapters { self.addTimelineMark(at: ch.at, text: ch.title, color: 3) }   // зелёный
                     self.message = String(format: T("Закладок поставлено: %d"), chapters.count)
                 } else if r == 1 {
                     self.aiCopy(out)
@@ -270,7 +270,7 @@ extension MontageModel {
                 let r = self.aiShowText(String(format: T("Найдено мест: %d"), hits.count), lines,
                                         buttons: [T("Поставить закладки"), T("Перейти к первому"), T("Закрыть")])
                 if r == 0 {
-                    for h in hits { self.addTimelineMark(at: h.at, text: h.text.isEmpty ? q : h.text) }
+                    for h in hits { self.addTimelineMark(at: h.at, text: h.text.isEmpty ? q : h.text, color: 9) }   // серый
                     self.message = String(format: T("Закладок поставлено: %d"), hits.count)
                 } else if r == 1 {
                     self.playhead = hits[0].at
@@ -552,7 +552,7 @@ extension MontageModel {
             let r = aiShowText(T("Проверка проекта"), parts.joined(separator: "\n\n"), buttons: buttons)
             let label = r >= 0 && r < buttons.count ? buttons[r] : ""
             if label == T("Поставить закладки") {
-                for i in issues { addTimelineMark(at: i.at, text: i.text) }
+                for i in issues { addTimelineMark(at: i.at, text: i.text, color: MMarkPalette.problem) }
                 message = String(format: T("Закладок на столе: %d"), issues.count)
                 return
             }
@@ -584,7 +584,7 @@ extension MontageModel {
         let tr = MTransition.allCases.filter { $0 != .none && $0 != .liquid }.map { $0.rawValue + " (" + $0.title + ")" }.joined(separator: ", ")
         if has(["переход","transition","склей","стык"]) { s += "{\"op\":\"transition\",\"clip\":\"c1\",\"type\":\"dissolve\",\"dur\":0.8} — переход в начале клипа; type из списка: none (убрать), \(tr); dur — секунды, необязательно; чтобы поставить переходы на все клипы рабочего набора или на только что собранные операцией assemble, пиши \"clip\":\"all\" (id не нужен; у первого клипа перехода нет); type \"random\" — у каждого клипа свой;\n" }
         if has(["кен","бёрнс","бернс","burns","наезд","отъезд","панорам","зум","приближ","отдал","оживи","параллакс","анимир","движение фото"]) { s += "{\"op\":\"kenburns\",\"kind\":\"random\",\"amount\":0.12} — эффект Кена Бёрнса (наезд, отъезд, панорама; так же просят словами «зум», «приближение/отдаление», «оживи фото», «движение фото», «плавный наезд», «эффект параллакса», «анимируй фотографии») на все клипы с \"selected\":true, видео и картинки; kind: random (у каждого клипа свой), in (наезд), out (отъезд), right, left, up, down (панорама); amount необязателен; ставь одну такую операцию на всех, id клипов не нужны;\n" }
-        if has(["коллаж","collage","сетк","рядом"]) { s += "{\"op\":\"collage\"} — коллаж: все клипы с \"selected\":true (два и больше) встают рядом в сетку и играют одновременно; одна операция на всех, id клипов не нужны;\n" }
+        if has(["коллаж","collage","сетк","рядом"]) { s += "{\"op\":\"collage\"} — коллаж: все клипы с \"selected\":true (два и больше) раскладываются по кадру внахлёст, с поворотами, и играют одновременно; одна операция на всех, id клипов не нужны;\n" }
         if has(["размы","заблюр","замути","мозаик","лиц","номер","скрой","скрыть","blur","пикселиз","текст","вывеск","экран","документ","штрихкод","qr","животн","собак","кошк","кот "]) { s += "{\"op\":\"hide\",\"what\":\"faces\",\"mode\":\"blur\"} — скрыть лица (what: faces), автомобильные номера (what: plates), текст на экранах, документах и вывесках (what: text), штрихкоды и QR-коды (what: codes) или кошек и собак (what: animals) на клипах с \"selected\":true: помощник сам находит их по кадрам и ставит слои размытия, которые следуют за лицом или номером; mode: blur (размытие, по умолчанию) или mosaic (мозаика); одна операция на каждый вид, id клипов не нужны; кроме размытия ничего не добавляй (ни субтитров, ни титров, ни других операций), если об этом не просили;\n" }
         if has(["выровн","одинаков","единый вид","подгон","цвет","яркост","теплот","картинк"]) { s += "{\"op\":\"matchlook\"} — выровнять картинку клипов с \"selected\":true между собой: яркость, цветность и теплота подгоняются под среднее; одна операция на всех;\n" }
         if has(["вертикал","квадрат","горизонт","9:16","16:9","1:1","формат","кадр","reels","shorts","tiktok","сторис","stories"]) { s += "{\"op\":\"reframe\",\"format\":\"vertical\",\"focus\":\"center\"} — сменить кадр проекта (vertical 9:16, square 1:1, horizontal 16:9) и заполнить его клипами с \"selected\":true; focus: left, center или right — какую часть широкого кадра оставить;\n" }

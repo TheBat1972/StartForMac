@@ -78,7 +78,7 @@ extension MontageModel {
         project.clips.removeAll { $0.kind == .title && $0.sub == true && $0.end > t0 && $0.start < t1 }
         func free(_ tr: Int) -> Bool { !project.clips.contains { $0.track == tr && $0.start < t1 - 0.01 && $0.end > t0 + 0.01 } }
         var track = MTracks.videoTracks.reversed().first(where: free)
-        while track == nil, MTracks.video < MTracks.maxEach { insertVideoTrack(); track = MTracks.videoTracks.reversed().first(where: free) }
+        while track == nil, MTracks.video < MTracks.maxVideo { insertVideoTrack(); track = MTracks.videoTracks.reversed().first(where: free) }
         guard let tr = track else { message = T("Нет свободной дорожки для субтитров"); return }
         var first: UUID?
         for q in cues {

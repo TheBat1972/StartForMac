@@ -281,7 +281,7 @@ struct ImageEditorView: View {
         edit.crop = CGRect(x: (1 - w) / 2, y: (1 - h) / 2, width: w, height: h)
     }
 
-    /// Рамка кадрирования: тянуть за середину — двигать, за углы — менять размер (в выбранной пропорции)
+    /// Рамка кадрирования: тянуть за любое место внутри рамки — двигать, за углы — менять размер (в выбранной пропорции)
     @ViewBuilder
     private func cropOverlay(_ c: CGRect, _ fit: CGRect) -> some View {
         let r = CGRect(x: fit.minX + c.minX * fit.width, y: fit.minY + c.minY * fit.height, width: c.width * fit.width, height: c.height * fit.height)
@@ -293,21 +293,19 @@ struct ImageEditorView: View {
             Rectangle().strokeBorder(Color.white, lineWidth: 1.5)
                 .frame(width: r.width, height: r.height).offset(x: r.minX, y: r.minY)
                 .allowsHitTesting(false)
-            // перемещение: жест на неподвижной области всей картинки (а не на самой рамке, которая едет за мышью); берётся, если нажали внутри рамки
+            // перемещение: схватить можно рамку в любом её месте (в любом режиме пропорций) — она едет за мышью на то же расстояние; жест в общих координатах окна, поэтому не сбивается, когда рамка едет (а не на самой рамке, которая едет за мышью); берётся, если нажали внутри рамки
             Color.clear
-                .frame(width: fit.width, height: fit.height).offset(x: fit.minX, y: fit.minY)
+                .frame(width: r.width, height: r.height)
                 .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("imgCrop")).onChanged { v in
-                    if dragStart == nil {
-                        guard r.contains(v.startLocation) else { return }
-                        dragStart = c
-                    }
+                .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { v in
+                    if dragStart == nil { dragStart = c }
                     guard let s0 = dragStart else { return }
                     var n = s0
                     n.origin.x = max(0, min(s0.minX + v.translation.width / fit.width, 1 - s0.width))
                     n.origin.y = max(0, min(s0.minY + v.translation.height / fit.height, 1 - s0.height))
                     edit.crop = n
                 }.onEnded { _ in dragStart = nil })
+                .offset(x: r.minX, y: r.minY)      // сдвиг — после contentShape: иначе область нажатия остаётся в углу, а не на рамке
             ForEach(0..<4, id: \.self) { k in
                 let px = k % 2 == 0 ? r.minX : r.maxX, py = k < 2 ? r.minY : r.maxY
                 RoundedRectangle(cornerRadius: 2).fill(Color.white)

@@ -699,7 +699,7 @@ extension MontageModel {
         al.addButton(withTitle: T("Отмена"))
         let r = al.runModal()
         if r == .alertFirstButtonReturn {
-            for m in moments { addTimelineMark(at: m.a, text: m.title.isEmpty ? T("Момент") : m.title) }
+            for m in moments { addTimelineMark(at: m.a, text: m.title.isEmpty ? T("Момент") : m.title, color: 0) }   // голубой
             message = String(format: T("Закладок поставлено: %d"), moments.count)
         } else if r == .alertSecondButtonReturn {
             var dead = Set<UUID>()

@@ -169,7 +169,8 @@ enum MTracks {
     /// Сколько дорожек видео и звука в открытом проекте (по умолчанию 3 + 3); номера: видео 0…, затем звук
     static var video = 3
     static var audio = 3
-    static let maxEach = 8
+    static let maxVideo = 10      // видеодорожек не больше
+    static let maxAudio = 8       // звуковых дорожек не больше
     static var count: Int { video + audio }
     static func isVideo(_ t: Int) -> Bool { t < video }
     static func name(_ t: Int) -> String { t < video ? "V\(t + 1)" : "A\(t - video + 1)" }
@@ -830,7 +831,7 @@ struct MMark: Identifiable, Codable, Equatable {
     var time: Double
     var text: String
     var color: Int? = nil         // цвет закладки на линии времени (номер в палитре); у закладок файла не используется
-    var obj: String? = nil        // закладка найденного объекта («Найти объекты…»): вид; такая закладка голубая
+    var obj: String? = nil        // закладка найденного объекта («Найти объекты…»): вид; такая закладка фиолетовая
     var pt: [Double]? = nil       // где объект стоял в кадре (доли, от левого верхнего угла): по этой точке строится маска
 }
 
@@ -2340,8 +2341,8 @@ final class MontageModel: ObservableObject {
     @Published var project = MProject() { didSet { clipIndex = nil; totalCache = nil; menuRev &+= 1; syncTracks(); keyCache = nil; projectChanged(old: oldValue) } }
 
     func syncTracks() {
-        MTracks.video = min(max(project.vTracks ?? 3, 1), MTracks.maxEach)
-        MTracks.audio = min(max(project.aTracks ?? 3, 1), MTracks.maxEach)
+        MTracks.video = min(max(project.vTracks ?? 3, 1), MTracks.maxVideo)
+        MTracks.audio = min(max(project.aTracks ?? 3, 1), MTracks.maxAudio)
     }
 
     // Кеш предпросмотра: кадры и собранные отрезки привязаны к состоянию проекта,
@@ -4222,9 +4223,10 @@ final class MontageModel: ObservableObject {
         return mk.id
     }
 
-    func updateMark(_ media: UUID, _ mark: UUID, time: Double? = nil, text: String? = nil) {
+    func updateMark(_ media: UUID, _ mark: UUID, time: Double? = nil, text: String? = nil, color: Int? = nil) {
         guard let i = project.media.firstIndex(where: { $0.id == media }),
               var arr = project.media[i].marks, let j = arr.firstIndex(where: { $0.id == mark }) else { return }
+        if let c = color { checkpoint(); arr[j].color = c }
         if let t = time { arr[j].time = max(0, t) }
         if let s = text { arr[j].text = s }
         project.media[i].marks = arr
@@ -4238,10 +4240,10 @@ final class MontageModel: ObservableObject {
     }
 
     /// Закладки на линии времени монтажа (на столе, а не в файле)
-    func addTimelineMark(at time: Double, text: String) {
+    func addTimelineMark(at time: Double, text: String, color: Int? = nil) {
         checkpoint()
         var arr = project.bookmarks ?? []
-        arr.append(MMark(time: max(0, time), text: text, color: arr.count % MMarkPalette.colors.count))
+        arr.append(MMark(time: max(0, time), text: text, color: color ?? MMarkPalette.base))
         arr.sort { $0.time < $1.time }
         project.bookmarks = arr
     }
@@ -4272,6 +4274,22 @@ final class MontageModel: ObservableObject {
         let arr = (project.bookmarks ?? []).map { $0.time }.sorted()
         if forward { if let t = arr.first(where: { $0 > playhead + 0.01 }) { playhead = t } }
         else if let t = arr.last(where: { $0 < playhead - 0.01 }) { playhead = t }
+    }
+
+    /// Убирает все закладки: линии времени (media == nil) или одного файла, после вопроса
+    func confirmClearMarks(media id: UUID?) {
+        let n: Int
+        if let id = id { n = project.media.first(where: { $0.id == id })?.marks?.count ?? 0 } else { n = project.bookmarks?.count ?? 0 }
+        guard n > 0 else { return }
+        let a = NSAlert()
+        a.messageText = String(format: T("Удалить все закладки: %d?"), n)
+        a.informativeText = id == nil ? T("Закладки на линии времени будут убраны. Это можно отменить.") : T("Закладки этого файла будут убраны. Это можно отменить.")
+        a.addButton(withTitle: T("Удалить"))
+        a.addButton(withTitle: T("Отмена"))
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        checkpoint()
+        if let id = id, let i = project.media.firstIndex(where: { $0.id == id }) { project.media[i].marks = nil }
+        else if id == nil { project.bookmarks = nil }
     }
 
     func deleteTimelineMark(_ id: UUID) {
@@ -4447,6 +4465,31 @@ final class MontageModel: ObservableObject {
         add(m, track: tr, at: sp.at, exact: true)
     }
 
+    /// Выбранные файлы библиотеки в порядке библиотеки (папки по очереди, потом остальные)
+    func libraryOrdered(_ ids: Set<UUID>) -> [MMedia] {
+        var out: [MMedia] = []
+        for f in folders { out += project.media.filter { $0.folder == f.id && ids.contains($0.id) } }
+        out += project.media.filter { x in ids.contains(x.id) && (x.folder == nil || !folders.contains(where: { $0.id == x.folder })) }
+        return out
+    }
+
+    /// Несколько файлов библиотеки брошены на стол: первый встаёт, куда бросили, остальные — друг за другом следом, в порядке библиотеки.
+    /// Видео и картинки идут на дорожку, куда бросили; звуковые файлы — каждые на свою звуковую дорожку (брошено на звуковую — на неё,
+    /// на видеодорожку — на первую звуковую), тоже цепочкой. Отмена — одним шагом
+    func addSequence(_ ids: Set<UUID>, track: Int, at t: Double) {
+        let list = libraryOrdered(ids)
+        guard !list.isEmpty else { return }
+        let base = undoStack.count
+        var next: [Int: Double] = [:]
+        for x in list {
+            var tr = track
+            if !x.isImage && !x.hasVideo && MTracks.isVideo(track) { tr = MTracks.audioTracks[0] }
+            if let s = next[tr] { add(x, track: tr, at: s, exact: true) } else { add(x, track: tr, at: t) }
+            if let id = selection, let c = project.clips.first(where: { $0.id == id }), c.path == x.path { next[tr] = c.end }
+        }
+        if undoStack.count > base + 1 { undoStack.removeSubrange((base + 1)...) }
+    }
+
     func addAtEnd(_ m: MMedia, track: Int? = nil) {
         let tr = track ?? ((m.isImage || m.hasVideo) ? 0 : MTracks.audioTracks[0])
         let end = project.clips.filter { $0.track == tr }.map { $0.end }.max() ?? 0
@@ -4535,7 +4578,7 @@ final class MontageModel: ObservableObject {
         }
         var found = topFree()
         var cp = false
-        while found == nil, MTracks.video < MTracks.maxEach {
+        while found == nil, MTracks.video < MTracks.maxVideo {
             if !cp { checkpoint(); cp = true }
             insertVideoTrack()
             found = topFree()
@@ -4595,7 +4638,7 @@ final class MontageModel: ObservableObject {
             if let tr = track, MTracks.isVideo(tr) {
                 // бросили на дорожку: столбик растёт от неё вверх; не хватило места — сначала добавляются дорожки сверху
                 if tr <= top - n { starts = Array(tr...(top - n)) }
-                if !starts.contains(where: { fits($0) }), MTracks.video < MTracks.maxEach { return nil }
+                if !starts.contains(where: { fits($0) }), MTracks.video < MTracks.maxVideo { return nil }
             }
             if starts.isEmpty || !starts.contains(where: { fits($0) }) { starts += Array((0...(top - n)).reversed()).filter { !starts.contains($0) } }
             guard let s0 = starts.first(where: { fits($0) }) else { return nil }
@@ -4609,7 +4652,7 @@ final class MontageModel: ObservableObject {
         }
         var result = place()
         var cp = false
-        while result == nil, MTracks.video < MTracks.maxEach {
+        while result == nil, MTracks.video < MTracks.maxVideo {
             if !cp { checkpoint(); cp = true }
             insertVideoTrack()
             result = place()
@@ -5111,8 +5154,8 @@ final class MontageModel: ObservableObject {
     // MARK: число дорожек
 
     func addTrack(video: Bool) {
-        guard (video ? MTracks.video : MTracks.audio) < MTracks.maxEach else {
-            message = T("Больше дорожек не добавить") + " (\(MTracks.maxEach))"
+        guard (video ? MTracks.video < MTracks.maxVideo : MTracks.audio < MTracks.maxAudio) else {
+            message = T("Больше дорожек не добавить") + " (\(video ? MTracks.maxVideo : MTracks.maxAudio))"
             return
         }
         checkpoint()
@@ -5127,7 +5170,7 @@ final class MontageModel: ObservableObject {
 
     /// Ещё одна дорожка видео сверху (без точки отмены: её ставит вызывающий)
     func insertVideoTrack() {
-        guard MTracks.video < MTracks.maxEach else { return }
+        guard MTracks.video < MTracks.maxVideo else { return }
         var p = project
         let v = MTracks.video
         for i in p.clips.indices where p.clips[i].track >= v { p.clips[i].track += 1 }   // звук съезжает вниз
@@ -5651,8 +5694,8 @@ final class MontageModel: ObservableObject {
         func newA(_ o: Int) -> Int { selA.map { $0 + (o - aLo) } ?? o }
         let needV = max(MTracks.video, (vs.map(newV).max() ?? -1) + 1)
         let needA = max(MTracks.audio, (aus.map(newA).max() ?? -1) + 1)
-        if needV > MTracks.maxEach || needA > MTracks.maxEach {
-            message = T("Вставка не выполнена: не хватает дорожек, а больше восьми не добавить.")
+        if needV > MTracks.maxVideo || needA > MTracks.maxAudio {
+            message = T("Вставка не выполнена: не хватает дорожек (видео — до 10, звук — до 8).")
             return nil
         }
         let items = clipboard.map { c -> MClip in

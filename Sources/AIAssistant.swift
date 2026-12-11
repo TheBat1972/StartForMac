@@ -203,6 +203,9 @@ enum AIClient {
             "max_tokens": maxTok,
         ]
         if json { body["response_format"] = ["type": "json_object"] }
+        // DeepSeek по умолчанию «думает» перед ответом, и рассуждение съедает предел max_tokens: приходил пустой ответ с концом «length»
+        // («Не удалось разобрать ответ помощника»). Нашим задачам (разбор в JSON) рассуждение не нужно — режим мышления выключен
+        if (url.host ?? "").hasSuffix("deepseek.com") { body["thinking"] = ["type": "disabled"] }
         if native {
             var um: [String: Any] = ["role": "user", "content": user]
             if !images.isEmpty { um["images"] = images.map { $0.base64EncodedString() } }

@@ -4,27 +4,53 @@
 
 **Добавлено**
 
+- «ИИ» → «Сценарии»: «Добавить панорамы к выбранным фото» — каждому выбранному фото на столе случайное движение камеры (наезд, отъезд или панорама); длительность и место фото не меняются. Пункты меню «Сценарии» расставлены по смыслу.
+- «Монтаж»: несколько выбранных файлов библиотеки (⇧ или ⌘-щелчок) можно перетащить на стол разом: видео и картинки встают друг за другом на дорожку, куда бросили, в порядке библиотеки, а звуковые файлы — так же на звуковую дорожку. Отмена — одним шагом.
+- «Закладки монтажа» и закладки файла: кнопка «Удалить все» (с подтверждением).
+- Окно закладок файла: у каждой закладки значок цвета, цвет можно выбрать, как у закладок монтажа; он виден на клипе и берётся при «Сделать закладкой на линии времени».
 - «Сменить иконку…»: файл с диска можно выбрать и в форматах ICO и WebP.
 - «Загрузка и конвертация»: в картинках параметр «Иконка» — из картинки получается .icns для Mac, .ico для Windows и сайтов или набор AppIcon.appiconset для Xcode; переключатель скругляет углы и добавляет тень, как у иконок macOS.
 
 **Изменено**
 
+- «Загрузка и конвертация»: в мини-редакторе картинок рамку кадрирования можно двигать, схватив её в любом месте, в любом режиме пропорций.
+- «Монтаж»: видеодорожек теперь до 10 (звуковых по-прежнему до 8).
+- «Коллаж из выбранных»: клипы лежат по кадру внахлёст, чуть сдвинуты и повёрнуты, а не стоят ровной сеткой; повторный запуск раскладывает по-новому, а если свободных дорожек не хватает, добавляются новые.
+- «Проверить проект»: «Поставить закладки» ставит красные закладки на стол.
+- Закладки на столе от помощника ИИ цветные: главы зелёные, части сводки по проекту жёлтые, лучшие моменты голубые, найденные по закладкам файла коричневые, найденные по смыслу серые.
+- Обычные закладки (на столе и в файлах) теперь оранжевые вместо жёлтых; закладки на линии времени, сделанные из закладок файла, берут их цвет. Сценарий переименован в «Закладки стола из закладок файла».
 - «Загрузка и конвертация»: в картинках при смене настроек уже сделанные файлы снова встают в очередь, и кнопка «Конвертировать» загорается.
 
 **Исправлено**
+
+- Помощник ИИ: исправлено «Не удалось разобрать ответ помощника» у DeepSeek.
+- «Монтаж»: флажки закладок файла на клипах видны поверх соседних клипов.
 
 ### Version 24.8
 
 **Added**
 
+- AI → Scenarios: “Add pans to the selected photos” — each selected photo on the timeline gets a random camera move (zoom in, zoom out or pan); its duration and place do not change. The “Scenarios” menu items are regrouped by meaning.
+- Montage: several files selected in the library (Shift or ⌘-click) can be dragged onto the timeline at once: videos and pictures are placed one after another on the track you drop on, in library order, and audio files the same way on an audio track. Undo is a single step.
+- Montage bookmarks and file bookmarks: a “Delete all” button (with confirmation).
+- File bookmarks window: each bookmark has a colour icon you can change, as with Montage bookmarks; the colour shows on the clip and is used by “Make a timeline bookmark”.
 - “Change icon…”: ICO and WebP files can now be chosen from disk.
 - Download and Convert: the Pictures section has an “Icon” option — a picture becomes an .icns file for Mac, an .ico file for Windows and websites, or an AppIcon.appiconset set for Xcode; a switch rounds the corners and adds a shadow like macOS icons.
 
 **Changed**
 
+- Download and Convert: in the picture mini editor the crop frame can be moved by grabbing it anywhere inside, in any aspect mode.
+- Montage: up to 10 video tracks now (audio is still up to 8).
+- “Collage from selected”: the clips are laid over the frame overlapping, slightly shifted and tilted instead of a straight grid; running it again gives a new arrangement, and new tracks are added when there are not enough free ones.
+- Check project: “Add bookmarks” puts red bookmarks on the timeline.
+- Timeline bookmarks from the AI assistant are coloured: chapters green, project summary parts yellow, best moments blue, those found by file bookmarks brown, those found by meaning grey.
+- Ordinary bookmarks (on the timeline and in files) are now orange instead of yellow; timeline bookmarks made from file bookmarks take their colour. The scenario is renamed “Timeline bookmarks from file bookmarks”.
 - Download and Convert: in Pictures, changing a setting puts already converted files back in the queue and lights up the Convert button.
 
 **Fixed**
+
+- AI assistant: fixed “Could not parse the assistant's reply” with DeepSeek.
+- Montage: file bookmark flags on clips are shown above neighbouring clips.
 
 ### Версия 24.7
 

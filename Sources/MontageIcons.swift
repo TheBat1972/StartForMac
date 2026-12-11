@@ -936,7 +936,7 @@ extension MontageModel {
         func topFree() -> Int? { MTracks.videoTracks.reversed().first(where: { free($0) }) }
         var found: Int? = (track.map { MTracks.isVideo($0) && free($0) } ?? false) ? track : topFree()
         var cp = false
-        while found == nil, MTracks.video < MTracks.maxEach {
+        while found == nil, MTracks.video < MTracks.maxVideo {
             if !cp { checkpoint(); cp = true }
             insertVideoTrack()
             found = topFree()

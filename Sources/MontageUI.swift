@@ -641,9 +641,9 @@ struct MontageTimelineZone: View {
                     }
                     MFrozenMenu(key: mfKey("L545")) {
                         Button(T("Добавить дорожку видео")) { m.addTrack(video: true) }
-                            .disabled(MTracks.video >= MTracks.maxEach)
+                            .disabled(MTracks.video >= MTracks.maxVideo)
                         Button(T("Добавить дорожку звука")) { m.addTrack(video: false) }
-                            .disabled(MTracks.audio >= MTracks.maxEach)
+                            .disabled(MTracks.audio >= MTracks.maxAudio)
                         Divider()
                         Button(T("Убрать все пустые дорожки")) { m.removeEmptyTracks() }
                             .disabled(!m.canRemoveEmptyTracks)
@@ -957,20 +957,25 @@ struct MontageProjectBar: View {
                 Menu(T("Сценарии")) {
                     Button(T("Слайд-шоу из фото библиотеки")) { m.aiSlideshow() }
                         .help(T("Все фото библиотеки подряд, случайные переходы, наезды и панорамы, затемнение в конце и подходящая музыка (если звук разобран в каталоге)"))
+                    Button(T("Вертикальное видео 9:16")) { m.aiVerticalScenario() }
+                        .help(T("Кадр 9:16, который следит за главным объектом, переходы и субтитры из речи; клипы — выбранные или все видео стола"))
                     Button(T("Монтаж под ритм музыки…")) { m.aiBeatScenario() }
                         .help(T("Склейки клипов ставятся на биты музыки: темп и биты находятся по самому звуку; клипы — выбранные или все на нижней видеодорожке, музыка — выбранный или самый длинный звуковой клип"))
+                    Divider()
+                    Button(T("Добавить панорамы к выбранным фото")) { m.aiPanoramaScenario() }.disabled(!m.selectedClips.contains { $0.kind == .image })
+                        .help(T("Каждому выбранному фото на столе — случайное движение камеры: наезд, отъезд или панорама в одну из сторон; длительность и место фото не меняются"))
                     Button(T("Расставить переходы…")) { m.aiRandomTransitionsScenario() }.disabled(m.project.clips.count < 2)
                         .help(T("На стыки выбранных клипов (или всех клипов стола) ставится выбранный переход или случайные (соседние не повторяются) заданной длины; клипы втягиваются друг на друга, если включено прилипание. Нейросеть не нужна"))
+                    Divider()
                     Button(T("Разрезать по сменам плана…")) { m.splitByScenes() }.disabled(m.selection == nil)
                         .help(T("Выбранный клип режется в местах резкой смены кадра; нейросеть не нужна"))
                     Button(T("Разрезать по закладкам")) { m.aiCutByMarksScenario() }.disabled(m.selectedClips.isEmpty)
                         .help(T("Выбранные видеоклипы режутся по закладкам «кто и где», которые поставил помощник: в месте настоящей смены плана, точно по кадру; закладки файла заменяются закладками стола с теми же названиями"))
+                    Divider()
                     Button(T("Найти объекты и поставить закладки…")) { m.aiObjectsScenario() }.disabled(m.project.clips.isEmpty)
-                        .help(T("Напишите словами, что искать в кадрах выбранных клипов (или всех клипов стола): люди, лица, кошки и собаки, текст, штрихкоды, номера, транспорт, вода, небо и другое. Там, где это появляется, встанут жёлтые закладки файла. Простое находится без нейросети, сложное («красная машина») ищет помощник ИИ, если он видит картинки"))
-                    Button(T("Закладки стола по жёлтым")) { m.marksToTimelineScenario() }
-                        .help(T("Жёлтые закладки файлов на клипах повторяются закладками на линии времени с теми же названиями; жёлтые остаются. Клипы — выбранные или все"))
-                    Button(T("Вертикальное видео 9:16")) { m.aiVerticalScenario() }
-                        .help(T("Кадр 9:16, который следит за главным объектом, переходы и субтитры из речи; клипы — выбранные или все видео стола"))
+                        .help(T("Напишите словами, что искать в кадрах выбранных клипов (или всех клипов стола): люди, лица, кошки и собаки, текст, штрихкоды, номера, транспорт, вода, небо и другое. Там, где это появляется, встанут закладки файла. Простое находится без нейросети, сложное («красная машина») ищет помощник ИИ, если он видит картинки"))
+                    Button(T("Закладки стола из закладок файла")) { m.marksToTimelineScenario() }
+                        .help(T("Закладки файлов на клипах повторяются закладками на линии времени с теми же названиями и цветами; закладки файла остаются. Клипы — выбранные или все"))
                 }
                 Menu(T("Субтитры")) {
                     Button(T("Субтитры из речи клипа")) { m.aiSubtitlesFromSpeech() }.disabled(m.selection == nil)
@@ -1032,7 +1037,7 @@ struct MontageProjectBar: View {
                     Button(T("Подобрать фото к ролику…")) { m.aiPhotosMenu() }.disabled(m.selected?.kind != .video || !m.project.media.contains { $0.isImage }).disabled(!ok)
                         .help(T("Выберите ролик на столе: помощник подберёт к нему фото из библиотеки и положит их поверх на свободную дорожку, поровну по времени ролика"))
                     Button(T("Коллаж из выбранных")) { m.aiQuick("collage") }.disabled(m.selectedIDs.count < 2)
-                        .help(T("Выбранные клипы встают рядом в сетку и играют одновременно"))
+                        .help(T("Выбранные клипы раскладываются по кадру внахлёст, с поворотами, и играют одновременно; повторный запуск раскладывает по-новому"))
                     Button(T("Выровнять картинку между клипами")) { m.aiQuick("matchlook") }.disabled(m.project.clips.count < 2)
                         .help(T("Яркость, цвет и теплота клипов подгоняются под среднее"))
                     Divider()
@@ -1364,6 +1369,20 @@ struct MediaNotesSheet: View {
                         HStack(spacing: 8) {
                             Button { if let x = x { m.goToMark(x, mk.time); m.notesMedia = nil } } label: { Image(systemName: "play.circle") }
                                 .buttonStyle(.plain).help(T("Показать это место в окне просмотра"))
+                            MFrozenMenu(key: mfKey("L1178")) {
+                                ForEach(0..<MMarkPalette.colors.count, id: \.self) { ci in
+                                    Button(T(MMarkPalette.names[ci])) { m.updateMark(id, mk.id, color: ci) }
+                                }
+                            } label: {
+                                Text(" ")
+                            }
+                            .menuStyle(.borderlessButton).fixedSize()
+                            .padding(.leading, 23)
+                            .overlay(Image(systemName: "bookmark.fill").font(.system(size: 10, weight: .semibold)).foregroundColor(.white)
+                                        .frame(width: 18, height: 18)
+                                        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(mk.fileColor))
+                                        .allowsHitTesting(false), alignment: .leading)
+                            .help(T("Цвет"))
                             TextField("0:00", text: Binding(get: { mtTime(mk.time) },
                                                            set: { if let t = parse($0) { m.updateMark(id, mk.id, time: t) } }))
                                 .frame(width: 60).textFieldStyle(MFieldStyle())
@@ -1378,7 +1397,12 @@ struct MediaNotesSheet: View {
                 }
             }
             .frame(minHeight: 120)
-            HStack { Spacer(); Button(T("Готово")) { m.notesMedia = nil }.keyboardShortcut(.defaultAction) }
+            HStack {
+                Button { m.confirmClearMarks(media: id) } label: { Label(T("Удалить все"), systemImage: "trash") }
+                    .disabled((x?.marks ?? []).isEmpty || x?.isImage == true)
+                Spacer()
+                Button(T("Готово")) { m.notesMedia = nil }.keyboardShortcut(.defaultAction)
+            }
         }
         .padding(16).frame(width: 460, height: 400)
     }
@@ -1441,10 +1465,16 @@ struct MontageBookmarksSheet: View {
                     }
                 }
                 .padding(10)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
-            .frame(minHeight: 140)
+            .frame(maxWidth: .infinity, minHeight: 140, maxHeight: .infinity)
             .mZone()
-            HStack { Spacer(); Button(T("Готово")) { close() }.keyboardShortcut(.defaultAction) }
+            HStack {
+                Button { m.confirmClearMarks(media: nil) } label: { Label(T("Удалить все"), systemImage: "trash") }
+                    .disabled(marks.isEmpty)
+                Spacer()
+                Button(T("Готово")) { close() }.keyboardShortcut(.defaultAction)
+            }
         }
         .padding(14).frame(width: 520, height: 440)
     }
@@ -2845,6 +2875,8 @@ struct MontageDrop: DropDelegate {
                 guard let media = m.project.media.first(where: { $0.id == id }) else { return }
                 let row = min(max(Int((loc.y - rulerH) / rowH), 0), MTracks.count - 1)
                 let t = m.snapped(max(0, Double(loc.x) / pps), excluding: nil)
+                // тащат один из нескольких выбранных файлов — на стол идут все выбранные, друг за другом
+                if m.mediaMulti.count > 1 && m.mediaMulti.contains(id) { m.addSequence(m.mediaMulti, track: MTracks.order[row], at: t); return }
                 m.add(media, track: MTracks.order[row], at: t)
             }
         }
@@ -3388,6 +3420,7 @@ struct MontageTimeline: View {
             ForEach(m.project.clips.sorted { $0.start < $1.start }) { c in
                 MClipView(m: m, clip: c, rowH: rowH, rulerH: 0)
             }
+            MClipMarksLayer(m: m, rowH: rowH).zIndex(50)       // флажки закладок файла — поверх всех клипов
             MRecLiveView(m: m, rowH: rowH)       // идёт запись голоса: растущий клип с волной
             MSkimOverlay(m: m).frame(width: contentWidth, height: rowsH)     // просмотр наведением: кадр под мышью, маркер стоит
             if let r = marquee {
@@ -3531,6 +3564,77 @@ struct MRuler: View {
     }
 }
 
+/// Флажки закладок файла на клипах: рисуются одним слоем поверх всех клипов, чтобы их не закрывали соседний клип и края клипа
+struct MClipMarksLayer: View {
+    @ObservedObject var m: MontageModel
+    let rowH: CGFloat
+    @State private var hoverMark: UUID?      // закладка файла под мышью: рядом видна её надпись
+
+    /// Все флажки стола с их местом: каждый рисуется сам по себе, без рамки клипа вокруг, поэтому клип и его края его не обрезают
+    private struct Flag: Identifiable { let clip: MClip; let mk: MMark; let x: CGFloat; let y: CGFloat; var id: UUID { mk.id } }
+    private var flags: [Flag] {
+        var out: [Flag] = []
+        for clip in m.project.clips where (clip.kind == .video || clip.kind == .audio) && clip.outPoint > clip.inPoint {
+            guard let marks = m.media(path: clip.path)?.marks else { continue }
+            let w = max(10, CGFloat(clip.duration * m.pps))
+            let row = MTracks.order.firstIndex(of: clip.track) ?? 0
+            for mk in marks {
+                let fr0 = (mk.time - clip.inPoint) / (clip.outPoint - clip.inPoint)
+                let frac = clip.isRev ? 1 - fr0 : fr0
+                if frac >= 0 && frac <= 1 {
+                    out.append(Flag(clip: clip, mk: mk, x: CGFloat(clip.start * m.pps) + CGFloat(frac) * w - 5, y: CGFloat(row) * rowH + 3 + (rowH - 6) - 14))
+                }
+            }
+        }
+        return out
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(flags) { f in
+                let clip = f.clip, mk = f.mk
+                HStack(spacing: 3) {
+                    Image(systemName: "bookmark.fill").font(.system(size: 11, weight: .medium)).foregroundColor(mk.fileColor)
+                        .shadow(color: .black, radius: 1)
+                    if hoverMark == mk.id {
+                        Text(mk.text.isEmpty ? mtTime(mk.time) : mk.text)
+                            .font(.system(size: 9, weight: .semibold)).foregroundColor(.black).lineLimit(1)
+                            .padding(.horizontal, 4).padding(.vertical, 1)
+                            .background(Capsule().fill(mk.fileColor))
+                            .shadow(color: .black.opacity(0.4), radius: 1)
+                    }
+                }
+                .fixedSize()
+                .frame(height: 14, alignment: .bottomLeading)
+                .contentShape(Rectangle())
+                .onHover { h in
+                    if h { hoverMark = mk.id } else if hoverMark == mk.id { hoverMark = nil }
+                }
+                .zIndex(hoverMark == mk.id ? 1 : 0)
+                .offset(x: f.x, y: f.y)
+                .contextMenu {
+                    // голубая закладка найденного объекта: маска по этому объекту (окно маски открывается на этом кадре с уже выбранным объектом)
+                    if mk.pt != nil {
+                        Button(T("Построить маску по объекту…")) { m.maskFromMark(clip, mk) }
+                        Divider()
+                    }
+                    // обычная закладка на линии времени в том же месте и с тем же названием; жёлтая остаётся
+                    Button(T("Сделать закладкой на линии времени")) {
+                        let t = clip.start + (clip.isRev ? (clip.outPoint - mk.time) : (mk.time - clip.inPoint)) / clip.speed
+                        if (m.project.bookmarks ?? []).contains(where: { abs($0.time - t) < 0.02 && $0.text == mk.text }) {
+                            m.message = T("Такая закладка на линии времени уже есть")
+                        } else {
+                            m.addTimelineMark(at: t, text: mk.text, color: mk.tableColor)
+                        }
+                    }
+                }
+                .help(mtTime(mk.time) + (mk.text.isEmpty ? "" : " — " + mk.text))
+                .onTapGesture { m.playhead = clip.start + (clip.isRev ? (clip.outPoint - mk.time) : (mk.time - clip.inPoint)) / clip.speed }
+            }
+        }
+    }
+}
+
 struct MClipView: View {
     @ObservedObject var m: MontageModel
     let clip: MClip
@@ -3539,7 +3643,6 @@ struct MClipView: View {
     @State private var orig: MClip?
     @State private var trimOrig: MClip?
     @State private var fineMode = 0          // 1 — slip (⌥ на теле клипа), 2 — slide (⌘ на теле клипа)
-    @State private var hoverMark: UUID?      // жёлтая закладка файла под мышью: рядом видна её надпись
     @State private var rollEdge = false      // ⌥ на краю: тянется стык с соседом
     @State private var trimMates: [MClip] = []
 
@@ -3672,53 +3775,6 @@ struct MClipView: View {
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 12)
-            }
-            if clip.kind == .video || clip.kind == .audio, let marks = m.media(path: clip.path)?.marks, clip.outPoint > clip.inPoint {
-                ZStack(alignment: .bottomLeading) {
-                    ForEach(marks) { mk in
-                        let fr0 = (mk.time - clip.inPoint) / (clip.outPoint - clip.inPoint)
-                        let frac = clip.isRev ? 1 - fr0 : fr0
-                        if frac >= 0 && frac <= 1 {
-                            HStack(spacing: 3) {
-                                Image(systemName: "bookmark.fill").font(.system(size: 11, weight: .medium)).foregroundColor(mk.pt != nil ? .cyan : .yellow)
-                                    .shadow(color: .black, radius: 1)
-                                if hoverMark == mk.id {
-                                    Text(mk.text.isEmpty ? mtTime(mk.time) : mk.text)
-                                        .font(.system(size: 9, weight: .semibold)).foregroundColor(.black).lineLimit(1)
-                                        .padding(.horizontal, 4).padding(.vertical, 1)
-                                        .background(Capsule().fill(mk.pt != nil ? Color.cyan : Color.yellow))
-                                        .shadow(color: .black.opacity(0.4), radius: 1)
-                                }
-                            }
-                                .fixedSize()
-                                .contentShape(Rectangle())
-                                .onHover { h in
-                                    if h { hoverMark = mk.id } else if hoverMark == mk.id { hoverMark = nil }
-                                }
-                                .zIndex(hoverMark == mk.id ? 1 : 0)
-                                .offset(x: CGFloat(frac) * w - 5)
-                                .contextMenu {
-                                    // голубая закладка найденного объекта: маска по этому объекту (окно маски открывается на этом кадре с уже выбранным объектом)
-                                    if mk.pt != nil {
-                                        Button(T("Построить маску по объекту…")) { m.maskFromMark(clip, mk) }
-                                        Divider()
-                                    }
-                                    // обычная закладка на линии времени в том же месте и с тем же названием; жёлтая остаётся
-                                    Button(T("Сделать закладкой на линии времени")) {
-                                        let t = clip.start + (clip.isRev ? (clip.outPoint - mk.time) : (mk.time - clip.inPoint)) / clip.speed
-                                        if (m.project.bookmarks ?? []).contains(where: { abs($0.time - t) < 0.02 && $0.text == mk.text }) {
-                                            m.message = T("Такая закладка на линии времени уже есть")
-                                        } else {
-                                            m.addTimelineMark(at: t, text: mk.text)
-                                        }
-                                    }
-                                }
-                                .help(mtTime(mk.time) + (mk.text.isEmpty ? "" : " — " + mk.text))
-                                .onTapGesture { m.playhead = clip.start + (clip.isRev ? (clip.outPoint - mk.time) : (mk.time - clip.inPoint)) / clip.speed }
-                        }
-                    }
-                }
-                .frame(width: w, height: rowH - 6, alignment: .bottomLeading)
             }
             if let ks = clip.keys, !ks.isEmpty {
                 ZStack(alignment: .topLeading) {

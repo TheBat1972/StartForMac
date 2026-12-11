@@ -166,7 +166,7 @@ extension MontageModel {
         }
         var bm = project.bookmarks ?? []
         for (t, text) in tableMarks.sorted(by: { $0.0 < $1.0 }) where !bm.contains(where: { abs($0.time - t) < 0.02 && $0.text == text }) {
-            bm.append(MMark(time: max(0, t), text: text, color: bm.count % MMarkPalette.colors.count))
+            bm.append(MMark(time: max(0, t), text: text, color: MMarkPalette.base))
         }
         bm.sort { $0.time < $1.time }
         project.bookmarks = bm
@@ -178,7 +178,7 @@ extension MontageModel {
         done(true)
     }
 
-    /// Сценарий «Закладки стола по жёлтым»: закладки файлов (жёлтые на клипах) повторяются закладками на линии времени с теми же
+    /// Сценарий «Закладки стола из закладок файла»: закладки файлов (жёлтые на клипах) повторяются закладками на линии времени с теми же
     /// названиями. Жёлтые остаются на месте. Клипы — выбранные или все со звуком и картинкой; закладки вне видимой части клипа пропускаются
     func marksToTimelineScenario() {
         let sel = selectedClips.filter { $0.kind == .video || $0.kind == .audio }
@@ -189,17 +189,30 @@ extension MontageModel {
             for mk in media(path: c.path)?.marks ?? [] where mk.time >= c.inPoint - 0.001 && mk.time <= c.outPoint + 0.001 {
                 let t = max(0, c.start + (c.isRev ? (c.outPoint - mk.time) : (mk.time - c.inPoint)) / c.speed)
                 if bm.contains(where: { abs($0.time - t) < 0.02 && $0.text == mk.text }) { same += 1; continue }
-                bm.append(MMark(time: t, text: mk.text, color: bm.count % MMarkPalette.colors.count))
+                bm.append(MMark(time: t, text: mk.text, color: mk.tableColor))
                 added += 1
             }
         }
         guard added > 0 else {
-            message = same > 0 ? T("Все жёлтые закладки уже есть на линии времени") : T("У клипов нет жёлтых закладок в видимой части")
+            message = same > 0 ? T("Все закладки файлов уже есть на линии времени") : T("У клипов нет закладок файла в видимой части")
             return
         }
         checkpoint()
         bm.sort { $0.time < $1.time }
         project.bookmarks = bm
         message = String(format: T("Закладок на линии времени добавлено: %d"), added) + (same > 0 ? " · " + String(format: T("уже были: %d"), same) : "")
+    }
+
+    /// Сценарий «Добавить панорамы к выбранным фото»: каждому выбранному фото на столе — случайное движение камеры (наезд, отъезд или
+    /// панорама в одну из четырёх сторон, подряд не повторяются). Длительность и место фото на столе не меняются
+    func aiPanoramaScenario() {
+        let photos = selectedClips.filter { $0.kind == .image }
+        guard !photos.isEmpty else { message = T("Выберите на столе хотя бы одно фото"); return }
+        let sel = selection, ex = extra
+        AISel.ids = photos.map { $0.id }
+        let ok = aiKenBurns(kind: nil, amount: nil)
+        AISel.ids = []
+        selection = sel; extra = ex
+        if ok { message = String(format: T("Панорамы добавлены: %d"), photos.count) }
     }
 }

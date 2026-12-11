@@ -368,7 +368,7 @@ extension MontageModel {
                 }
             }
             var tr = free()
-            if tr == nil, MTracks.video < MTracks.maxEach { insertVideoTrack(); tr = free() }
+            if tr == nil, MTracks.video < MTracks.maxVideo { insertVideoTrack(); tr = free() }
             guard let track = tr else { skipped += 1; continue }
             var c = MClip(kind: .title, track: track)
             c.name = T("Скрытие области")

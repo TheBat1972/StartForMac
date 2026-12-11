@@ -106,7 +106,7 @@ extension MontageModel {
             }
         }
         var tr = free()
-        if tr == nil, MTracks.video < MTracks.maxEach { insertVideoTrack(); tr = free() }
+        if tr == nil, MTracks.video < MTracks.maxVideo { insertVideoTrack(); tr = free() }
         guard let track = tr else { message = T("Нет свободной дорожки над роликом"); return false }
         checkpoint()
         var added: [UUID] = []
