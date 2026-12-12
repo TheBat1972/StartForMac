@@ -75,25 +75,50 @@ final class CmpFlag {
 final class CmpModel: ObservableObject {
     static let shared = CmpModel()
 
-    @Published var left: URL
-    @Published var right: URL
-    @Published var method = 0              // 0 — размер и дата, 1 — содержимое, 2 — только имена
-    @Published var recursive = true
-    @Published var hidden = false
+    @Published var left: URL { didSet { save() } }
+    @Published var right: URL { didSet { save() } }
+    @Published var method = 0 { didSet { save() } }      // 0 — размер и дата, 1 — содержимое, 2 — только имена
+    @Published var recursive = true { didSet { save() } }
+    @Published var hidden = false { didSet { save() } }
     @Published var rows: [CmpRow] = []
     @Published var running = false
     @Published var finished = false
     @Published var message = ""
-    @Published var filter = 0              // 0 различия, 1 только слева, 2 только справа, 3 изменённые, 4 одинаковые, 5 все
+    @Published var filter = 0 { didSet { save() } }      // 0 различия, 1 только слева, 2 только справа, 3 изменённые, 4 одинаковые, 5 все
     @Published var selected: Set<String> = []
 
     private var flag = CmpFlag()
     private var gen = 0
+    private var loading = true                // пока читаем сохранённое и пока фильтр меняется сам, настройки не записываются
 
     init() {
         let fm = FileManager.default
         left = fm.homeDirectoryForCurrentUser
         right = fm.urls(for: .downloadsDirectory, in: .userDomainMask).first ?? fm.homeDirectoryForCurrentUser
+        // что настроили в прошлый раз (способ сравнения, вложенные и скрытые, фильтр списка), то и остаётся
+        let d = UserDefaults.standard
+        if let v = d.object(forKey: "cmp.method") as? Int, (0...2).contains(v) { method = v }
+        if let v = d.object(forKey: "cmp.recursive") as? Bool { recursive = v }
+        if let v = d.object(forKey: "cmp.hidden") as? Bool { hidden = v }
+        if let v = d.object(forKey: "cmp.filter") as? Int, (0...5).contains(v) { filter = v }
+        for (key, isLeft) in [("cmp.left", true), ("cmp.right", false)] {
+            var isDir: ObjCBool = false
+            if let p = d.string(forKey: key), FileManager.default.fileExists(atPath: p, isDirectory: &isDir), isDir.boolValue {
+                if isLeft { left = URL(fileURLWithPath: p) } else { right = URL(fileURLWithPath: p) }
+            }
+        }
+        loading = false
+    }
+
+    private func save() {
+        if loading { return }
+        let d = UserDefaults.standard
+        d.set(method, forKey: "cmp.method")
+        d.set(recursive, forKey: "cmp.recursive")
+        d.set(hidden, forKey: "cmp.hidden")
+        d.set(filter, forKey: "cmp.filter")
+        d.set(left.path, forKey: "cmp.left")
+        d.set(right.path, forKey: "cmp.right")
     }
 
     func matches(_ r: CmpRow, _ f: Int) -> Bool {
@@ -138,7 +163,9 @@ final class CmpModel: ObservableObject {
                     self.finished = true
                     let diff = r.filter { $0.status != .same }.count
                     self.message = diff == 0 ? T("Папки одинаковые") : Tf("Различий: %@", "\(diff)")
+                    self.loading = true            // фильтр переключается сам — запоминать это не нужно
                     if diff == 0 { self.filter = 4 } else if self.filter == 4 { self.filter = 0 }
+                    self.loading = false
                 } else {
                     self.message = T("Остановлено")
                 }
@@ -287,6 +314,50 @@ final class CmpModel: ObservableObject {
                     if fm.fileExists(atPath: target.path) { try fm.trashItem(at: target, resultingItemURL: nil) }
                     try fm.copyItem(at: src, to: target)
                 } catch { failed.append(r.id + ": " + error.localizedDescription) }
+            }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.running = false
+                TPState.shared.reloadAll()
+                TPState.showErrors(failed)
+                self.run()
+            }
+        }
+    }
+
+    /// Удаление выбранного (в Корзину): side 0 — слева, 1 — справа, 2 — с обеих сторон; два подтверждения подряд
+    func deleteSelected(side: Int) {
+        var targets: [URL] = []
+        for r in rows where selected.contains(r.id) {
+            if side != 1, let u = r.lURL { targets.append(u) }
+            if side != 0, let u = r.rURL { targets.append(u) }
+        }
+        guard !targets.isEmpty else { return }
+        let sideName = side == 0 ? T("Слева") : (side == 1 ? T("Справа") : T("Слева и справа"))
+        var names = targets.prefix(8).map { $0.lastPathComponent }.joined(separator: "\n")
+        if targets.count > 8 { names += "\n" + Tf("Ещё: %@", "\(targets.count - 8)") }
+        let a = NSAlert()
+        a.alertStyle = .warning
+        a.messageText = Tf("Удалить выбранное: %@?", "\(targets.count)")
+        a.informativeText = sideName + "\n\n" + names + "\n\n" + T("Папки удаляются вместе со всем содержимым.")
+        a.addButton(withTitle: T("Продолжить"))
+        a.addButton(withTitle: T("Отмена"))
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        let b = NSAlert()
+        b.alertStyle = .critical
+        b.messageText = T("Вы уверены?")
+        b.informativeText = Tf("В Корзину уйдёт: %@ (%@). Вернуть можно из Корзины.", "\(targets.count)", sideName)
+        b.addButton(withTitle: T("Отмена"))
+        b.addButton(withTitle: T("Удалить"))
+        b.buttons[1].hasDestructiveAction = true
+        guard b.runModal() == .alertSecondButtonReturn else { return }
+        running = true
+        message = T("Удаляю…")
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var failed: [String] = []
+            for u in targets {
+                do { try FileManager.default.trashItem(at: u, resultingItemURL: nil) }
+                catch { failed.append(u.lastPathComponent + ": " + error.localizedDescription) }
             }
             DispatchQueue.main.async {
                 guard let self = self else { return }
@@ -488,6 +559,13 @@ struct CmpPanel: View {
             mPanelButton(T("Отметить в панелях")) { m.markInPanes() }.disabled(m.rows.isEmpty)
             mPanelButton(T("Копировать слева направо")) { m.copy(leftToRight: true) }.disabled(m.selected.isEmpty || m.running)
             mPanelButton(T("Копировать справа налево")) { m.copy(leftToRight: false) }.disabled(m.selected.isEmpty || m.running)
+            Menu(T("Удалить выбранное")) {
+                Button(T("Слева")) { m.deleteSelected(side: 0) }
+                Button(T("Справа")) { m.deleteSelected(side: 1) }
+                Button(T("Слева и справа")) { m.deleteSelected(side: 2) }
+            }
+            .frame(maxWidth: .infinity)
+            .disabled(m.selected.isEmpty || m.running)
         }
     }
 

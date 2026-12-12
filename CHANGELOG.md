@@ -4,8 +4,10 @@
 
 **Добавлено**
 
+- «Сравнение папок»: можно удалить выбранное (слева, справа или с обеих сторон) — в Корзину, с двумя подтверждениями.
 **Изменено**
 
+- «Сравнение папок» запоминает настройки: выбранные папки, способ сравнения, вложенные и скрытые файлы, фильтр списка.
 - Настройки: «Обновления» вынесены в отдельную вкладку перед «О программе»; на ней, как на шестерёнке, горит точка, когда найдено обновление.
 - «О программе»: вместо адреса стоит ссылка «Перейти на GitHub».
 - Настройки: «Язык», «Тема» и «Значки» собраны на одну плашку.
@@ -17,8 +19,10 @@
 
 **Added**
 
+- Folder comparison: the selected items can be deleted (left, right or both sides) — to the Trash, with two confirmations.
 **Changed**
 
+- Folder comparison remembers its settings: the chosen folders, the compare method, subfolders and hidden files, the list filter.
 - Settings: “Updates” moved to its own tab before About; it shows a dot, like the gear button, when an update is found.
 - About: a “Go to GitHub” link instead of the address.
 - Settings: Language, Theme and Icons are gathered on one card.
