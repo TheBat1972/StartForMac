@@ -419,9 +419,9 @@ final class DurakView: NSView {
     override var isFlipped: Bool { return true }
     override var acceptsFirstResponder: Bool { return true }
 
-    private let cw: CGFloat = 80, ch: CGFloat = 112
-    private let tableY: CGFloat = 300
-    private let handY: CGFloat = 598
+    private let cw: CGFloat = 120, ch: CGFloat = 168
+    private let tableY: CGFloat = 250
+    private let handY: CGFloat = 606
     private var W: CGFloat { return bounds.width }
 
     private var g: DG
@@ -468,10 +468,10 @@ final class DurakView: NSView {
 
     // от центра к краям; крайний левый слот не используем — там колода с козырем
     private let slotOrder = [3, 2, 4, 1, 5, 6, 0]
-    private let slotStep: CGFloat = 88
+    private let slotStep: CGFloat = 128
 
     private var stockRect: NSRect { return NSRect(x: 24, y: tableY, width: cw, height: ch) }
-    private var discardRect: NSRect { return NSRect(x: W - 106, y: 432, width: cw, height: ch) }
+    private var discardRect: NSRect { return NSRect(x: W - 146, y: 380, width: cw, height: ch) }
 
     /// Карты на столе стоят от центра к краям, поэтому игровая зона всегда по центру
     private func tableRect(_ k: Int) -> NSRect {
@@ -479,12 +479,12 @@ final class DurakView: NSView {
         return NSRect(x: x0 + CGFloat(slotOrder[min(max(k, 0), 6)]) * slotStep, y: tableY, width: cw, height: ch)
     }
 
-    private func defRect(_ k: Int) -> NSRect { return tableRect(k).offsetBy(dx: 16, dy: 22) }
+    private func defRect(_ k: Int) -> NSRect { return tableRect(k).offsetBy(dx: 24, dy: 33) }
 
     private func oppRect(_ j: Int) -> NSRect {
-        if j == 0 { return NSRect(x: W / 2 - 28, y: handY + 20, width: 56, height: 78) }
+        if j == 0 { return NSRect(x: W / 2 - 42, y: handY + 30, width: 84, height: 117) }
         let cx = W * (CGFloat(j - 1) + 0.5) / CGFloat(max(1, g.n - 1))
-        return NSRect(x: cx - 28, y: 94, width: 56, height: 78)
+        return NSRect(x: cx - 42, y: 94, width: 84, height: 117)
     }
 
     /// full: true — итоговая раскладка со всеми картами (куда карты прилетят); иначе — как рука выглядит сейчас
@@ -511,8 +511,8 @@ final class DurakView: NSView {
 
     /// Кнопки действий по центру окна: одна — ровно по центру, две («Взять» и «Перевести») — парой вокруг центра
     private var twoButtons: Bool { return g.phase == 1 && transferMode }
-    private var actionA: NSRect { return NSRect(x: twoButtons ? W / 2 - 125 : W / 2 - 55, y: 514, width: 110, height: 30) }
-    private var actionB: NSRect { return NSRect(x: W / 2 + 15, y: 514, width: 110, height: 30) }
+    private var actionA: NSRect { return NSRect(x: twoButtons ? W / 2 - 125 : W / 2 - 55, y: 518, width: 110, height: 30) }
+    private var actionB: NSRect { return NSRect(x: W / 2 + 15, y: 518, width: 110, height: 30) }
 
     // MARK: Анимация
 
@@ -1145,7 +1145,7 @@ final class DurakView: NSView {
         let s = stockRect
         ctx.saveGraphicsState()
         let t = NSAffineTransform()
-        t.translateX(by: s.minX + 28 + 56, yBy: s.minY + 56)
+        t.translateX(by: s.minX + 42 + 84, yBy: s.minY + 84)
         t.rotate(byDegrees: 90)
         t.concat()
         drawCard(NSRect(x: -cw / 2, y: -ch / 2, width: cw, height: ch), g.trumpCard, up: true)
@@ -1184,13 +1184,13 @@ final class DurakView: NSView {
                         align: .center, underline: active ? j : nil)
             let m = max(0, g.hands[j].count - (pendingIn[j] ?? 0))
             if m > 0 {
-                let step: CGFloat = m > 1 ? min(18, 190 / CGFloat(m - 1)) : 0
-                let total = 56 + step * CGFloat(m - 1)
+                let step: CGFloat = m > 1 ? min(27, 285 / CGFloat(m - 1)) : 0
+                let total = 84 + step * CGFloat(m - 1)
                 let x0 = cx - total / 2
                 for i in 0..<m {
-                    drawCard(NSRect(x: x0 + CGFloat(i) * step, y: 94, width: 56, height: 78), 0, up: false)
+                    drawCard(NSRect(x: x0 + CGFloat(i) * step, y: 94, width: 84, height: 117), 0, up: false)
                 }
-                drawString("\(m)", NSRect(x: cx - 30, y: 176, width: 60, height: 16), size: 12,
+                drawString("\(m)", NSRect(x: cx - 30, y: 214, width: 60, height: 16), size: 12,
                            color: NSColor(white: 1, alpha: 0.7), align: .center)
             }
         }
@@ -1275,7 +1275,7 @@ final class DurakView: NSView {
         }
 
         // строка состояния
-        drawColored(status, NSRect(x: 160, y: 456, width: W - 320, height: 24), size: 15, base: .white, align: .center, bold: true)
+        drawColored(status, NSRect(x: 160, y: 462, width: W - 320, height: 24), size: 15, base: .white, align: .center, bold: true)
         if canAct {
             var hint = ""
             switch g.phase {
@@ -1283,7 +1283,7 @@ final class DurakView: NSView {
             case 1: hint = T("Отбейте карту или возьмите")
             default: hint = g.taking ? T("Можно подкинуть ещё или нажать «Хватит»") : T("Подкиньте карту или нажмите «Бито»")
             }
-            drawString(hint, NSRect(x: 160, y: 482, width: W - 320, height: 20), size: 13,
+            drawString(hint, NSRect(x: 160, y: 488, width: W - 320, height: 20), size: 13,
                        color: NSColor(white: 1, alpha: 0.8), align: .center)
             if g.phase == 1 {
                 drawButton(actionA, T("Взять"))
@@ -1294,7 +1294,7 @@ final class DurakView: NSView {
         }
 
         // ваша рука на подсвеченной панели
-        let panel = NSRect(x: 20, y: 568, width: W - 40, height: 156)
+        let panel = NSRect(x: 20, y: 576, width: W - 40, height: 212)
         let pp = NSBezierPath(roundedRect: panel, xRadius: 14, yRadius: 14)
         NSColor(white: 1, alpha: canAct ? 0.14 : 0.09).setFill()
         pp.fill()
@@ -1303,7 +1303,7 @@ final class DurakView: NSView {
         pp.stroke()
         let myRole = roleText(0)
         let myTitle = (playerName.isEmpty ? T("Вы") : playerName + ", " + T("вы")) + (myRole.isEmpty ? "" : " " + myRole)
-        drawColored(myTitle, NSRect(x: 38, y: 571, width: 520, height: 24), size: 15, base: .white,
+        drawColored(myTitle, NSRect(x: 38, y: 579, width: 520, height: 24), size: 15, base: .white,
                     align: .left, underline: canAct ? 0 : nil)
         for (c, r) in handLayout() where !flyingIn.contains(c) {
             drawCard(r, c, up: true)
@@ -1353,16 +1353,16 @@ final class DurakWindowController: NSObject, NSWindowDelegate {
 
     func show() {
         if window == nil {
-            let size = NSSize(width: 900, height: 740)
+            let size = NSSize(width: 1240, height: 800)
             let v = DurakView(frame: NSRect(origin: .zero, size: size))
             let w = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                              styleMask: [.titled, .closable, .miniaturizable],
                              backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
-            w.contentView = v
+            GameHost.install(w, v)
             w.delegate = self
-            if !w.setFrameUsingName("DurakWindow") { w.center() }
-            w.setFrameAutosaveName("DurakWindow")
+            if !w.setFrameUsingName("DurakWindow2") { w.center() }
+            w.setFrameAutosaveName("DurakWindow2")
             window = w
             game = v
             NotificationCenter.default.addObserver(self, selector: #selector(languageChanged), name: .languageChanged, object: nil)

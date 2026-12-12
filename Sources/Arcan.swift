@@ -90,17 +90,31 @@ private enum ArcanSound: Int {
 
 // MARK: - Игра
 
+/// Какие бонусные кирпичи попадаются на уровнях (чем чаще номер в списке, тем чаще кирпич); 11 — жизнь, самый редкий
+private let arcanBonusPool: [Int] = [5, 6, 7, 8, 9, 10, 10, 12, 12, 13, 13, 14, 14, 15, 15, 16, 16, 17, 18, 18, 11]
+
 private struct ArcanBrick {
     var rect: CGRect
-    var tip: Int            // 1, 2 — обычные; 3 — два удара; 4 — три удара; 5…10 — бонусы
+    var tip: Int            // 1, 2 — обычные; 3 — два удара; 4 — три удара; 5…18 — бонусы
     var hits: Int           // сколько ударов ещё нужно
     var bump = 0.0          // «подпрыгивание» после удара
+    var delay = 0.0         // когда кирпич «влетает» в начале уровня
     var points: Int { return tip <= 2 ? 10 : (tip == 3 ? 20 : (tip == 4 ? 30 : 15)) }
 }
 
 private struct ArcanBall {
     var p: CGPoint          // центр
     var d: CGVector         // единичное направление
+    var stuck: CGFloat? = nil   // липкая бита: смещение шара от левого края биты, пока он приклеен
+    var stuckT = 0.0
+}
+
+private struct ArcanPart {
+    var p: CGPoint
+    var v: CGVector
+    var life: Double
+    var hue: CGFloat
+    var size: CGFloat
 }
 
 private struct ArcanFloat {
@@ -128,11 +142,18 @@ final class ArcanView: NSView {
     private var state: State = .ready
     private var autoPaused = false
     private var floats: [ArcanFloat] = []
+    private var parts: [ArcanPart] = []
+    private var trail: [(p: CGPoint, life: Double, r: CGFloat)] = []
+    private var levelT = 0.0
     private var bgName = "scr1.jpg"
 
     // эффекты бонусов: оставшееся время, секунды
     private var wallT = 0.0, bigT = 0.0, speedT = 0.0
+    private var wideT = 0.0, narrowT = 0.0, stickyT = 0.0, doubleT = 0.0
+    private var laserT = 0.0, laserCD = 0.0
+    private var shots: [CGPoint] = []
     private var speedMul = 1.0
+    private var restoring = true
     private var leftDown = false, rightDown = false
 
     private var timer: Timer?
@@ -140,12 +161,25 @@ final class ArcanView: NSView {
 
     private var recs: GameRecordsPanel?
     private let recsRect = NSRect(x: 470, y: 56, width: 190, height: 480)
+    /// Игра нарисована в фиксированном размере и стоит по центру окна, даже если окно больше (например, во весь экран)
+    private let designW: CGFloat = 690, designH: CGFloat = 700
+    var designSize: NSSize { return NSSize(width: designW, height: designH) }
+    private var off: CGPoint { return CGPoint(x: max(0, (bounds.width - designW) / 2), y: max(0, (bounds.height - designH) / 2)) }
+    private func loc(_ e: NSEvent) -> CGPoint {
+        let q = convert(e.locationInWindow, from: nil)
+        return CGPoint(x: q.x - off.x, y: q.y - off.y)
+    }
     private let newBtn = NSRect(x: 150, y: 12, width: 120, height: 30)
     private let pauseBtn = NSRect(x: 280, y: 12, width: 110, height: 30)
 
     private var big: Bool { return bigT > 0 }
     private var ballR: CGFloat { return big ? 15 : 10 }
-    private var batW: CGFloat { return big ? 100 : 70 }
+    private var batW: CGFloat {
+        var w: CGFloat = big ? 100 : 70
+        if wideT > 0 { w *= 1.45 }
+        if narrowT > 0 { w *= 0.65 }
+        return w
+    }
     private var baseSpeed: Double { return 260 * min(1.6, 1 + 0.06 * Double(level - 1)) }
 
     override init(frame: NSRect) {
@@ -153,6 +187,56 @@ final class ArcanView: NSView {
         recs = GameRecordsPanel(key: "arcan.records", host: self)
         recs?.onFinish = { [weak self] in self?.newGame() }
         newGame()
+        restoreGame()
+        restoring = false
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in self?.saveGame() }
+    }
+
+    // MARK: Сохранение партии
+
+    private func saveGame() {
+        if restoring { return }
+        let d = UserDefaults.standard
+        if state == .over || (bricks.isEmpty && state != .levelDone) { d.removeObject(forKey: "arcan.save"); return }
+        var m: [String: Any] = ["level": state == .levelDone ? level + 1 : level, "score": score, "lives": lives]
+        if state == .levelDone {
+            m["fresh"] = true
+        } else {
+            m["bat"] = Double(batX)
+            m["bricks"] = bricks.map { [Double($0.rect.minX), Double($0.rect.minY), Double($0.tip), Double($0.hits)] }
+            m["balls"] = balls.map { [Double($0.p.x), Double($0.p.y), Double($0.d.dx), Double($0.d.dy), Double($0.stuck ?? -999)] }
+            m["fx"] = [wallT, bigT, speedT, speedMul, wideT, narrowT, stickyT, doubleT, laserT]
+            m["playing"] = (state == .playing || state == .paused)
+        }
+        d.set(m, forKey: "arcan.save")
+    }
+
+    private func restoreGame() {
+        guard let m = UserDefaults.standard.dictionary(forKey: "arcan.save"),
+              let lv = m["level"] as? Int, let sc = m["score"] as? Int, let lf = m["lives"] as? Int else { return }
+        level = max(1, lv); score = sc; lives = max(1, lf)
+        if m["fresh"] as? Bool == true { setupLevel(); return }
+        guard let bs = m["bricks"] as? [[Double]], let bl = m["balls"] as? [[Double]] else { return }
+        let br = bs.filter { $0.count == 4 }.map {
+            ArcanBrick(rect: CGRect(x: $0[0], y: $0[1], width: 40, height: 30), tip: Int($0[2]), hits: max(1, Int($0[3])))
+        }
+        if br.isEmpty { setupLevel(); return }
+        bricks = br
+        if let fx = m["fx"] as? [Double], fx.count == 9 {
+            wallT = fx[0]; bigT = fx[1]; speedT = fx[2]; speedMul = max(1, fx[3])
+            wideT = fx[4]; narrowT = fx[5]; stickyT = fx[6]; doubleT = fx[7]; laserT = fx[8]
+        }
+        batX = CGFloat(m["bat"] as? Double ?? 170); clampBat()
+        balls = bl.filter { $0.count == 5 }.map {
+            var b = ArcanBall(p: CGPoint(x: $0[0], y: $0[1]), d: CGVector(dx: $0[2], dy: $0[3]))
+            if $0[4] > -900 { b.stuck = CGFloat($0[4]) }
+            return b
+        }
+        floats = []; parts = []; trail = []; shots = []
+        levelT = 10
+        if balls.isEmpty { resetBall() } else { state = (m["playing"] as? Bool ?? false) ? .paused : .ready }
+        autoPaused = false
+        needsDisplay = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -177,9 +261,10 @@ final class ArcanView: NSView {
         buildBricks()
         resetBall()
         bgName = "scr\(Int.random(in: 1...14)).jpg"
-        floats = []
+        floats = []; parts = []; trail = []; levelT = 0
         autoPaused = false
         startTimer()
+        saveGame()
         needsDisplay = true
     }
 
@@ -193,23 +278,34 @@ final class ArcanView: NSView {
                 let roll = Double.random(in: 0...1)
                 let heavy = min(0.35, 0.05 * Double(level))
                 var tip: Int
-                if roll < 0.10 { tip = Int.random(in: 5...10) }
-                else if roll < 0.10 + heavy / 2 { tip = 4 }
-                else if roll < 0.10 + heavy { tip = 3 }
+                if roll < 0.18 { tip = arcanBonusPool.randomElement() ?? 5 }
+                else if roll < 0.18 + heavy / 2 { tip = 4 }
+                else if roll < 0.18 + heavy { tip = 3 }
                 else { tip = Int.random(in: 1...2) }
                 let y = 44 + CGFloat(r) * 32
                 for x in [CGFloat(c) * 40, W - 40 - CGFloat(c) * 40] {
                     bricks.append(ArcanBrick(rect: CGRect(x: x, y: y, width: 40, height: 30), tip: tip,
-                                             hits: tip == 3 ? 2 : (tip == 4 ? 3 : 1)))
+                                             hits: tip == 3 ? 2 : (tip == 4 ? 3 : 1), delay: Double(r) * 0.07 + Double(c) * 0.025))
                 }
             }
         }
         if bricks.isEmpty { bricks.append(ArcanBrick(rect: CGRect(x: 180, y: 44, width: 40, height: 30), tip: 1, hits: 1)) }
+        // гарантия: на каждом уровне есть хотя бы 3 пары бонусных кирпичей
+        let have = bricks.filter { $0.tip >= 5 }.count / 2
+        if have < 3 && bricks.count >= 12 {
+            var pairs = Array(0..<(bricks.count / 2)).filter { bricks[$0 * 2].tip < 5 }
+            pairs.shuffle()
+            for k in pairs.prefix(3 - have) {
+                let t = arcanBonusPool.randomElement() ?? 5
+                for i in [k * 2, k * 2 + 1] where i < bricks.count { bricks[i].tip = t; bricks[i].hits = 1 }
+            }
+        }
     }
 
     /// Шар на бите, эффекты сброшены; ждёт запуска
     private func resetBall() {
         wallT = 0; bigT = 0; speedT = 0; speedMul = 1
+        wideT = 0; narrowT = 0; stickyT = 0; doubleT = 0; laserT = 0; shots = []
         balls = [ArcanBall(p: CGPoint(x: batX + batW / 2, y: batY - ballR - 1), d: CGVector(dx: 0, dy: -1))]
         state = .ready
     }
@@ -257,10 +353,32 @@ final class ArcanView: NSView {
             wallT = max(0, wallT - dt)
             if bigT > 0 { bigT -= dt; if bigT <= 0 { bigT = 0; clampBat() } }
             if speedT > 0 { speedT -= dt; if speedT <= 0 { speedT = 0; speedMul = 1 } }
+            if wideT > 0 { wideT -= dt; if wideT <= 0 { wideT = 0; clampBat() } }
+            if narrowT > 0 { narrowT -= dt; if narrowT <= 0 { narrowT = 0; clampBat() } }
+            if doubleT > 0 { doubleT = max(0, doubleT - dt) }
+            if laserT > 0 {
+                laserT = max(0, laserT - dt)
+                laserCD -= dt
+                if laserCD <= 0 { laserCD = 0.4; shots.append(CGPoint(x: batX + 6, y: batY - 4)); shots.append(CGPoint(x: batX + batW - 6, y: batY - 4)) }
+            }
+            updateShots(dt)
+            if stickyT > 0 { stickyT -= dt; if stickyT <= 0 { stickyT = 0; releaseStuck() } }
             let steps = 2
             for _ in 0..<steps { moveBalls(dt / Double(steps)) }
         }
+        levelT += dt
         for i in bricks.indices where bricks[i].bump > 0 { bricks[i].bump = max(0, bricks[i].bump - dt * 5) }
+        if state == .playing && (speedMul > 1 || big) { for b in balls where b.stuck == nil { trail.append((b.p, 1, ballR)) } }
+        for i in trail.indices { trail[i].life -= dt * 4 }
+        trail.removeAll { $0.life <= 0 }
+        if trail.count > 160 { trail.removeFirst(trail.count - 160) }
+        for i in parts.indices {
+            parts[i].p.x += parts[i].v.dx * CGFloat(dt)
+            parts[i].p.y += parts[i].v.dy * CGFloat(dt)
+            parts[i].v.dy += CGFloat(520 * dt)
+            parts[i].life -= dt * 1.6
+        }
+        parts.removeAll { $0.life <= 0 }
         for i in floats.indices { floats[i].life -= dt; floats[i].p.y -= CGFloat(30 * dt) }
         floats.removeAll { $0.life <= 0 }
         needsDisplay = true
@@ -272,6 +390,14 @@ final class ArcanView: NSView {
         var newBalls: [ArcanBall] = []
         for i in balls.indices {
             var b = balls[i]
+            if let off = b.stuck {
+                // шар приклеен к бите: едет вместе с ней, отпустить — клик или пробел (или само через пару секунд)
+                b.stuckT += dt
+                b.p = CGPoint(x: batX + min(max(off, 0), batW), y: batY - ballR - 1)
+                if b.stuckT > 2.5 { b = releasedBall(b) }
+                balls[i] = b
+                continue
+            }
             b.p.x += b.d.dx * speed
             b.p.y += b.d.dy * speed
             let r = ballR
@@ -291,10 +417,13 @@ final class ArcanView: NSView {
             // бита
             if b.d.dy > 0 && b.p.y + r >= batY && b.p.y - r <= batY + 14
                 && b.p.x + r > batX && b.p.x - r < batX + batW {
-                let rel = max(-1, min(1, (b.p.x - (batX + batW / 2)) / (batW / 2 + r)))
-                let a = Double(rel) * 1.05            // до ≈60° от вертикали
-                b.d = CGVector(dx: CGFloat(sin(a)), dy: -CGFloat(cos(a)))
-                b.p.y = batY - r
+                if stickyT > 0 {
+                    b.stuck = max(0, min(batW, b.p.x - batX)); b.stuckT = 0
+                    b.p.y = batY - r
+                } else {
+                    b = releasedBall(b)
+                    b.p.y = batY - r
+                }
                 ArcanSound.ping.play()
             }
 
@@ -319,10 +448,11 @@ final class ArcanView: NSView {
                     bricks[k].hits -= 1
                     bricks[k].bump = 1
                     if bricks[k].hits <= 0 || big {
-                        score += bricks[k].points
+                        score += bricks[k].points * (doubleT > 0 ? 2 : 1)
                         floats.append(ArcanFloat(text: "+\(bricks[k].points)", p: CGPoint(x: br.midX, y: br.midY), life: 0.9))
+                        spawnParts(at: CGPoint(x: br.midX, y: br.midY), tip: tip)
                         bricks.remove(at: k)
-                        applyBonus(tip, newBalls: &newBalls)
+                        applyBonus(tip, at: CGPoint(x: br.midX, y: br.midY), newBalls: &newBalls)
                     } else {
                         k += 1
                     }
@@ -348,10 +478,68 @@ final class ArcanView: NSView {
         if balls.isEmpty { loseLife() }
     }
 
-    private func applyBonus(_ tip: Int, newBalls: inout [ArcanBall]) {
+    /// Лазерные выстрелы летят вверх и бьют кирпичи, как шар
+    private func updateShots(_ dt: Double) {
+        if shots.isEmpty { return }
+        var extra: [ArcanBall] = []
+        var alive: [CGPoint] = []
+        for var sp in shots {
+            sp.y -= CGFloat(560 * dt)
+            if sp.y < 0 { continue }
+            if let k = bricks.firstIndex(where: { $0.rect.insetBy(dx: -2, dy: -2).contains(sp) }) {
+                bricks[k].hits -= 1
+                bricks[k].bump = 1
+                ArcanSound.ping.play()
+                if bricks[k].hits <= 0 {
+                    let br = bricks[k].rect, tip = bricks[k].tip
+                    let pts = bricks[k].points * (doubleT > 0 ? 2 : 1)
+                    score += pts
+                    floats.append(ArcanFloat(text: "+\(pts)", p: CGPoint(x: br.midX, y: br.midY), life: 0.9))
+                    spawnParts(at: CGPoint(x: br.midX, y: br.midY), tip: tip)
+                    bricks.remove(at: k)
+                    applyBonus(tip, at: CGPoint(x: br.midX, y: br.midY), newBalls: &extra)
+                }
+                continue
+            }
+            alive.append(sp)
+        }
+        shots = alive
+        balls.append(contentsOf: extra)
+        if bricks.isEmpty && state == .playing {
+            state = .levelDone
+            shots = []
+            ArcanSound.win.play()
+        }
+    }
+
+    /// Шар отскакивает от биты: угол зависит от того, в какое место биты он попал
+    private func releasedBall(_ ball: ArcanBall) -> ArcanBall {
+        var b = ball
+        let rel = max(-1, min(1, (b.p.x - (batX + batW / 2)) / (batW / 2 + ballR)))
+        let a = Double(rel) * 1.05            // до ≈60° от вертикали
+        b.d = CGVector(dx: CGFloat(sin(a)), dy: -CGFloat(cos(a)))
+        b.stuck = nil
+        return b
+    }
+
+    private func releaseStuck() {
+        var any = false
+        for i in balls.indices where balls[i].stuck != nil { balls[i] = releasedBall(balls[i]); any = true }
+        if any { ArcanSound.ping.play() }
+    }
+
+    private func spawnParts(at p: CGPoint, tip: Int) {
+        for _ in 0..<10 {
+            let a = Double.random(in: 0..<(2 * Double.pi)), sp = Double.random(in: 50...190)
+            parts.append(ArcanPart(p: p, v: CGVector(dx: CGFloat(cos(a) * sp), dy: CGFloat(sin(a) * sp) - 60), life: 1,
+                                   hue: CGFloat(tip % 12) / 12, size: CGFloat.random(in: 3...6)))
+        }
+    }
+
+    private func applyBonus(_ tip: Int, at p: CGPoint, newBalls: inout [ArcanBall]) {
         switch tip {
         case 5: wallT = 20
-        case 6: wallT = 0; bigT = 0; speedT = 0; speedMul = 1; clampBat()
+        case 6: wallT = 0; bigT = 0; speedT = 0; speedMul = 1; wideT = 0; narrowT = 0; stickyT = 0; doubleT = 0; laserT = 0; clampBat()
         case 7: bigT = 20
         case 8: speedMul = 1.6; speedT = 12
         case 9: speedMul = 0.55; speedT = 20
@@ -360,6 +548,39 @@ final class ArcanView: NSView {
                 let a = Double.random(in: 0..<(2 * Double.pi))
                 newBalls.append(ArcanBall(p: b.p, d: CGVector(dx: CGFloat(cos(a)), dy: -abs(CGFloat(sin(a))) - 0.3)))
             }
+        case 11:                                    // жизнь
+            if lives < 5 { lives += 1 }
+            ArcanSound.life.play()
+            floats.append(ArcanFloat(text: "+1 ♥", p: p, life: 1.2))
+        case 12: wideT = 20; narrowT = 0; clampBat()      // широкая бита
+        case 13:                                    // тройной шар
+            if let b = balls.first(where: { $0.stuck == nil }) {
+                for da in [-0.5, 0.5] {
+                    let a = atan2(Double(b.d.dy), Double(b.d.dx)) + da
+                    newBalls.append(ArcanBall(p: b.p, d: CGVector(dx: CGFloat(cos(a)), dy: CGFloat(sin(a)))))
+                }
+            }
+        case 14: stickyT = 20                       // липкая бита
+        case 15: doubleT = 20                       // двойные очки
+        case 16:                                    // бомба: сносит кирпичи вокруг
+            var gained = 0
+            var j = 0
+            while j < bricks.count {
+                let c = CGPoint(x: bricks[j].rect.midX, y: bricks[j].rect.midY)
+                if hypot(c.x - p.x, c.y - p.y) < 70 {
+                    gained += bricks[j].points * (doubleT > 0 ? 2 : 1)
+                    spawnParts(at: c, tip: bricks[j].tip)
+                    bricks.remove(at: j)
+                } else { j += 1 }
+            }
+            for _ in 0..<26 {
+                let a = Double.random(in: 0..<(2 * Double.pi)), sp = Double.random(in: 120...320)
+                parts.append(ArcanPart(p: p, v: CGVector(dx: CGFloat(cos(a) * sp), dy: CGFloat(sin(a) * sp)), life: 1, hue: 0.07, size: CGFloat.random(in: 4...8)))
+            }
+            score += gained
+            if gained > 0 { floats.append(ArcanFloat(text: "+\(gained)", p: p, life: 1.2)) }
+        case 18: laserT = 5                        // лазер: бита сама стреляет вверх
+        case 17: narrowT = 15; wideT = 0; clampBat()      // узкая бита (вредный бонус)
         default: break
         }
     }
@@ -368,10 +589,11 @@ final class ArcanView: NSView {
         lives -= 1
         if lives <= 0 {
             state = .over
+            saveGame()
             stopTimer()
             ArcanSound.over.play()
             needsDisplay = true
-            if score > 0 { recs?.beginEntry(score: score, in: recsRect) }
+            if score > 0 { recs?.beginEntry(score: score, in: recsRect.offsetBy(dx: off.x, dy: off.y)) }
         } else {
             ArcanSound.life.play()
             resetBall()
@@ -382,6 +604,7 @@ final class ArcanView: NSView {
         if on {
             guard state == .playing else { return }
             state = .paused
+            saveGame()
             leftDown = false; rightDown = false
         } else {
             guard state == .paused else { return }
@@ -396,6 +619,7 @@ final class ArcanView: NSView {
     func autoPause() {
         if state == .playing { setPaused(true); autoPaused = true }
         leftDown = false; rightDown = false
+        saveGame()
     }
 
     /// Окно снова показано: продолжаем, если пауза была автоматической
@@ -408,7 +632,8 @@ final class ArcanView: NSView {
     private func action() {
         switch state {
         case .ready: launch()
-        case .playing: setPaused(true)
+        case .playing:
+            if balls.contains(where: { $0.stuck != nil }) { releaseStuck() }
         case .paused: setPaused(false)
         case .levelDone: level += 1; setupLevel()
         case .over: if recs?.entering != true { newGame() }
@@ -436,7 +661,7 @@ final class ArcanView: NSView {
 
     private func moveBat(_ e: NSEvent) {
         guard state == .playing || state == .ready else { return }
-        let p = convert(e.locationInWindow, from: nil)
+        let p = loc(e)
         batX = p.x - origin.x - batW / 2
         clampBat()
     }
@@ -446,7 +671,7 @@ final class ArcanView: NSView {
 
     override func mouseDown(with e: NSEvent) {
         window?.makeFirstResponder(self)
-        let p = convert(e.locationInWindow, from: nil)
+        let p = loc(e)
         if newBtn.contains(p) { newGame(); return }
         if pauseBtn.contains(p) {
             if state == .playing { setPaused(true) } else if state == .paused { setPaused(false) }
@@ -486,6 +711,43 @@ final class ArcanView: NSView {
         return true
     }
 
+    /// Новые бонусные кирпичи (11…17) нарисованы кодом: цветная плитка со значком
+    private func drawBonusBrick(_ tip: Int, _ r: NSRect, _ alpha: CGFloat) {
+        let style: (NSColor, String)
+        switch tip {
+        case 11: style = (NSColor(calibratedRed: 0.95, green: 0.25, blue: 0.35, alpha: 1), "heart.fill")
+        case 12: style = (NSColor(calibratedRed: 0.25, green: 0.75, blue: 0.4, alpha: 1), "arrow.left.and.right")
+        case 13: style = (NSColor(calibratedRed: 0.3, green: 0.6, blue: 1, alpha: 1), "3.circle.fill")
+        case 14: style = (NSColor(calibratedRed: 0.7, green: 0.45, blue: 0.95, alpha: 1), "hand.point.up.left.fill")
+        case 15: style = (NSColor(calibratedRed: 0.98, green: 0.75, blue: 0.2, alpha: 1), "star.fill")
+        case 16: style = (NSColor(calibratedRed: 0.95, green: 0.5, blue: 0.15, alpha: 1), "burst.fill")
+        case 18: style = (NSColor(calibratedRed: 0.9, green: 0.2, blue: 0.25, alpha: 1), "bolt.fill")
+        default: style = (NSColor(calibratedRed: 0.35, green: 0.25, blue: 0.45, alpha: 1), "minus")     // 17 — вредный
+        }
+        let light = style.0.blended(withFraction: 0.35, of: .white) ?? style.0
+        let dark = style.0.blended(withFraction: 0.35, of: .black) ?? style.0
+        let path = NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6)
+        NSGradient(colors: [light.withAlphaComponent(alpha), style.0.withAlphaComponent(alpha), dark.withAlphaComponent(alpha)])?
+            .draw(in: path, angle: -90)
+        (tip == 17 ? NSColor(calibratedRed: 1, green: 0.3, blue: 0.3, alpha: alpha) : NSColor(white: 1, alpha: 0.7 * alpha)).setStroke()
+        path.lineWidth = 1.2
+        path.stroke()
+        if let img = tinted(style.1, NSSize(width: 18, height: 16), NSColor(white: 1, alpha: alpha)) {
+            img.draw(in: NSRect(x: r.midX - 9, y: r.midY - 8, width: 18, height: 16), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
+    }
+
+    private func tinted(_ name: String, _ sz: NSSize, _ color: NSColor) -> NSImage? {
+        guard let sym = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
+        let img = NSImage(size: sz)
+        img.lockFocus()
+        sym.draw(in: NSRect(origin: .zero, size: sz))
+        color.set()
+        NSRect(origin: .zero, size: sz).fill(using: .sourceAtop)
+        img.unlockFocus()
+        return img
+    }
+
     private func R(_ r: CGRect) -> NSRect { return NSRect(x: origin.x + r.minX, y: origin.y + r.minY, width: r.width, height: r.height) }
 
     private func button(_ r: NSRect, _ title: String, enabled: Bool = true) {
@@ -506,34 +768,87 @@ final class ArcanView: NSView {
             bounds.fill()
         }
 
+        NSGradient(colors: [NSColor(white: 0, alpha: 0), NSColor(white: 0, alpha: 0.5)])?.draw(in: bounds, relativeCenterPosition: .zero)
+
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.saveGState()
+        ctx.translateBy(x: off.x, y: off.y)
+        defer { ctx.restoreGState() }
+
         // тёмные подложки под надписями: фоны разные, белый текст должен читаться на всех
-        plate(NSRect(x: 10, y: 6, width: bounds.width - 20, height: 42))
+        plate(NSRect(x: 10, y: 6, width: designW - 20, height: 42))
         plate(NSRect(x: 10, y: origin.y + H + 6, width: 530, height: 30))
 
         // шапка
-        drawString(T("Очки") + ": \(score)", NSRect(x: 20, y: 14, width: 125, height: 26), size: 18, bold: true)
+        drawString(T("Очки").uppercased(), NSRect(x: 20, y: 8, width: 125, height: 14), size: 10, color: NSColor(white: 1, alpha: 0.65), bold: true)
+        drawString("\(score)", NSRect(x: 20, y: 19, width: 125, height: 26), size: 21, bold: true)
         button(newBtn, T("Новая игра"))
         button(pauseBtn, state == .paused ? T("Продолжить") : T("Пауза"), enabled: state == .playing || state == .paused)
-        drawString(T("Уровень") + " \(level)   " + T("Жизни") + ": \(lives)",
-                   NSRect(x: 400, y: 16, width: 260, height: 22), size: 14, align: .right)
+        let chip = NSRect(x: 425, y: 14, width: 100, height: 26)
+        let chipPath = NSBezierPath(roundedRect: chip, xRadius: 13, yRadius: 13)
+        NSColor(white: 1, alpha: 0.14).setFill()
+        chipPath.fill()
+        NSColor(white: 1, alpha: 0.28).setStroke()
+        chipPath.lineWidth = 1
+        chipPath.stroke()
+        drawString(T("Уровень") + " \(level)", NSRect(x: chip.minX, y: chip.minY + 5, width: chip.width, height: 18), size: 13, align: .center, bold: true)
+        let slots = max(3, lives)
+        for i in 0..<slots {
+            let on = i < lives
+            let hr = NSRect(x: 653 - CGFloat(slots) * 25 + CGFloat(i) * 25, y: 15, width: 22, height: 22)
+            if let h = tinted("heart.fill", NSSize(width: 20, height: 18), on ? NSColor(calibratedRed: 1, green: 0.28, blue: 0.36, alpha: 1) : NSColor(white: 1, alpha: 0.22)) {
+                h.draw(in: NSRect(x: hr.minX + 1, y: hr.minY + 2, width: 20, height: 18), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            }
+        }
 
         // поле
         let field = NSRect(x: origin.x, y: origin.y, width: W, height: H)
-        NSColor(white: 0, alpha: 0.6).setFill()
-        field.fill()
-        NSColor(white: 1, alpha: 0.5).setStroke()
-        NSBezierPath(rect: field.insetBy(dx: -1, dy: -1)).stroke()
+        let fieldPath = NSBezierPath(roundedRect: field, xRadius: 12, yRadius: 12)
+        NSGradient(colors: [NSColor(calibratedRed: 0.03, green: 0.05, blue: 0.14, alpha: 0.82), NSColor(calibratedRed: 0, green: 0, blue: 0.03, alpha: 0.82)])?.draw(in: fieldPath, angle: 90)
+        ctx.saveGState()
+        fieldPath.addClip()
+        NSColor(white: 1, alpha: 0.045).setFill()
+        for c in 1..<10 { NSRect(x: field.minX + CGFloat(c) * 40, y: field.minY, width: 1, height: field.height).fill() }
+        for r in 0..<18 { NSRect(x: field.minX, y: field.minY + 44 + CGFloat(r) * 32, width: field.width, height: 1).fill() }
+        ctx.restoreGState()
+        ctx.saveGState()
+        let glow = NSShadow()
+        glow.shadowColor = NSColor(calibratedRed: 0.3, green: 0.8, blue: 1, alpha: 0.7)
+        glow.shadowBlurRadius = 14
+        glow.shadowOffset = .zero
+        glow.set()
+        NSColor(calibratedRed: 0.6, green: 0.9, blue: 1, alpha: 0.55).setStroke()
+        fieldPath.lineWidth = 2
+        fieldPath.stroke()
+        ctx.restoreGState()
+        ctx.saveGState()
+        fieldPath.addClip()
 
         // кирпичи
         for b in bricks {
+            let appear = CGFloat(max(0, min(1, (levelT - b.delay) / 0.35)))
+            if appear <= 0 { continue }
+            let drop = (1 - appear) * (1 - appear) * 90
             let lift = CGFloat(sin(b.bump * Double.pi)) * 6
-            let r = R(b.rect).insetBy(dx: 1, dy: 3).offsetBy(dx: 0, dy: -lift)
+            let r = R(b.rect).insetBy(dx: 1, dy: 3).offsetBy(dx: 0, dy: -lift - drop)
+            NSColor(white: 0, alpha: 0.35 * appear).setFill()
+            NSBezierPath(roundedRect: r.offsetBy(dx: 0, dy: 3), xRadius: 4, yRadius: 4).fill()
             let name = b.tip == 8 ? "rb.png" : "\(b.tip).png"
-            let alpha: CGFloat = (b.tip == 3 && b.hits == 1) || (b.tip == 4 && b.hits < 3) ? (b.hits == 1 ? 0.55 : 0.8) : 1
-            if !drawImage(name, in: r, alpha: alpha) {
+            let alpha: CGFloat = appear * ((b.tip == 3 && b.hits == 1) || (b.tip == 4 && b.hits < 3) ? (b.hits == 1 ? 0.55 : 0.8) : 1)
+            if b.tip >= 11 {
+                drawBonusBrick(b.tip, r, alpha)
+            } else if !drawImage(name, in: r, alpha: alpha) {
                 NSColor(calibratedHue: CGFloat(b.tip) / 11, saturation: 0.6, brightness: 0.9, alpha: alpha).setFill()
                 NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4).fill()
             }
+        }
+
+        // осколки разбитых кирпичей
+        for p in parts {
+            let a = CGFloat(max(0, min(1, p.life)))
+            NSColor(calibratedHue: p.hue, saturation: 0.55, brightness: 1, alpha: a).setFill()
+            let sz = p.size * (0.4 + 0.6 * a)
+            NSRect(x: origin.x + p.p.x - sz / 2, y: origin.y + p.p.y - sz / 2, width: sz, height: sz).fill()
         }
 
         // стенка
@@ -552,10 +867,34 @@ final class ArcanView: NSView {
             NSBezierPath(roundedRect: R(CGRect(x: batX, y: batY, width: batW, height: 14)), xRadius: 6, yRadius: 6).fill()
         }
 
+        // лазерные выстрелы
+        for sp in shots {
+            let c = CGPoint(x: origin.x + sp.x, y: origin.y + sp.y)
+            NSGradient(colors: [NSColor(calibratedRed: 1, green: 0.3, blue: 0.3, alpha: 0.6), NSColor(calibratedRed: 1, green: 0.3, blue: 0.3, alpha: 0)])?
+                .draw(fromCenter: c, radius: 0, toCenter: c, radius: 9, options: [])
+            NSColor(calibratedRed: 1, green: 0.85, blue: 0.8, alpha: 1).setFill()
+            NSBezierPath(roundedRect: NSRect(x: c.x - 1.5, y: c.y - 7, width: 3, height: 14), xRadius: 1.5, yRadius: 1.5).fill()
+        }
+
         // шары
         let ballName = speedMul > 1 ? "r.png" : (speedMul < 1 ? "s.png" : "b.png")
+        let fiery = speedMul > 1 || big
+        let tint = big ? NSColor(calibratedRed: 1, green: 0.8, blue: 0.25, alpha: 1) : NSColor(calibratedRed: 1, green: 0.42, blue: 0.15, alpha: 1)
+        if fiery {
+            // огненный след: молодой — жёлтый, старый — красный и гаснет
+            for t in trail {
+                let rr = t.r * CGFloat(0.3 + 0.7 * t.life)
+                NSColor(calibratedHue: 0.015 + 0.11 * CGFloat(t.life), saturation: 1, brightness: 1, alpha: CGFloat(t.life) * 0.5).setFill()
+                NSBezierPath(ovalIn: NSRect(x: origin.x + t.p.x - rr, y: origin.y + t.p.y - rr, width: rr * 2, height: rr * 2)).fill()
+            }
+        }
         for b in balls {
-            let r = NSRect(x: origin.x + b.p.x - ballR, y: origin.y + b.p.y - ballR, width: ballR * 2, height: ballR * 2)
+            let c = CGPoint(x: origin.x + b.p.x, y: origin.y + b.p.y)
+            if fiery {
+                NSGradient(colors: [tint.withAlphaComponent(0.65), tint.withAlphaComponent(0)])?
+                    .draw(fromCenter: c, radius: 0, toCenter: c, radius: ballR * 2.8, options: [])
+            }
+            let r = NSRect(x: c.x - ballR, y: c.y - ballR, width: ballR * 2, height: ballR * 2)
             if !drawImage(ballName, in: r) {
                 NSColor.white.setFill()
                 NSBezierPath(ovalIn: r).fill()
@@ -569,8 +908,40 @@ final class ArcanView: NSView {
                        align: .center, bold: true)
         }
 
+        ctx.restoreGState()     // конец обрезки по полю
+
+        // действующие бонусы
+        let bp = NSRect(x: recsRect.minX, y: 556, width: recsRect.width, height: 96)
+        plate(bp.insetBy(dx: -10, dy: -6))
+        drawString(T("Бонусы").uppercased(), NSRect(x: bp.minX, y: bp.minY - 2, width: bp.width, height: 14), size: 10,
+                   color: NSColor(white: 1, alpha: 0.65), bold: true)
+        var rows: [(String, Double, Double, NSColor)] = []
+        if wallT > 0 { rows.append((T("Стенка"), wallT, 20, NSColor(calibratedRed: 0.4, green: 0.9, blue: 1, alpha: 1))) }
+        if bigT > 0 { rows.append((T("Большой шар"), bigT, 20, NSColor(calibratedRed: 1, green: 0.8, blue: 0.3, alpha: 1))) }
+        if speedT > 0 {
+            rows.append((speedMul > 1 ? T("Быстрый шар") : T("Медленный шар"), speedT, speedMul > 1 ? 12 : 20,
+                         speedMul > 1 ? NSColor(calibratedRed: 1, green: 0.5, blue: 0.3, alpha: 1) : NSColor(calibratedRed: 0.5, green: 0.65, blue: 1, alpha: 1)))
+        }
+        if wideT > 0 { rows.append((T("Широкая бита"), wideT, 20, NSColor(calibratedRed: 0.35, green: 0.85, blue: 0.5, alpha: 1))) }
+        if narrowT > 0 { rows.append((T("Узкая бита"), narrowT, 15, NSColor(calibratedRed: 0.9, green: 0.35, blue: 0.45, alpha: 1))) }
+        if stickyT > 0 { rows.append((T("Липкая бита"), stickyT, 20, NSColor(calibratedRed: 0.75, green: 0.55, blue: 1, alpha: 1))) }
+        if laserT > 0 { rows.append((T("Лазер"), laserT, 5, NSColor(calibratedRed: 1, green: 0.35, blue: 0.35, alpha: 1))) }
+        if doubleT > 0 { rows.append((T("Двойные очки"), doubleT, 20, NSColor(calibratedRed: 1, green: 0.85, blue: 0.3, alpha: 1))) }
+        if rows.isEmpty {
+            drawString("—", NSRect(x: bp.minX, y: bp.minY + 30, width: bp.width, height: 20), size: 16, color: NSColor(white: 1, alpha: 0.3), align: .center)
+        }
+        for (i, row) in rows.prefix(4).enumerated() {
+            let y = bp.minY + 16 + CGFloat(i) * 20
+            drawString(row.0, NSRect(x: bp.minX, y: y, width: bp.width, height: 14), size: 11, color: NSColor(white: 1, alpha: 0.95))
+            let bar = NSRect(x: bp.minX, y: y + 14, width: bp.width, height: 3)
+            NSColor(white: 1, alpha: 0.12).setFill()
+            NSBezierPath(roundedRect: bar, xRadius: 1.5, yRadius: 1.5).fill()
+            row.3.setFill()
+            NSBezierPath(roundedRect: NSRect(x: bar.minX, y: bar.minY, width: bar.width * CGFloat(min(1, row.1 / row.2)), height: 3), xRadius: 1.5, yRadius: 1.5).fill()
+        }
+
         // подвал
-        drawString(T("Мышь или стрелки/A·D — бита · пробел или клик — запуск и пауза"),
+        drawString(T("Мышь или стрелки/A·D — бита · пробел или клик — запуск · P — пауза"),
                    NSRect(x: 20, y: origin.y + H + 13, width: 520, height: 18), size: 12,
                    color: NSColor(white: 1, alpha: 0.9))
 
@@ -618,18 +989,21 @@ final class ArcanWindowController: NSObject, NSWindowDelegate {
 
     func show() {
         if window == nil {
-            let size = NSSize(width: 690, height: 690)
             ArcanSound.warmUp()
-            let v = ArcanView(frame: NSRect(origin: .zero, size: size))
+            let v = ArcanView(frame: NSRect(x: 0, y: 0, width: 690, height: 700))
+            let size = v.designSize
+            v.frame = NSRect(origin: .zero, size: size)
             let w = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-                             styleMask: [.titled, .closable, .miniaturizable],
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable],
                              backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
             w.contentView = v
+            w.contentMinSize = size
+            w.collectionBehavior = [.fullScreenPrimary]
             w.delegate = self
             w.acceptsMouseMovedEvents = true
-            if !w.setFrameUsingName("ArcanWindow") { w.center() }
-            w.setFrameAutosaveName("ArcanWindow")
+            if !w.setFrameUsingName("ArcanWindow2") { w.center() }
+            w.setFrameAutosaveName("ArcanWindow2")
             window = w
             game = v
             NotificationCenter.default.addObserver(self, selector: #selector(languageChanged), name: .languageChanged, object: nil)

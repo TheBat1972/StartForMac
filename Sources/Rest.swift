@@ -435,7 +435,7 @@ final class RestWindowController: NSObject, NSWindowDelegate {
                              styleMask: [.titled, .closable, .miniaturizable],
                              backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
-            w.contentView = g
+            GameHost.install(w, g)
             w.delegate = self
             if !w.setFrameUsingName("RestWindow") { w.center() }
             w.setFrameAutosaveName("RestWindow")

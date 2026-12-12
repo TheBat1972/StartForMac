@@ -1,12 +1,22 @@
 # Что нового / What's new
 
-### Версия 25.1
+### Версия 26.0
 
 **Добавлено**
 
+- Arcan: восемь новых бонусов — жизнь, широкая бита, тройной шар, липкая бита, двойные очки, бомба, лазер (бита сама стреляет вверх) и вредный «узкая бита».
+- «Уголки» в «Передохни»: с компьютером (три уровня) или вдвоём, ходы только по прямой или ещё и по диагонали, анимация, поворот доски, звуки.
+- «Шашки» в «Передохни»: русские шашки с компьютером (три уровня) или вдвоём, анимация ходов и взятий, поворот доски, звуки.
 - «Сравнение папок»: можно удалить выбранное (слева, справа или с обеих сторон) — в Корзину, с двумя подтверждениями.
+
 **Изменено**
 
+- Arcan: огненный след и свечение у шара только при ускорении и при «пробивном» шаре; свечение у биты убрано.
+- Diam: новое оформление — очки набегают, поле с подсветкой и шахматной сеткой, подсветка клетки под курсором, красное предупреждение у верха, тени под кристаллами.
+- Окна всех игр можно растянуть и развернуть на весь экран: игра остаётся в своём размере по центру.
+- Arcan: партия запоминается — после выхода из игры или из «Пуска» её можно продолжить.
+- Arcan: новое оформление — шапка с сердечками жизней, подсвеченное поле, след за шаром, осколки кирпичей, плавное появление кирпичей, панель действующих бонусов.
+- «Косынка» и «Дурак»: карты увеличены в полтора раза, окна и расположение подстроены.
 - «Сравнение папок» запоминает настройки: выбранные папки, способ сравнения, вложенные и скрытые файлы, фильтр списка.
 - Настройки: «Обновления» вынесены в отдельную вкладку перед «О программе»; на ней, как на шестерёнке, горит точка, когда найдено обновление.
 - «О программе»: вместо адреса стоит ссылка «Перейти на GitHub».
@@ -15,13 +25,23 @@
 
 **Исправлено**
 
-### Version 25.1
+### Version 26.0
 
 **Added**
 
+- Arcan: eight new bonuses — extra life, wide bat, triple ball, sticky bat, double points, a bomb, a laser (the bat shoots upward by itself) and the harmful “narrow bat”.
+- “Corners” in “Take a Break”: against the computer (three levels) or for two players, straight-only moves or with diagonals, animation, a rotating board, sounds.
+- “Checkers” in “Take a Break”: Russian draughts against the computer (three levels) or for two players, animated moves and captures, a rotating board, sounds.
 - Folder comparison: the selected items can be deleted (left, right or both sides) — to the Trash, with two confirmations.
+
 **Changed**
 
+- Arcan: the fiery trail and glow appear on the ball only when it speeds up or becomes the piercing one; the glow around the bat is gone.
+- Diam: a new look — a score that counts up, a glowing field with a checker grid, a highlight under the cursor, a red warning near the top, shadows under the gems.
+- All game windows can be stretched or opened full screen: the game keeps its size in the centre.
+- Arcan: the game is remembered — after leaving the game or Start you can continue it.
+- Arcan: a new look — a header with hearts for lives, a glowing field, a ball trail, brick shards, bricks flying in, a panel of active bonuses.
+- Solitaire and Durak: cards are 1.5 times larger, windows and layout adjusted.
 - Folder comparison remembers its settings: the chosen folders, the compare method, subfolders and hidden files, the list filter.
 - Settings: “Updates” moved to its own tab before About; it shows a dot, like the gear button, when an update is found.
 - About: a “Go to GitHub” link instead of the address.

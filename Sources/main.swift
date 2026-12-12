@@ -7727,6 +7727,8 @@ struct RootView: View {
             ToolEntry(title: T("Дурак"), symbol: "suit.club.fill", words: "передохни игра карты game durak") { DurakWindowController.shared.show() },
             ToolEntry(title: T("Реверси"), symbol: "circle.grid.2x2.fill", words: "передохни игра реверси отелло фишки доска game reversi othello") { ReversiWindowController.shared.show() },
             ToolEntry(title: T("Нарды"), symbol: "dice.fill", words: "передохни игра нарды длинные кубики шашки доска game backgammon nardy dice") { NardyWindowController.shared.show() },
+            ToolEntry(title: T("Шашки"), symbol: "circle.circle.fill", words: "передохни игра шашки дамка доска русские game checkers draughts") { CheckersWindowController.shared.show() },
+            ToolEntry(title: T("Уголки"), symbol: "arrow.up.right.square.fill", words: "передохни игра уголки угол шашки доска диагональ game corners") { CornersWindowController.shared.show() },
             ToolEntry(title: "JezzBall", symbol: "rectangle.split.2x2", words: "передохни игра game") { JezzWindowController.shared.show() },
             ToolEntry(title: "Lode Runner", symbol: "figure.run", words: "передохни игра game") { LodeWindowController.shared.show() },
             ToolEntry(title: "Arcan", symbol: "rectangle.grid.3x2", words: "передохни игра арканоид game") { ArcanWindowController.shared.show() },
@@ -8660,6 +8662,14 @@ struct RootView: View {
                 ToolRow(title: T("Нарды"), symbol: "dice.fill") {
                     showTools = false
                     NardyWindowController.shared.show()
+                }
+                ToolRow(title: T("Шашки"), symbol: "circle.circle.fill") {
+                    showTools = false
+                    CheckersWindowController.shared.show()
+                }
+                ToolRow(title: T("Уголки"), symbol: "arrow.up.right.square.fill") {
+                    showTools = false
+                    CornersWindowController.shared.show()
                 }
                 ToolRow(title: "JezzBall", symbol: "rectangle.split.2x2") {
                     showTools = false

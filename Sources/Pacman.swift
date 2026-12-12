@@ -795,7 +795,7 @@ final class PacmanWindowController: NSObject, NSWindowDelegate {
                              styleMask: [.titled, .closable, .miniaturizable],
                              backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
-            w.contentView = v
+            GameHost.install(w, v)
             w.delegate = self
             if !w.setFrameUsingName("PacmanWindow") { w.center() }
             w.setFrameAutosaveName("PacmanWindow")

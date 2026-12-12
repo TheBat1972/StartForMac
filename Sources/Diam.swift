@@ -95,6 +95,9 @@ final class DiamView: NSView {
     private var bgName = "t0.jpg"
     private var sparks: [DiamSpark] = []
     private var banner: (text: String, life: Double)? = nil
+    private var shownScore = 0.0                 // очки «набегают» к настоящим
+    private var hover: DiamCell?
+    private var clock = 0.0
 
     private var dragGem: DiamGem?
     private var dragStart = CGPoint.zero
@@ -139,7 +142,7 @@ final class DiamView: NSView {
                 grid[r][c] = DiamGem(color: ok.randomElement()!, col: c, row: r)
             }
         }
-        score = 0; over = false; needMatch = false; sparks = []; banner = nil
+        score = 0; shownScore = 0; over = false; needMatch = false; sparks = []; banner = nil
         dragGem = nil; dragOff = CGVector(dx: 0, dy: 0)
         bgName = "t\(Int.random(in: 0...6)).jpg"
         startTimer()
@@ -261,6 +264,9 @@ final class DiamView: NSView {
         let dt = min(0.05, now - lastT)
         lastT = now
 
+        clock += dt
+        shownScore += (Double(score) - shownScore) * min(1, dt * 9)
+        if abs(Double(score) - shownScore) < 0.5 { shownScore = Double(score) }
         var removed = false
         for g in allGems {
             let dy = Double(g.row) - g.y
@@ -299,6 +305,15 @@ final class DiamView: NSView {
         guard c < cols, r >= 0, r < rows else { return nil }
         return DiamCell(row: r, col: c)
     }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach { removeTrackingArea($0) }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil))
+    }
+
+    override func mouseMoved(with e: NSEvent) { hover = cell(at: convert(e.locationInWindow, from: nil)) }
+    override func mouseExited(with e: NSEvent) { hover = nil }
 
     private var canPlay: Bool { return !over && !busy && !needMatch }
 
@@ -371,10 +386,7 @@ final class DiamView: NSView {
         return s
     }()
 
-    private func plate(_ r: NSRect, alpha: CGFloat = 0.62) {
-        NSColor(white: 0, alpha: alpha).setFill()
-        NSBezierPath(roundedRect: r, xRadius: 8, yRadius: 8).fill()
-    }
+    private func plate(_ r: NSRect, alpha: CGFloat = 0.62) { GameUI.plate(r, alpha: alpha, radius: 8) }
 
     private func drawString(_ s: String, _ r: NSRect, size: CGFloat, color: NSColor = .white,
                             align: NSTextAlignment = .left, bold: Bool = false) {
@@ -387,8 +399,7 @@ final class DiamView: NSView {
     }
 
     private func button(_ r: NSRect, _ title: String) {
-        NSColor(white: 1, alpha: 0.2).setFill()
-        NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6).fill()
+        GameUI.button(r, prominent: title == T("Новая игра"))
         drawString(title, NSRect(x: r.minX, y: r.minY + 7, width: r.width, height: 18), size: 13, align: .center)
     }
 
@@ -404,6 +415,8 @@ final class DiamView: NSView {
             r = r.insetBy(dx: r.width * (1 - k) / 2, dy: r.height * (1 - k) / 2)
             alpha = k
         }
+        NSColor(white: 0, alpha: 0.28 * alpha).setFill()
+        NSBezierPath(ovalIn: NSRect(x: r.minX + 5, y: r.maxY - 12, width: r.width - 10, height: 10)).fill()
         if let img = DiamRes.image(g.color + ".png") {
             img.draw(in: r, from: .zero, operation: .sourceOver, fraction: alpha, respectFlipped: true, hints: nil)
         } else {
@@ -424,20 +437,63 @@ final class DiamView: NSView {
             bounds.fill()
         }
 
+        NSGradient(colors: [NSColor(white: 0, alpha: 0), NSColor(white: 0, alpha: 0.5)])?.draw(in: bounds, relativeCenterPosition: .zero)
+
         // шапка и подложки: фон меняется, текст должен читаться на любом
         plate(NSRect(x: 10, y: 6, width: bounds.width - 20, height: 42))
-        drawString(T("Очки") + ": \(score)", NSRect(x: 20, y: 14, width: 105, height: 26), size: 18, bold: true)
+        drawString(T("Очки").uppercased(), NSRect(x: 20, y: 8, width: 105, height: 14), size: 10, color: NSColor(white: 1, alpha: 0.65), bold: true)
+        drawString("\(Int(shownScore.rounded()))", NSRect(x: 20, y: 19, width: 105, height: 26), size: 21, bold: true)
         button(newBtn, T("Новая игра"))
         button(modeBtn, five ? T("5 цветов") : T("4 цвета"))
 
         let field = NSRect(x: origin.x - 4, y: origin.y - 4, width: CGFloat(cols) * px + 7, height: CGFloat(rows) * py + 7)
-        plate(field, alpha: 0.55)
+        let fieldPath = NSBezierPath(roundedRect: field, xRadius: 10, yRadius: 10)
+        NSGradient(colors: [NSColor(calibratedRed: 0.04, green: 0.04, blue: 0.12, alpha: 0.8), NSColor(calibratedRed: 0, green: 0, blue: 0.03, alpha: 0.8)])?.draw(in: fieldPath, angle: 90)
+        if let ctx = NSGraphicsContext.current?.cgContext {
+            ctx.saveGState()
+            fieldPath.addClip()
+            // клетки в шахматном порядке — поле читается лучше
+            NSColor(white: 1, alpha: 0.04).setFill()
+            for r in 0..<rows { for c in 0..<cols where (r + c) % 2 == 0 {
+                NSRect(x: origin.x + CGFloat(c) * px, y: origin.y + (CGFloat(rows - 1) - CGFloat(r)) * py, width: px, height: py).fill()
+            } }
+            // подсветка клетки под курсором
+            if let h = hover, dragGem == nil, !over, grid[h.row][h.col] != nil {
+                NSColor(white: 1, alpha: 0.13).setFill()
+                NSBezierPath(roundedRect: NSRect(x: origin.x + CGFloat(h.col) * px, y: origin.y + (CGFloat(rows - 1) - CGFloat(h.row)) * py, width: px, height: py), xRadius: 6, yRadius: 6).fill()
+            }
+            // опасность: кристаллы дошли почти до верха — верх поля краснеет
+            var top = -1
+            for r in 0..<rows where grid[r].contains(where: { $0 != nil }) { top = r }
+            if top >= rows - 3 && !over {
+                let pulse = CGFloat(0.5 + 0.5 * sin(clock * 6))
+                NSGradient(colors: [NSColor(calibratedRed: 1, green: 0.1, blue: 0.1, alpha: 0.18 + 0.22 * pulse), NSColor(calibratedRed: 1, green: 0.1, blue: 0.1, alpha: 0)])?
+                    .draw(in: NSRect(x: field.minX, y: field.minY, width: field.width, height: 90), angle: 90)
+            }
+            ctx.restoreGState()
+            ctx.saveGState()
+            let glow = NSShadow()
+            glow.shadowColor = NSColor(calibratedRed: 0.75, green: 0.5, blue: 1, alpha: 0.65)
+            glow.shadowBlurRadius = 14
+            glow.shadowOffset = .zero
+            glow.set()
+            NSColor(calibratedRed: 0.85, green: 0.7, blue: 1, alpha: 0.5).setStroke()
+            fieldPath.lineWidth = 2
+            fieldPath.stroke()
+            ctx.restoreGState()
+        }
         plate(recsRect.insetBy(dx: -10, dy: -8))
         recs?.draw(in: recsRect)
 
         // кристаллы (перетаскиваемый — сверху)
         for g in allGems where g !== dragGem { drawGem(g) }
-        if let g = dragGem { drawGem(g, offset: dragOff) }
+        if let g = dragGem {
+            let gr = gemRect(x: g.x + Double(dragOff.dx), y: g.y + Double(dragOff.dy))
+            let c = CGPoint(x: gr.midX, y: gr.midY)
+            NSGradient(colors: [NSColor(white: 1, alpha: 0.4), NSColor(white: 1, alpha: 0)])?
+                .draw(fromCenter: c, radius: 0, toCenter: c, radius: 42, options: [])
+            drawGem(g, offset: dragOff)
+        }
 
         // искры
         for s in sparks {
@@ -487,7 +543,7 @@ final class DiamWindowController: NSObject, NSWindowDelegate {
                              styleMask: [.titled, .closable, .miniaturizable],
                              backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
-            w.contentView = v
+            GameHost.install(w, v)
             w.delegate = self
             if !w.setFrameUsingName("DiamWindow") { w.center() }
             w.setFrameAutosaveName("DiamWindow")

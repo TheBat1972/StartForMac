@@ -1264,7 +1264,7 @@ final class LodeWindowController: NSObject, NSWindowDelegate {
                              styleMask: [.titled, .closable, .miniaturizable],
                              backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
-            w.contentView = v
+            GameHost.install(w, v)
             w.delegate = self
             if !w.setFrameUsingName("LodeRunnerWindow") { w.center() }
             w.setFrameAutosaveName("LodeRunnerWindow")

@@ -118,8 +118,8 @@ final class SolitaireView: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
-    private let cw: CGFloat = 80, ch: CGFloat = 112
-    private let pileY: CGFloat = 52
+    private let cw: CGFloat = 120, ch: CGFloat = 168
+    private let pileY: CGFloat = 56
     private var tabY: CGFloat { pileY + ch + 24 }
 
     private var st = SolState()
@@ -369,7 +369,7 @@ final class SolitaireView: NSView {
 
     // MARK: геометрия
 
-    private func colX(_ i: Int) -> CGFloat { 20 + CGFloat(i) * 100 }
+    private func colX(_ i: Int) -> CGFloat { 20 + CGFloat(i) * 150 }
     private var stockRect: NSRect { NSRect(x: colX(0), y: pileY, width: cw, height: ch) }
     private var wasteRect: NSRect { NSRect(x: colX(1), y: pileY, width: cw, height: ch) }
     private func foundRect(_ f: Int) -> NSRect { NSRect(x: colX(3 + f), y: pileY, width: cw, height: ch) }
@@ -384,7 +384,7 @@ final class SolitaireView: NSView {
     /// Вертикальные смещения карт в столбце; длинные столбцы сжимаются, чтобы поместиться в окно
     private func tabOffsets(_ c: Int) -> [CGFloat] {
         let cards = st.tab[c]
-        let steps: [CGFloat] = cards.dropLast().map { $0.up ? 28 : 14 }
+        let steps: [CGFloat] = cards.dropLast().map { $0.up ? 42 : 21 }
         let avail = bounds.height - tabY - 16 - ch
         let total = steps.reduce(0, +)
         let k: CGFloat = (total > avail && total > 0) ? max(0.35, avail / total) : 1
@@ -623,7 +623,7 @@ final class SolitaireView: NSView {
         let stats = T("Ходы") + ": \(moves)  " + T("Время") + String(format: ": %d:%02d", t / 60, t % 60)
         drawButton(recBtn, T("Рекорды"))
         drawButton(backBtn, T("Вид"))
-        drawString(stats, NSRect(x: 546, y: 17, width: 154, height: 22), size: 11, color: .white, align: .right)
+        drawString(stats, NSRect(x: bounds.width - 174, y: 17, width: 154, height: 22), size: 11, color: .white, align: .right)
 
         // колода и сброс
         if st.stock.isEmpty { drawSlot(stockRect, glyph: "↺") } else { drawCard(stockRect, SolCard(suit: 0, rank: 1, up: false)) }
@@ -644,7 +644,7 @@ final class SolitaireView: NSView {
         // перетаскиваемые карты — поверх всего
         if dragging {
             for (k, c) in dragCards.enumerated() {
-                let r = NSRect(x: dragPoint.x - dragOffset.x, y: dragPoint.y - dragOffset.y + CGFloat(k) * 28,
+                let r = NSRect(x: dragPoint.x - dragOffset.x, y: dragPoint.y - dragOffset.y + CGFloat(k) * 42,
                                width: cw, height: ch)
                 drawCard(r, c)
             }
@@ -718,15 +718,15 @@ final class SolitaireWindowController: NSObject, NSWindowDelegate {
 
     func show() {
         if window == nil {
-            let g = SolitaireView(frame: NSRect(x: 0, y: 0, width: 720, height: 720))
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 720),
+            let g = SolitaireView(frame: NSRect(x: 0, y: 0, width: 1060, height: 880))
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1060, height: 880),
                              styleMask: [.titled, .closable, .miniaturizable],
                              backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
-            w.contentView = g
+            GameHost.install(w, g)
             w.delegate = self
-            if !w.setFrameUsingName("SolitaireWindow") { w.center() }
-            w.setFrameAutosaveName("SolitaireWindow")
+            if !w.setFrameUsingName("SolitaireWindow2") { w.center() }
+            w.setFrameAutosaveName("SolitaireWindow2")
             window = w
             game = g
             NotificationCenter.default.addObserver(self, selector: #selector(languageChanged), name: .languageChanged, object: nil)

@@ -210,7 +210,16 @@ private final class ReversiView: NSView {
     // размеры (окно 600 × 780)
     private let cell: CGFloat = 63
     private let frameW: CGFloat = 18
-    private var ox: CGFloat { (bounds.width - cell * 8) / 2 }
+    /// Поле нарисовано в фиксированном размере и стоит по центру окна, даже если окно больше (например, во весь экран)
+    private var designW: CGFloat { 600 }
+    private var designH: CGFloat { 830 }
+    var designSize: NSSize { NSSize(width: designW, height: designH) }
+    private var off: CGPoint { CGPoint(x: max(0, (bounds.width - designW) / 2), y: max(0, (bounds.height - designH) / 2)) }
+    private func loc(_ e: NSEvent) -> NSPoint {
+        let q = convert(e.locationInWindow, from: nil)
+        return NSPoint(x: q.x - off.x, y: q.y - off.y)
+    }
+    private var ox: CGFloat { (designW - cell * 8) / 2 }
     private let oy: CGFloat = 142
     private let flipDur = 0.45
 
@@ -357,9 +366,9 @@ private final class ReversiView: NSView {
     private func buttonRects() -> [NSRect] {
         let bw: CGFloat = 108, gap: CGFloat = 8
         let total = bw * 5 + gap * 4
-        let x0 = (bounds.width - total) / 2
+        let x0 = (designW - total) / 2
         var rects = (0..<5).map { NSRect(x: x0 + CGFloat($0) * (bw + gap), y: 690, width: bw, height: 34) }
-        rects.append(NSRect(x: (bounds.width - 240) / 2, y: 736, width: 240, height: 34))
+        rects.append(NSRect(x: (designW - 240) / 2, y: 736, width: 240, height: 34))
         return rects
     }
 
@@ -389,14 +398,14 @@ private final class ReversiView: NSView {
     }
 
     override func mouseDown(with e: NSEvent) {
-        let p = convert(e.locationInWindow, from: nil)
+        let p = loc(e)
         if soundRect.contains(p) { toggleSound(); return }
         for (k, r) in buttonRects().enumerated() where r.contains(p) { press(k); return }
         if canClick, let i = cellAt(p), legal & (UInt64(1) << UInt64(i)) != 0 { hover = nil; play(i) }
     }
 
     override func mouseMoved(with e: NSEvent) {
-        let p = convert(e.locationInWindow, from: nil)
+        let p = loc(e)
         let h = cellAt(p)
         let hb = buttonRects().firstIndex { $0.contains(p) }
         let hs = soundRect.contains(p)
@@ -489,6 +498,9 @@ private final class ReversiView: NSView {
 
         // фон
         NSGradient(colors: [rgb(0.20, 0.22, 0.26), rgb(0.07, 0.08, 0.10)])?.draw(in: bounds, angle: 90)
+        ctx.saveGState()
+        ctx.translateBy(x: off.x, y: off.y)
+        defer { ctx.restoreGState() }
 
         drawHeader(ctx)
         drawSoundButton()
@@ -501,7 +513,7 @@ private final class ReversiView: NSView {
             else if thinking { status = T("Компьютер думает…") }
             else if turn == human { status = T("Ваш ход") }
         }
-        text(status, NSRect(x: 30, y: 98, width: bounds.width - 60, height: 26), size: 16, weight: .medium, color: NSColor(white: 1, alpha: 0.9))
+        text(status, NSRect(x: 30, y: 98, width: designW - 60, height: 26), size: 16, weight: .medium, color: NSColor(white: 1, alpha: 0.9))
 
         drawBoard(ctx, now)
 
@@ -521,7 +533,7 @@ private final class ReversiView: NSView {
         let st = UserDefaults.standard.array(forKey: "reversi.stats.\(level)") as? [Int] ?? [0, 0, 0]
         let s3 = st.count >= 3 ? st : [0, 0, 0]
         if !twoPlayers { text(String(format: T("Побед: %d · Поражений: %d · Ничьих: %d"), s3[0], s3[1], s3[2]),
-             NSRect(x: 30, y: 782, width: bounds.width - 60, height: 22), size: 12.5, color: NSColor(white: 1, alpha: 0.55)) }
+             NSRect(x: 30, y: 782, width: designW - 60, height: 22), size: 12.5, color: NSColor(white: 1, alpha: 0.55)) }
     }
 
     private func drawSoundButton() {
@@ -550,7 +562,7 @@ private final class ReversiView: NSView {
         let names = twoPlayers ? (T("Чёрные"), T("Белые")) : (T("Вы"), T("Компьютер"))
         let sides: [(String, Int, Bool, NSRect)] = [
             (names.0, mineCount, leftSide == 0, NSRect(x: 30, y: 24, width: 250, height: 64)),
-            (names.1, theirs, leftSide != 0, NSRect(x: bounds.width - 280, y: 24, width: 250, height: 64))
+            (names.1, theirs, leftSide != 0, NSRect(x: designW - 280, y: 24, width: 250, height: 64))
         ]
         for (k, s) in sides.enumerated() {
             let sideNum = k == 0 ? leftSide : leftSide ^ 1
@@ -691,16 +703,19 @@ final class ReversiWindowController: NSObject, NSWindowDelegate {
 
     func show() {
         if window == nil {
-            let size = NSSize(width: 600, height: 830)
-            let v = ReversiView(frame: NSRect(origin: .zero, size: size))
+            let v = ReversiView(frame: NSRect(x: 0, y: 0, width: 600, height: 830))
+            let size = v.designSize
+            v.frame = NSRect(origin: .zero, size: size)
             let w = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-                             styleMask: [.titled, .closable, .miniaturizable],
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable],
                              backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
             w.contentView = v
+            w.contentMinSize = size
+            w.collectionBehavior = [.fullScreenPrimary]
             w.delegate = self
-            if !w.setFrameUsingName("ReversiWindow2") { w.center() }
-            w.setFrameAutosaveName("ReversiWindow2")
+            if !w.setFrameUsingName("ReversiWindow3") { w.center() }
+            w.setFrameAutosaveName("ReversiWindow3")
             window = w
             game = v
             NotificationCenter.default.addObserver(self, selector: #selector(languageChanged), name: .languageChanged, object: nil)
