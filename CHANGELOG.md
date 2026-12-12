@@ -1,5 +1,41 @@
 # Что нового / What's new
 
+### Версия 25.0
+
+**Добавлено**
+
+- «Передохни»: игра «Нарды» (длинные нарды) — поле с анимированными кубиками (падают на свободное место, подскакивают и затихают), плавные ходы шашек (шашки на пункте стоят цепочкой, не наезжая друг на друга, все 15 шашек видны в один столбик, шашки крупные), подсветка возможных ходов, настоящие правила (голова, заслоны из шести пунктов, обязательные оба кубика, вывод шашек, марс), три уровня компьютера (уровни растут от оценки позиции к перебору ответов и проигрыванию партии вперёд), игра вдвоём на одном компьютере, Esc отменяет сделанный ход (пока соперник не бросил кубики), глухой деревянный звук (кнопка со значком динамика или клавиша S — выключить).
+- «Передохни»: игра «Реверси» — поле 8×8 с деревянной рамкой и сукном, плавный переворот фишек, подсказки возможных ходов, ход назад, три уровня компьютера («Лёгкий», «Средний», «Сильный»), счёт побед по уровням; можно играть чёрными или белыми; фишки стучат тихим деревянным звуком (маленькая кнопка со значком динамика сверху или клавиша S — выключить); можно играть вдвоём на одном компьютере (кнопка «Режим», клавиша M).
+
+**Изменено**
+
+- Игра «Snake» удалена.
+- «Lode Runner»: касание охранника засчитывается, только когда он реально дошёл до бегуна; можно копать под охранником — он падает в яму.
+- «Lode Runner»: первые три уровня проще — охранники медленнее, ямы держат дольше.
+- «Pacman»: на первых трёх уровнях на одно привидение меньше.
+- «Lode Runner»: бегун копает быстрее, управление отзывчивее (копание и повороты начинаются сразу).
+- «Монтаж»: «Подобрать фото к ролику…» и «Коллаж из выбранных» перенесены из меню «ИИ» в «ИИ» → «Сценарии».
+
+**Исправлено**
+
+### Version 25.0
+
+**Added**
+
+- “Take a break”: the “Nardy” game (Long Nardy backgammon) — animated dice (they land on a free spot, bounce and settle), smooth checker moves, highlighted legal moves, the real rules (head, six-point block ban, both dice mandatory, bearing off, mars), three computer levels (from position evaluation up to checking replies and playing games ahead), two players on one Mac, Esc takes back the last move (until the opponent rolls), a soft wooden sound (the speaker button or the S key mutes it).
+- “Take a break”: the “Reversi” game — an 8×8 board with a wooden frame and felt, smooth disc flips, hints for legal moves, undo, three computer levels (Easy, Medium, Strong), win counts per level; you can play black or white; discs click with a soft wooden sound (the small speaker button at the top or the S key mutes it); two players can play on one Mac (the “Mode” button, M key).
+
+**Changed**
+
+- The “Snake” game has been removed.
+- Lode Runner: a guard's touch counts only when it has actually reached the runner; you can dig under a guard and it falls into the hole.
+- Lode Runner: the first three levels are easier — guards are slower and holes last longer.
+- Pacman: one fewer ghost on the first three levels.
+- Lode Runner: the runner digs faster and the controls are more responsive (digging and turning start at once).
+- Montage: “Pick photos for the video…” and “Collage from selected” moved from the AI menu to AI → Scenarios.
+
+**Fixed**
+
 ### Версия 24.8
 
 **Добавлено**

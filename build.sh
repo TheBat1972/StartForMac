@@ -71,7 +71,6 @@ lipo -create $LIPO -output "$STAGE/Contents/MacOS/StartForMac"
 
 cp Info.plist "$STAGE/Contents/Info.plist"
 [ -d Cards ] && cp -R Cards "$STAGE/Contents/Resources/Cards"     # картинки и звуки карт для «Косынки»
-[ -d SnakeRes ] && cp -R SnakeRes "$STAGE/Contents/Resources/SnakeRes"   # картинки и звуки для Snake
 [ -d ArcanRes ] && cp -R ArcanRes "$STAGE/Contents/Resources/ArcanRes"   # картинки и звуки для Arcan
 [ -d DiamRes ] && cp -R DiamRes "$STAGE/Contents/Resources/DiamRes"       # картинки и звуки для Diam
 cp AppReadme.md AppReadme.ru.md "$STAGE/Contents/Resources/"   # описание для вкладки «О программе» (для пользователя, не README.md)

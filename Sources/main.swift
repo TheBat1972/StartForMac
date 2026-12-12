@@ -7720,9 +7720,10 @@ struct RootView: View {
             ToolEntry(title: T("Тетрис"), symbol: "square.grid.3x3.fill", words: "передохни игра game tetris") { RestWindowController.shared.show() },
             ToolEntry(title: T("Косынка"), symbol: "suit.spade.fill", words: "передохни игра карты пасьянс game solitaire") { SolitaireWindowController.shared.show() },
             ToolEntry(title: T("Дурак"), symbol: "suit.club.fill", words: "передохни игра карты game durak") { DurakWindowController.shared.show() },
+            ToolEntry(title: T("Реверси"), symbol: "circle.grid.2x2.fill", words: "передохни игра реверси отелло фишки доска game reversi othello") { ReversiWindowController.shared.show() },
+            ToolEntry(title: T("Нарды"), symbol: "dice.fill", words: "передохни игра нарды длинные кубики шашки доска game backgammon nardy dice") { NardyWindowController.shared.show() },
             ToolEntry(title: "JezzBall", symbol: "rectangle.split.2x2", words: "передохни игра game") { JezzWindowController.shared.show() },
             ToolEntry(title: "Lode Runner", symbol: "figure.run", words: "передохни игра game") { LodeWindowController.shared.show() },
-            ToolEntry(title: "Snake", symbol: "scribble.variable", words: "передохни игра змейка game") { SnakeWindowController.shared.show() },
             ToolEntry(title: "Arcan", symbol: "rectangle.grid.3x2", words: "передохни игра арканоид game") { ArcanWindowController.shared.show() },
             ToolEntry(title: "Diam", symbol: "diamond", words: "передохни игра game") { DiamWindowController.shared.show() },
             ToolEntry(title: "Pacman", symbol: "circle.lefthalf.filled", words: "передохни игра пакман game") { PacmanWindowController.shared.show() }
@@ -8647,6 +8648,14 @@ struct RootView: View {
                     showTools = false
                     DurakWindowController.shared.show()
                 }
+                ToolRow(title: T("Реверси"), symbol: "circle.grid.2x2.fill") {
+                    showTools = false
+                    ReversiWindowController.shared.show()
+                }
+                ToolRow(title: T("Нарды"), symbol: "dice.fill") {
+                    showTools = false
+                    NardyWindowController.shared.show()
+                }
                 ToolRow(title: "JezzBall", symbol: "rectangle.split.2x2") {
                     showTools = false
                     JezzWindowController.shared.show()
@@ -8654,10 +8663,6 @@ struct RootView: View {
                 ToolRow(title: "Lode Runner", symbol: "figure.run") {
                     showTools = false
                     LodeWindowController.shared.show()
-                }
-                ToolRow(title: "Snake", symbol: "scribble.variable") {
-                    showTools = false
-                    SnakeWindowController.shared.show()
                 }
                 ToolRow(title: "Arcan", symbol: "rectangle.grid.3x2") {
                     showTools = false

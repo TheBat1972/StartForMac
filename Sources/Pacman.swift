@@ -247,8 +247,8 @@ final class PacmanView: NSView {
     }()
     private let diffMul = [0.7, 1.0, 1.3]
     private let diffNames = ["Легко", "Нормально", "Трудно"]
-    /// Привидений всегда четыре, сложность меняет только скорость
-    private var ghostCount: Int { return 4 }
+    /// Привидений четыре, на первых трёх уровнях — три; сложность меняет только скорость
+    private var ghostCount: Int { return level <= 3 ? 3 : 4 }
     private let diffBtn = NSRect(x: 400, y: 12, width: 150, height: 30)
 
     private var speedMul: Double { return min(1.5, 1 + 0.05 * Double(level - 1)) * diffMul[difficulty] }

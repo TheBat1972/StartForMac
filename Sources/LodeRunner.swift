@@ -398,7 +398,7 @@ final class LodeView: NSView {
     private var tickCount = 0
     private var acc = 0.0
     private var gacc = 0.0                       // время до шага охранников (у них свой, более медленный такт)
-    private var guardDur: Double { return levelIdx < 4 ? 0.45 : (levelIdx < 8 ? 0.40 : 0.34) }
+    private var guardDur: Double { return levelIdx < 3 ? 0.55 : (levelIdx < 4 ? 0.45 : (levelIdx < 8 ? 0.40 : 0.34)) }
     private var dyingLeft = 0.0
     private var levelIdx = 0
     private var lives = 5
@@ -438,6 +438,7 @@ final class LodeView: NSView {
         tiles = []
         guards = []
         holes = [:]
+        defer { if levelIdx < 3 && guards.count >= 3 { guards.removeLast() } }     // первые уровни легче: на одного охранника меньше
         for (y, row) in lv.enumerated() {
             var line: [Character] = []
             for (x, ch) in row.enumerated() {
@@ -559,7 +560,7 @@ final class LodeView: NSView {
             gacc += dt
             if let tk = turnKey {
                 if !held.contains(tk) { turnKey = nil }                       // короткое нажатие: только разворот
-                else if now - turnTime >= 0.12 {                              // удержание: бежим сразу, без паузы
+                else if now - turnTime >= 0.11 {                              // удержание: бежим сразу, без паузы
                     turnKey = nil
                     latched = tk
                     acc = max(acc, tickDur)
@@ -574,6 +575,7 @@ final class LodeView: NSView {
                 guardTick()
                 gacc -= guardDur
             }
+            if state == .playing { checkTouch() }
         case .dying:
             dyingLeft -= dt
             if dyingLeft <= 0 {
@@ -655,15 +657,12 @@ final class LodeView: NSView {
         updateHoles()
         if state != .playing { return }
         stepRunner()
-        if state != .playing { return }
-        checkTouch()
     }
 
     /// Шаг охранников: у них свой такт (чуть медленнее бегуна), поэтому бегут без остановок
     private func guardTick() {
         for i in guards.indices { guards[i].px = CGFloat(guards[i].x); guards[i].py = CGFloat(guards[i].y) }
         stepGuards()
-        checkTouch()
     }
 
     private func die() {
@@ -712,7 +711,7 @@ final class LodeView: NSView {
     private func openHole(_ x: Int, _ y: Int) {
         if tile(x, y) != "#" { return }
         tiles[y][x] = " "
-        holes[idx(x, y)] = holeLife
+        holes[idx(x, y)] = levelIdx < 3 ? holeLife + 6 : holeLife
     }
 
     private func moveRunner(_ x: Int, _ y: Int) {
@@ -751,8 +750,9 @@ final class LodeView: NSView {
             let tx = x + d
             runner.face = d
             if tile(tx, y) == " " && tile(tx, y + 1) == "#" && holes[idx(tx, y + 1)] == nil
-                && guardAt(tx, y) == nil && tile(x, y) != "-" {
+                && tile(x, y) != "-" {
                 digTimer = 1
+                digBonus = tickDur * 0.5               // копать быстрее: начало раскопки занимает полтакта
                 LodeSound.dig.play()
                 digX = tx
                 digY = y + 1
@@ -881,7 +881,7 @@ final class LodeView: NSView {
             if guards[i].wait > 0 { guards[i].wait -= 1; continue }
             if guards[i].trapped > 0 {
                 guards[i].trapped += 1
-                if guards[i].trapped > escapeTicks { climbOut(i) }
+                if guards[i].trapped > (levelIdx < 3 ? escapeTicks + 4 : escapeTicks) { climbOut(i) }
                 continue
             }
             let g = guards[i]
@@ -904,10 +904,18 @@ final class LodeView: NSView {
         }
     }
 
+    /// Касание считается по тому, что видно на экране: охранник должен реально дойти до бегуна
     private func checkTouch() {
-        for g in guards where g.wait == 0 && g.trapped == 0 && g.x == runner.x && g.y == runner.y {
-            die()
-            return
+        let t = CGFloat(min(1, acc / tickDur)), tg = CGFloat(min(1, gacc / guardDur))
+        let rx = runner.px + (CGFloat(runner.x) - runner.px) * t
+        let ry = runner.py + (CGFloat(runner.y) - runner.py) * t
+        for g in guards where g.wait == 0 && g.trapped == 0 {
+            let gx = g.px + (CGFloat(g.x) - g.px) * tg
+            let gy = g.py + (CGFloat(g.y) - g.py) * tg
+            if abs(gx - rx) < 0.6 && abs(gy - ry) < 0.6 {
+                die()
+                return
+            }
         }
     }
 
@@ -931,7 +939,8 @@ final class LodeView: NSView {
             return
         case 49:                      // пробел: копать в ту сторону, куда смотрит бегун
             digReq = runner.face >= 0 ? 1 : -1
-            kick()
+            turnKey = nil; latched = nil
+            kick(0.25)
             return
         case 123, 124, 125, 126, 0, 1, 2, 13:
             if state == .playing, digTimer == 0, holes[idx(runner.x, runner.y)] == nil, supported(runner.x, runner.y) {
@@ -957,8 +966,8 @@ final class LodeView: NSView {
     }
 
     /// Отзывчивость: если текущий шаг уже почти завершён, не ждём конца такта, а сразу делаем следующий
-    private func kick() {
-        guard state == .playing, acc >= tickDur * 0.6 else { return }
+    private func kick(_ part: Double = 0.45) {
+        guard state == .playing, acc >= tickDur * part else { return }
         digBonus = 0
         tick()
         acc = digBonus; digBonus = 0
