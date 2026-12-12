@@ -6850,7 +6850,7 @@ struct SettingsView: View {
     }
 
     private enum Tab: String, CaseIterable, Identifiable {
-        case interface, assistant, control, windows, finder, layout, about
+        case interface, assistant, control, windows, finder, layout, updates, about
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -6860,6 +6860,7 @@ struct SettingsView: View {
             case .windows: return T("Окна")
             case .finder: return T("Finder и рабочий стол")
             case .layout: return T("Раскладка")
+            case .updates: return T("Обновления")
             case .about: return T("О программе")
             }
         }
@@ -6871,6 +6872,7 @@ struct SettingsView: View {
             case .windows: return "macwindow.on.rectangle"
             case .finder: return "folder"
             case .layout: return "globe"
+            case .updates: return "arrow.down.circle"
             case .about: return "info.circle"
             }
         }
@@ -6919,73 +6921,28 @@ struct SettingsView: View {
 
     private var interfaceTab: some View {
         VStack(alignment: .leading, spacing: 18) {
-                        section(T("Язык")) {
+                        section(T("Оформление")) {
+                            Text(T("Язык")).font(.system(size: 12, weight: .semibold)).foregroundColor(.secondary)
                             Picker("", selection: Binding(get: { store.language }, set: { store.setLanguage($0) })) {
                                 ForEach(AppLanguage.allCases, id: \.self) { Text(languageTitle($0)).tag($0) }
                             }
                             .pickerStyle(.segmented)
                             .labelsHidden()
-                        }
-                        sep()
-                        section(T("Тема")) {
+                            Divider().opacity(0.5)
+                            Text(T("Тема")).font(.system(size: 12, weight: .semibold)).foregroundColor(.secondary)
                             Picker("", selection: Binding(get: { store.theme }, set: { store.setTheme($0) })) {
                                 ForEach(AppTheme.allCases, id: \.self) { Text(themeTitle($0)).tag($0) }
                             }
                             .pickerStyle(.segmented)
                             .labelsHidden()
-                        }
-                        sep()
-                        section(T("Значки")) {
+                            Divider().opacity(0.5)
+                            Text(T("Значки")).font(.system(size: 12, weight: .semibold)).foregroundColor(.secondary)
                             Picker("", selection: $coloredIcons) {
                                 Text(T("Обычные")).tag(false)
                                 Text(T("Цветные")).tag(true)
                             }
                             .pickerStyle(.segmented)
                             .labelsHidden()
-                        }
-                        sep()
-                        section(T("Обновления")) {
-                            toggleRow(T("Проверять обновления автоматически"), updateAuto) {
-                                updateAuto = $0
-                                AppUpdater.shared.setAuto($0)
-                            }
-                            if let v = updater.availableVersion {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    HStack {
-                                        Image(systemName: "arrow.down.circle.fill").foregroundColor(.accentColor)
-                                        Text(Tf("Доступна новая версия %@ (у вас %@)", v, AppUpdater.currentVersion)).fontWeight(.semibold)
-                                        Spacer()
-                                        Button(T("Обновить")) { AppUpdater.shared.installAvailable() }
-                                            .buttonStyle(MButtonStyle(prominent: true))
-                                            .disabled(updater.busy)
-                                    }
-                                    if !updater.availableNotes.isEmpty {
-                                        ScrollView {
-                                            Text(updater.availableNotes)
-                                                .font(.caption).foregroundColor(.secondary)
-                                                .frame(maxWidth: .infinity, alignment: .leading)
-                                                .textSelection(.enabled)
-                                        }
-                                        .frame(maxHeight: 180)
-                                    }
-                                    if updater.busy {
-                                        // ход обновления: полоса по скачиванию, затем бегущая полоса (распаковка, проверка, установка)
-                                        if let f = updater.progress { ProgressView(value: f).progressViewStyle(.linear) }
-                                        else { ProgressView().progressViewStyle(.linear) }
-                                    }
-                                }
-                                .padding(10)
-                                // мягкая плашка: лёгкий оттенок акцента и тонкая рамка вместо яркого оранжевого
-                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.accentColor.opacity(0.06)))
-                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.accentColor.opacity(0.22), lineWidth: 0.75))
-                            }
-                            HStack {
-                                Text(updater.status.isEmpty ? Tf("Версия %@", AppUpdater.currentVersion) : updater.status)
-                                    .font(.caption).foregroundColor(.secondary)
-                                Spacer()
-                                Button(T("Проверить сейчас")) { AppUpdater.shared.check(manual: true) }
-                                    .disabled(updater.busy)
-                            }
                         }
                         sep()
                         section(T("Запуск")) {
@@ -6996,7 +6953,7 @@ struct SettingsView: View {
                             toggleRow(T("Значок в верхней панели"), mc.trayOn) { mc.setTray($0) }
                         }
                         sep()
-                        section(T("Видео монтаж")) {
+                        section(T("Значки в «Программах»")) {
                             toggleRow(T("Значок «Монтаж» в «Программах»"), montageIcon) { on in
                                 montageIcon = on
                                 MontageInstall.setEnabled(on) { err in
@@ -7010,9 +6967,7 @@ struct SettingsView: View {
                             }
                             Text(T("Копия «Монтажа» кладётся в «Программы»: он появляется в «Медиа», Launchpad и поиске, «Видео монтаж» запускает её, а при обновлении «Пуска» она обновляется сама. Выключили — копия уходит в Корзину, и всё работает как раньше. Настройки и проекты не затрагиваются."))
                                 .font(.caption).foregroundColor(.secondary)
-                        }
-                        sep()
-                        section(T("Рисунок")) {
+                            Divider().opacity(0.5)
                             toggleRow(T("Значок «Рисунок» в «Программах»"), drawingIcon) { on in
                                 drawingIcon = on
                                 DrawingInstall.setEnabled(on) { err in
@@ -7026,9 +6981,7 @@ struct SettingsView: View {
                             }
                             Text(T("Копия «Рисунка» кладётся в «Программы»: он появляется в «Графике и фото», Launchpad и поиске со своим значком, а «Рисунок» в меню «Инструменты» запускает её. При обновлении «Пуска» копия обновляется сама. Выключили — копия уходит в Корзину, и «Рисунок» снова открывается окном внутри «Пуска». Рисунок и настройки запоминаются при закрытии и не затрагиваются."))
                                 .font(.caption).foregroundColor(.secondary)
-                        }
-                        sep()
-                        section(T("Загрузка и конвертация")) {
+                            Divider().opacity(0.5)
                             toggleRow(T("Значок «Загрузка и конвертация» в «Программах»"), convertIcon) { on in
                                 convertIcon = on
                                 ConvertInstall.setEnabled(on) { err in
@@ -7401,6 +7354,54 @@ struct SettingsView: View {
         }
     }
 
+    private var updatesTab: some View {
+        VStack(alignment: .leading, spacing: 18) {
+                        section(T("Обновления")) {
+                            toggleRow(T("Проверять обновления автоматически"), updateAuto) {
+                                updateAuto = $0
+                                AppUpdater.shared.setAuto($0)
+                            }
+                            if let v = updater.availableVersion {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Image(systemName: "arrow.down.circle.fill").foregroundColor(.accentColor)
+                                        Text(Tf("Доступна новая версия %@ (у вас %@)", v, AppUpdater.currentVersion)).fontWeight(.semibold)
+                                        Spacer()
+                                        Button(T("Обновить")) { AppUpdater.shared.installAvailable() }
+                                            .buttonStyle(MButtonStyle(prominent: true))
+                                            .disabled(updater.busy)
+                                    }
+                                    if !updater.availableNotes.isEmpty {
+                                        ScrollView {
+                                            Text(updater.availableNotes)
+                                                .font(.caption).foregroundColor(.secondary)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .textSelection(.enabled)
+                                        }
+                                        .frame(maxHeight: 180)
+                                    }
+                                    if updater.busy {
+                                        // ход обновления: полоса по скачиванию, затем бегущая полоса (распаковка, проверка, установка)
+                                        if let f = updater.progress { ProgressView(value: f).progressViewStyle(.linear) }
+                                        else { ProgressView().progressViewStyle(.linear) }
+                                    }
+                                }
+                                .padding(10)
+                                // мягкая плашка: лёгкий оттенок акцента и тонкая рамка вместо яркого оранжевого
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.accentColor.opacity(0.06)))
+                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.accentColor.opacity(0.22), lineWidth: 0.75))
+                            }
+                            HStack {
+                                Text(updater.status.isEmpty ? Tf("Версия %@", AppUpdater.currentVersion) : updater.status)
+                                    .font(.caption).foregroundColor(.secondary)
+                                Spacer()
+                                Button(T("Проверить сейчас")) { AppUpdater.shared.check(manual: true) }
+                                    .disabled(updater.busy)
+                            }
+                        }
+        }
+    }
+
     private var aboutTab: some View {
         VStack(spacing: 10) {
             HStack(spacing: 14) {
@@ -7412,7 +7413,7 @@ struct SettingsView: View {
                     Text((Bundle.main.object(forInfoDictionaryKey: "NSHumanReadableCopyright") as? String) ?? "")
                         .font(.caption).foregroundColor(.secondary)
                     if let gh = URL(string: "https://github.com/TheBat1972/StartForMac") {
-                        Link("github.com/TheBat1972/StartForMac", destination: gh).font(.caption)
+                        Link(T("Перейти на GitHub"), destination: gh).font(.caption)
                     }
                 }
                 Spacer()
@@ -7482,6 +7483,7 @@ struct SettingsView: View {
         case .windows: windowsTab
         case .finder: finderTab
         case .layout: layoutTab
+        case .updates: updatesTab
         case .about: aboutTab
         }
     }
@@ -7500,6 +7502,9 @@ struct SettingsView: View {
                                     Text(t.title).fontWeight(.semibold).lineLimit(2).hidden()      // место под жирный вариант: от выбора пункт не меняет ширину и перенос строки
                                         .overlay(Text(t.title).fontWeight(on ? .semibold : .regular).lineLimit(2), alignment: .leading)
                                     Spacer(minLength: 0)
+                                    if t == .updates && updater.availableVersion != nil {      // найдено обновление — загорается точка, как на шестерёнке
+                                        Circle().fill(Color.orange).frame(width: 8, height: 8)
+                                    }
                                 }
                                 .padding(.horizontal, 8).padding(.vertical, 6)
                                 .background(Group {

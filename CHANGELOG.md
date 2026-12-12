@@ -1,5 +1,31 @@
 # Что нового / What's new
 
+### Версия 25.1
+
+**Добавлено**
+
+**Изменено**
+
+- Настройки: «Обновления» вынесены в отдельную вкладку перед «О программе»; на ней, как на шестерёнке, горит точка, когда найдено обновление.
+- «О программе»: вместо адреса стоит ссылка «Перейти на GitHub».
+- Настройки: «Язык», «Тема» и «Значки» собраны на одну плашку.
+- Настройки: значки «Монтаж», «Рисунок» и «Загрузка и конвертация» в «Программах» собраны на одну плашку.
+
+**Исправлено**
+
+### Version 25.1
+
+**Added**
+
+**Changed**
+
+- Settings: “Updates” moved to its own tab before About; it shows a dot, like the gear button, when an update is found.
+- About: a “Go to GitHub” link instead of the address.
+- Settings: Language, Theme and Icons are gathered on one card.
+- Settings: the Montage, Drawing and Download & Convert icons in Applications are gathered on one card.
+
+**Fixed**
+
 ### Версия 25.0
 
 **Добавлено**

@@ -36,6 +36,7 @@ struct SettingEntry: Identifiable {
         case "windows": return T("Окна")
         case "finder": return T("Finder и рабочий стол")
         case "layout": return T("Раскладка")
+        case "updates": return T("Обновления")
         default: return T("О программе")
         }
     }
@@ -47,18 +48,18 @@ enum SettingsIndex {
             SettingEntry(tab: tab, section: T(section), title: T(title), words: words)
         }
         return [
-            e("interface", "Язык", "Язык", "язык русский английский language english"),
-            e("interface", "Тема", "Тема", "светлая тёмная тема оформление appearance dark light"),
-            e("interface", "Значки", "Значки", "цветные значки иконки icons colored"),
-            e("interface", "Обновления", "Проверять обновления автоматически", "обновить версия новая update upgrade"),
+            e("interface", "Оформление", "Язык", "язык русский английский language english"),
+            e("interface", "Оформление", "Тема", "светлая тёмная тема оформление appearance dark light"),
+            e("interface", "Оформление", "Значки", "цветные значки иконки icons colored"),
+            e("updates", "Обновления", "Проверять обновления автоматически", "обновить версия новая update upgrade"),
             e("interface", "Запуск", "Перезапускать «Пуск», если он закрылся сам", "сторож падение restart watchdog"),
             e("interface", "Запуск", "Запускать при входе в систему", "автозапуск автозагрузка вход login startup autostart"),
             e("interface", "Запуск", "Значок в верхней панели", "строка меню трей menu bar tray status"),
-            e("interface", "Видео монтаж", "Значок «Монтаж» в «Программах»", "монтаж видео значок программы приложения установить скопировать launchpad медиа категория обновление убрать install montage icon applications copy media video editor"),
+            e("interface", "Значки в «Программах»", "Значок «Монтаж» в «Программах»", "монтаж видео значок программы приложения установить скопировать launchpad медиа категория обновление убрать install montage icon applications copy media video editor"),
             e("assistant", "Подключение к сетям", "Настроить помощника ИИ…", "помощник ии ключ api deepseek openai openrouter модель сервис нейросеть assistant ai key model"),
             e("assistant", "Локальная нейросеть", "Установить или удалить локальную модель…", "локальная нейросеть модель ollama оллама установить удалить скачать без интернета qwen llm local ai"),
-            e("interface", "Загрузка и конвертация", "Значок «Загрузка и конвертация» в «Программах»", "загрузка конвертация конвертер скачать видео значок программы приложения установить скопировать launchpad отдельное приложение обновление убрать install convert download icon applications copy standalone"),
-            e("interface", "Рисунок", "Значок «Рисунок» в «Программах»", "рисунок рисовалка паинт paint значок программы приложения установить скопировать launchpad графика фото категория обновление убрать install drawing icon applications copy graphics image editor"),
+            e("interface", "Значки в «Программах»", "Значок «Загрузка и конвертация» в «Программах»", "загрузка конвертация конвертер скачать видео значок программы приложения установить скопировать launchpad отдельное приложение обновление убрать install convert download icon applications copy standalone"),
+            e("interface", "Значки в «Программах»", "Значок «Рисунок» в «Программах»", "рисунок рисовалка паинт paint значок программы приложения установить скопировать launchpad графика фото категория обновление убрать install drawing icon applications copy graphics image editor"),
             e("interface", "Окно «Пуска»", "Вернуть размер и положение окна по умолчанию…", "размер положение окно сбросить size position reset"),
             e("interface", "Окно «Пуска»", "Закрепить в Dock первым (справа от Finder)…", "dock закрепить первым pin"),
             e("interface", "Конвертер валют в поиске", "Конвертер валют в поиске", "валюта курс доллар евро рубль usd rub eur currency exchange"),

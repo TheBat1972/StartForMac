@@ -2588,6 +2588,8 @@ private let translations: [String: String] = [
     "Значок": "Icon",
     "Цвет": "Color",
     "Значки": "Icons",
+    "Значки в «Программах»": "Icons in Applications",
+    "Перейти на GitHub": "Go to GitHub",
     "Обычные": "Plain",
     "Цветные": "Colored",
     "Сегодня": "Today",
