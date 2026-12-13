@@ -7659,7 +7659,9 @@ struct RootView: View {
     @ObservedObject private var modelUpdates = LocalAIUpdates.shared
     @ObservedObject private var cleanDesk = CleanDesktop.shared
     @StateObject private var clipUI = ClipUI()
-    @AppStorage("tools.openGroup") private var openGroup = ""        // раскрытая папка меню «Инструменты» (одна за раз); «rest» — «Передохни»
+    // раскрытая папка меню «Инструменты» (одна за раз); «rest» — «Передохни». Обычный @State, значение дублируется в настройки:
+    // @AppStorage на части систем не обновлял окно сразу, и папки раскрывались только после повторного открытия «Пуска»
+    @State private var openGroup = UserDefaults.standard.string(forKey: "tools.openGroup") ?? ""
     private var restOpen: Bool {
         get { openGroup == "rest" }
         nonmutating set { openGroup = newValue ? "rest" : "" }
@@ -8237,6 +8239,7 @@ struct RootView: View {
         }
         .overlay(alignment: .bottom) { dropBanner }
         .onExitCommand { close() }
+        .onChange(of: openGroup) { UserDefaults.standard.set($0, forKey: "tools.openGroup") }
         .onChange(of: showTools) { on in
             if let m = toolsMon { NSEvent.removeMonitor(m); toolsMon = nil }
             guard on else { return }

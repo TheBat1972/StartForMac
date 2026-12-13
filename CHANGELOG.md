@@ -25,6 +25,8 @@
 
 **Исправлено**
 
+- Папки меню «Инструменты» раскрываются сразу, а не после повторного открытия «Пуска».
+
 ### Version 26.0
 
 **Added**
@@ -49,6 +51,8 @@
 - Settings: the Montage, Drawing and Download & Convert icons in Applications are gathered on one card.
 
 **Fixed**
+
+- The Tools menu folders expand right away, not after reopening Start.
 
 ### Версия 25.0
 
