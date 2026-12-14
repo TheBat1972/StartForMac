@@ -1824,6 +1824,18 @@ enum Junk {
              T("Облегчённые копии тяжёлых роликов для плавного просмотра. Делаются заново в фоне; вывод всегда берёт исходники."),
              children(MProxy.dir.path), selected: false)
 
+        // Разбор файлов в каталоге «Монтажа»: у каждого проекта своя папка; файлы прямо в корне — остатки старой версии без проекта
+        let reviewRoot = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("StartForMac/VideoReviewMontage", isDirectory: true).path
+        let reviewAll = children(reviewRoot)
+        let reviewLoose = reviewAll.filter { !((try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false) }
+        let reviewDirs = reviewAll.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false }
+        make("montageReviewOld", T("Видео монтаж: разбор файлов без проекта"), "text.badge.xmark",
+             T("Расшифровки и описания роликов, оставшиеся от старой версии и не привязанные ни к одному проекту. Показать их уже нельзя."),
+             reviewLoose, selected: true)
+        make("montageReview", T("Видео монтаж: разбор файлов по проектам"), "text.badge.checkmark",
+             T("Расшифровки, разделы и визуальный анализ из «Каталога материала» — по папке на проект. Проекты не затрагиваются, разбор можно сделать заново."),
+             reviewDirs, selected: false)
+
         // 7. Остатки удалённых приложений
         progress(T("Остатки удалённых приложений"))
         var orphans: [URL] = []
@@ -7706,7 +7718,7 @@ struct RootView: View {
             ToolEntry(title: T("Дубликаты и похожие фото"), symbol: "square.on.square", words: "дубликаты одинаковые копии похожие фото повторы duplicates similar photos") { store.beginDups() },
             ToolEntry(title: T("Сравнение папок"), symbol: "rectangle.split.2x1", words: "сравнить папки сравнение каталогов различия отличия одинаковые только слева справа новее синхронизировать копировать compare folders directories diff difference sync") { store.beginCompare() },
             ToolEntry(title: T("Анализатор медиафайлов"), symbol: "waveform.and.magnifyingglass", words: "анализ медиа файл видео аудио кодек битрейт ffprobe mediainfo информация о файле разрешение частота кадров дорожки громкость lufs пик клиппинг тишина hdr целостность ошибки метаданные analyzer media info codec loudness silence integrity") { store.beginAnalyzer() },
-            ToolEntry(title: T("Разборка медиафайлов (ИИ)"), symbol: "text.badge.checkmark", words: "разборка медиа медиафайлов фото звук оценка видео ии помощник описание главы тайм коды таймкоды пересказ заголовок теги речь расшифровка youtube ютуб chapters timestamps summary description video breakdown ai") { store.beginReview() },
+            ToolEntry(title: T("Разборка медиафайлов (ИИ)"), symbol: "text.badge.checkmark", words: "разборка медиа медиафайлов фото звук оценка видео ии помощник описание главы тайм коды таймкоды пересказ заголовок теги речь расшифровка youtube ютуб chapters timestamps summary description video breakdown ai транскрибация транскрипт субтитры srt vtt docx pdf протокол встречи задачи оглавление разделы перевод очистка чистка текста transcription transcript subtitles minutes translate sections визуальный анализ сцены объекты люди текст в кадре ключевые кадры действия локации места смена плана visual analysis scenes objects people on-screen text key frames") { store.beginReview() },
             ToolEntry(title: T("Теги аудио"), symbol: "music.note.list", words: "теги mp3 flac m4a ogg opus id3 обложка альбом исполнитель название жанр год трек кодировка кракозябры windows-1251 переименовать нумерация редактор тегов tags editor cover artwork artist album title rename") { store.beginTags() },
             ToolEntry(title: T("Рисунок"), symbol: "paintbrush", words: "рисунок рисовалка рисование паинт пэйнт paint ms paint графика редактор картинок растровый кисть карандаш ластик заливка фигуры линия стрелка овал прямоугольник звезда текст пипетка выбор цвета палитра выделение обрезать повернуть отразить размер холста масштаб инвертировать png jpg bmp gif tiff скриншот пометки drawing sketch painting brush pencil eraser fill shapes picker crop rotate flip resize canvas zoom invert image editor bitmap") { store.beginDrawing() },
             ToolEntry(title: T("QR-коды"), symbol: "qrcode", words: "qr кюар куар код штрихкод генератор создать ссылка текст wifi вайфай пароль сети визитка контакт vcard почта письмо телефон sms смс событие календарь геоточка карта координаты логотип utm метки svg png pdf barcode generator link contact calendar event location") { store.beginQR() },

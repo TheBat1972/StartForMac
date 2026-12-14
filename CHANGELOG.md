@@ -1,16 +1,32 @@
 # Что нового / What's new
 
-### Версия 26.1
+### Версия 27.0
 
 **Добавлено**
+
+- «Разборка медиафайлов (ИИ)», режим «Один ролик»: расшифровка речи как отдельная возможность. Кнопка «Только расшифровка» даёт текст с тайм-кодами без помощника ИИ; после обычного разбора текст тоже остаётся. Вкладки «Расшифровка», «Разделы» и «Протокол»: плеер, где щелчок по строке начинает воспроизведение с этого места, поиск с подсветкой, чистка текста (слова-паразиты, повторы, знаки препинания, абзацы), перевод на другой язык (рядом с оригиналом или вместо него), разделы с оглавлением и аннотациями, протокол с решениями, задачами, открытыми вопросами и терминами. Сохранение в TXT, Markdown, Word, PDF, RTF, HTML, SRT и VTT (в том числе перевод и два языка) и JSON; тайм-коды в тексте можно отключить.
+- «Каталог материала»: у каждого файла кнопка «Разобрать подробно» открывает его в режиме «Один ролик».
+- «Разборка медиафайлов (ИИ)»: всё разобранное запоминается по каждому файлу (расшифровка, чистка, перевод, разделы, протокол, обзор) — повторно открыть файл можно без новой работы; кнопка «Очистить» удаляет сохранённое по файлу. Вверху закладки: «Каталог материала» (первый, открывается по умолчанию), по закладке на каждый разобранный файл (исчезает при очистке) и «Один ролик» для нового.
+- «Разборка медиафайлов (ИИ)», режим «Один ролик»: «Визуальный анализ» — помощник смотрит ролик по сценам и находит смены плана, людей, объекты, надписи в кадре, действия, места и ключевые кадры; у каждого результата есть тайм-код, по клику видео переходит к этому моменту.
+- «Каталог материала» в «Монтаже»: те же возможности, что в «Разборке медиафайлов (ИИ)» — кнопка «Разобрать подробно» у каждой строки, закладки сверху по разобранным файлам, расшифровка, разделы, протокол, перевод и визуальный анализ. Разобранное хранится отдельно от «Пуска» и у каждого проекта своё: в новом проекте закладки и разбор пусты. В визуальном анализе клик по сцене или кадру воспроизводит, правая кнопка кладёт сцену или файл на стол. Так же правой кнопкой можно положить на стол фрагмент по реплике расшифровки, по разделу и по главе. «Разобрать новое» работает так же, как «Разобрать библиотеку» (каталог и закладки «кто и где»), но только по новым файлам и без отчёта. Раздел «Закладки» файла: те же закладки, что в меню закладок; клик проигрывает, правая кнопка кладёт фрагмент на стол. «Главы и описание» и «Пересказ» берут готовый разбор файла из каталога проекта, если он есть, и не расшифровывают речь заново. Все функции помощника, которым нужна расшифровка речи (субтитры, поиск по смыслу, команды и другие), берут готовую расшифровку из каталога проекта, если речь файла там уже распознана на том же языке.
+- «Очистка мусора»: разбор файлов из каталога «Монтажа» — остатки старой версии без проекта (отмечены) и папки разбора по проектам (не отмечены).
+- «Видео монтаж», «Проект → Очистить»: пункт «Разбор файлов проекта» стирает сохранённый разбор файлов этого проекта.
 
 **Изменено**
 
 **Исправлено**
 
-### Version 26.1
+### Version 27.0
 
 **Added**
+
+- “Media file breakdown (AI)”, “Single clip” mode: the transcript as a feature of its own. “Transcript only” gives text with timecodes without the AI assistant; after a normal breakdown the text stays available too. “Transcript”, “Sections” and “Minutes” tabs: a player where clicking a line plays from that spot, search with highlighting, text cleaning (filler words, repeats, punctuation, paragraphs), translation into another language (next to the original or instead of it), sections with a table of contents and annotations, minutes with decisions, tasks, open questions and terms. Saving as TXT, Markdown, Word, PDF, RTF, HTML, SRT and VTT (including the translation and both languages) and JSON; timecodes in the text can be turned off.
+- “Footage catalog”: each file has a “Analyze in detail” button that opens it in “Single clip” mode.
+- “Media file breakdown (AI)”: everything analyzed is remembered per file (transcript, cleaning, translation, sections, minutes, overview) — reopening a file needs no new work; the “Clear” button deletes what is saved for the file. Tabs on top: “Footage catalog” (first, opened by default), a tab for each analyzed file (it disappears when cleared) and “Single clip” for a new one.
+- “Media file breakdown (AI)”, “Single clip” mode: “Visual analysis” — the assistant watches the clip scene by scene and finds shot changes, people, objects, on-screen text, actions, places and key frames; every result has a timecode and a click jumps the video to that moment.
+- “Footage catalog” in the Editor: the same features as “Media file breakdown (AI)” — an “Analyze in detail” button on each row, tabs on top for analyzed files, transcript, sections, minutes, translation and visual analysis. What is analyzed is kept apart from Start and separately for each project: a new project starts with no tabs and no analysis. In visual analysis a click on a scene or frame plays it, right-click puts the scene or the file on the timeline. The same right-click puts a transcript line, a section or a chapter on the timeline as a segment. “Analyze new” works like “Analyze library” (catalog and “who and where” bookmarks) but only for new files and without the report. A “Bookmarks” section for the file: the same bookmarks as the bookmarks menu; a click plays, right-click puts the segment on the timeline. “Chapters and description” and “Summary” use the file’s ready analysis from the project’s catalog when there is one, without transcribing the speech again. All assistant functions that need a transcript (subtitles, search by meaning, commands and others) use the ready transcript from the project’s catalog when the file’s speech has already been recognized in the same language.
+- “Junk cleaner”: file analysis from the Editor's catalog — leftovers of the old version without a project (checked) and per-project analysis folders (unchecked).
+- “Video Editor”, “Project → Clear”: the “File analysis of the project” item deletes the saved analysis of this project’s files.
 
 **Changed**
 

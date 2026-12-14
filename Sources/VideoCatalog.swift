@@ -53,6 +53,9 @@ final class VCModel: ObservableObject {
     private var lastReason = ""
     /// Файлы, ждущие разбора: разбор начинается только кнопкой «Начать», после выбора языка результата
     @Published var pending: [URL] = []
+    /// Файлы текущего разбора (пока идёт работа) и пояснение, что именно добавили: папка, состав, сколько нового
+    @Published var queue: [URL] = []
+    @Published var addedNote = ""
     /// Порядок списка: 0 — по имени, 1 — по типу файла (видео, фото, звук), 2 — по длительности
     @Published var sortMode: Int = UserDefaults.standard.integer(forKey: "vc.sort") { didSet { UserDefaults.standard.set(sortMode, forKey: "vc.sort") } }
     /// Язык речи в звуковых файлах (для расшифровки)
@@ -155,6 +158,23 @@ final class VCModel: ObservableObject {
         if todo.contains(where: { !Self.audioExt.contains($0.pathExtension.lowercased()) }) && !AICfg.canSee { error = AICfg.cannotSeeHint; return }
         var seen = Set(pending.map { $0.path })
         pending += todo.filter { seen.insert($0.path).inserted }
+        // что именно бросили: папка или файлы, из чего состоит и сколько из этого новое
+        var nv = 0, ni = 0, na = 0
+        for f in files {
+            let e = f.pathExtension.lowercased()
+            if Self.audioExt.contains(e) { na += 1 } else if Self.imageExt.contains(e) { ni += 1 } else { nv += 1 }
+        }
+        var kinds: [String] = []
+        if nv > 0 { kinds.append(String(format: T("видео %d"), nv)) }
+        if ni > 0 { kinds.append(String(format: T("фото %d"), ni)) }
+        if na > 0 { kinds.append(String(format: T("звук %d"), na)) }
+        var src = String(format: T("Выбрано: %d"), urls.count)
+        if urls.count == 1 {
+            var d: ObjCBool = false
+            if fm.fileExists(atPath: urls[0].path, isDirectory: &d), d.boolValue { src = Tf("Папка «%@»", urls[0].lastPathComponent) } else { src = urls[0].lastPathComponent }
+        }
+        addedNote = src + ": " + String(format: T("найдено файлов: %d"), files.count) + " (" + kinds.joined(separator: ", ") + ")"
+            + (todo.count < files.count ? ". " + String(format: T("Новых: %d, остальные уже в каталоге"), todo.count) : "")
     }
 
     /// Начать разбор очереди
@@ -163,6 +183,8 @@ final class VCModel: ObservableObject {
         error = nil
         let todo = pending
         pending = []
+        queue = todo
+        addedNote = ""
         cancelled = false
         busy = true
         failed = []
@@ -217,6 +239,7 @@ final class VCModel: ObservableObject {
     private func finish() {
         busy = false
         current = ""
+        queue = []
         save()
     }
 
@@ -450,6 +473,10 @@ struct VCPanel: View {
     @ObservedObject var m: VCModel
     /// Каталог внутри «Монтажа»: только файлы библиотеки проекта; их можно тянуть на стол и класть двойным щелчком
     var montage: MontageModel? = nil
+    /// Модель подробного разбора, в которую открываются файлы (у «Монтажа» своя)
+    var review: VRModel = .shared
+    /// Меняется вместе с библиотекой проекта, чтобы список обновлялся
+    var libraryRev = 0
 
     private func chip(_ s: String, _ color: Color = .secondary) -> some View {
         Text(s).font(.caption).padding(.horizontal, 6).padding(.vertical, 2)
@@ -493,6 +520,45 @@ struct VCPanel: View {
         } else { row(e) }
     }
 
+    /// Файлы, которые ждут разбора (до «Начать») или стоят в очереди (пока идёт работа): имя, тип, папка, состояние
+    @ViewBuilder private var queueRows: some View {
+        if m.busy || !m.pending.isEmpty {
+            let have = Set(m.entries.map { $0.path })
+            let list: [URL] = m.busy ? m.queue.filter { !have.contains($0.path) || $0.lastPathComponent == m.current } : m.pending
+            ForEach(Array(list.prefix(100).enumerated()), id: \.offset) { _, u in queueRow(u) }
+            if list.count > 100 {
+                Text(String(format: T("…и ещё %d"), list.count - 100)).font(.caption).foregroundColor(.secondary)
+            }
+        }
+    }
+
+    private func queueRow(_ u: URL) -> some View {
+        let ext = u.pathExtension.lowercased()
+        let symbol = VCModel.audioExt.contains(ext) ? "waveform" : (VCModel.imageExt.contains(ext) ? "photo" : "film")
+        let isCur = m.busy && u.lastPathComponent == m.current
+        let isBad = m.busy && m.failed.contains(u.lastPathComponent)
+        return HStack(spacing: 8) {
+            if isCur { ProgressView().scaleEffect(0.5).frame(width: 18, height: 18) }
+            else { Image(systemName: isBad ? "xmark.circle.fill" : (m.busy ? "clock" : symbol)).foregroundColor(isBad ? .red : .secondary).frame(width: 18) }
+            Text(u.lastPathComponent).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
+            Text(u.deletingLastPathComponent().lastPathComponent).font(.caption).foregroundColor(.secondary).lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 6).fill(isCur ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.07)))
+    }
+
+    /// Подробный разбор одного файла есть у видео и звука в обычном каталоге (не внутри «Монтажа»)
+    private func canOpenDetailed(_ e: VCEntry) -> Bool { e.kindRank != 1 }
+    /// Внутри «Монтажа» двойной щелчок по строке кладёт файл на стол, поэтому там подробный разбор открывает только кнопка справа
+    private func clickOpens(_ e: VCEntry) -> Bool { montage == nil && canOpenDetailed(e) }
+
+    private func openDetailed(_ e: VCEntry) {
+        guard canOpenDetailed(e) else { return }
+        review.openDetailed(URL(fileURLWithPath: e.path))
+    }
+
     private func row(_ e: VCEntry) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Group {
@@ -503,9 +569,15 @@ struct VCPanel: View {
                 }
             }
             .frame(width: 112, height: 63).clipped().cornerRadius(5)
+            .contentShape(Rectangle())
+            .onTapGesture { if clickOpens(e) { openDetailed(e) } }
+            .help(clickOpens(e) ? T("Разобрать подробно: расшифровка, разделы, протокол, перевод") : "")
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(e.name).font(.system(size: 13, weight: .semibold)).foregroundColor(MReportStyle.color(e.kindRank)).lineLimit(1)
+                        .contentShape(Rectangle())
+                        .onTapGesture { if clickOpens(e) { openDetailed(e) } }
+                        .help(clickOpens(e) ? T("Разобрать подробно: расшифровка, разделы, протокол, перевод") : "")
                     if e.duration > 0 { Text(vrClock(e.duration)).font(.caption).foregroundColor(.secondary).monospacedDigit() }
                     if !e.resolution.isEmpty { Text(e.resolution).font(.caption).foregroundColor(.secondary) }
                 }
@@ -520,8 +592,15 @@ struct VCPanel: View {
                 if !e.tags.isEmpty { Text(e.tags.map { "#" + $0 }.joined(separator: " ")).font(.caption).foregroundColor(.secondary).lineLimit(2) }
             }
             Spacer(minLength: 0)
-            Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: e.path)]) } label: { Image(systemName: "magnifyingglass") }
-                .buttonStyle(.plain).help(T("Показать в Finder"))
+            VStack(spacing: 8) {
+                Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: e.path)]) } label: { Image(systemName: "magnifyingglass") }
+                    .buttonStyle(.plain).help(T("Показать в Finder"))
+                if canOpenDetailed(e) {
+                    Button { openDetailed(e) } label: { Image(systemName: "text.badge.checkmark").font(.system(size: montage != nil ? 24 : 17)).frame(width: 30, height: 30).contentShape(Rectangle()) }
+                        .buttonStyle(.plain).foregroundColor(.accentColor)
+                        .help(T("Разобрать подробно: расшифровка, разделы, протокол, перевод, визуальный анализ"))
+                }
+            }
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -573,12 +652,26 @@ struct VCPanel: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity).mZone()
             } else {
-                if !m.pending.isEmpty && !m.busy {
-                    Text(String(format: T("Выбрано файлов: %d. Выберите язык результата и нажмите «Начать»."), m.pending.count))
-                        .font(.callout).foregroundColor(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                if m.busy {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ProgressView(value: Double(m.doneCount), total: Double(max(1, m.totalCount)))
+                        Text(String(format: T("Разобрано %d из %d"), m.doneCount, m.totalCount) + (m.current.isEmpty ? "" : " · " + m.current))
+                            .font(.caption).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
+                    }
+                    .padding(10).frame(maxWidth: .infinity, alignment: .leading).mZone()
+                } else if !m.pending.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        if !m.addedNote.isEmpty { Text(m.addedNote).font(.system(size: 13, weight: .semibold)) }
+                        Text(String(format: T("К разбору: %d. Выберите язык результата и нажмите «Начать»."), m.pending.count))
+                            .font(.callout).foregroundColor(.secondary)
+                    }
+                    .padding(10).frame(maxWidth: .infinity, alignment: .leading).mZone()
                 }
                 ScrollView {
-                    LazyVStack(spacing: 8) { ForEach(shownEntries) { rowView($0) } }.padding(2)
+                    LazyVStack(spacing: 8) {
+                        queueRows
+                        ForEach(shownEntries) { rowView($0) }
+                    }.padding(2)
                 }
             }
             MButtonPanel(status: m.busy ? String(format: T("Разбираю %d из %d"), min(m.doneCount + 1, m.totalCount), m.totalCount) + " · " + m.current
@@ -586,7 +679,7 @@ struct VCPanel: View {
                          busy: m.busy) {
                 if montage == nil { mPanelButton(T("Добавить папку или файлы…")) { m.pick() }.disabled(m.busy) }
                 if m.busy { mPanelButton(T("Остановить")) { m.stop() } }
-                else if montage != nil { mPanelButton(String(format: T("Разобрать новое: %d"), m.todoCount(libraryURLs))) { m.startLibrary(libraryURLs) }
+                else if montage != nil { mPanelButton(String(format: T("Разобрать новое: %d"), m.todoCount(libraryURLs))) { montage?.aiAnalyseLibrary(onlyNew: true) }
                     .disabled(m.todoCount(libraryURLs) == 0) }
                 else if !m.pending.isEmpty { mPanelButton(T("Начать")) { m.start() } }
                 mPanelButton(T("Экспорт в CSV…")) { m.exportCSV() }.disabled(m.entries.isEmpty)

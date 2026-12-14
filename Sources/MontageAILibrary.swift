@@ -3,7 +3,8 @@ import Cocoa
 /// «Разобрать библиотеку»: шаг 1 — каталог материала (фото, видео, звук, которых там нет); шаг 2 — закладки «кто и где» у видео без них;
 /// шаг 3 — отчёт о сделанном (каталог по файлам и закладки с текстами). Ход виден («файл N из M, осталось…»), «Отмена» в любой момент; разобранное пропускается.
 extension MontageModel {
-    func aiAnalyseLibrary() {
+    /// onlyNew: «Разобрать новое» в каталоге — те же шаги (каталог, закладки «кто и где», отчёт), но только по файлам, которых в каталоге ещё нет
+    func aiAnalyseLibrary(onlyNew: Bool = false) {
         guard busyText == nil else { return }
         if bgBusy(title: T("Разбор библиотеки")) { message = T("Разбор библиотеки уже идёт — ход слева внизу"); return }
         if AIAssistant.needSetup() { return }
@@ -11,11 +12,17 @@ extension MontageModel {
         let vc = VCModel.shared
         guard !vc.busy else { message = T("Каталог материала сейчас разбирает файлы: дождитесь конца"); return }
         let fm = FileManager.default
-        let files = project.media.filter { !$0.path.isEmpty && fm.fileExists(atPath: $0.path) }.map { URL(fileURLWithPath: $0.path) }
+        var files = project.media.filter { !$0.path.isEmpty && fm.fileExists(atPath: $0.path) }.map { URL(fileURLWithPath: $0.path) }
+        if onlyNew {
+            files = files.filter { vc.todoCount([$0]) > 0 }
+            guard !files.isEmpty else { message = T("Новых файлов нет: всё уже разобрано"); return }
+        }
         guard !files.isEmpty || !project.clips.isEmpty else { message = T("В библиотеке нет файлов"); return }
+        let newPaths = Set(files.map { $0.path })
         let vids = project.media.filter { m in
             !m.path.isEmpty && m.hasVideo && !m.isImage && fm.fileExists(atPath: m.path)
                 && !VCModel.audioExt.contains((m.path as NSString).pathExtension.lowercased())
+                && (!onlyNew || newPaths.contains(m.path))
         }
         let catTodo = vc.todoCount(files)
         let hadMarks = vids.filter { !($0.marks ?? []).isEmpty }.count
@@ -40,6 +47,7 @@ extension MontageModel {
         // шаг «Сводка»
         func summary() {
             end()
+            if onlyNew { syncCatalog(); return }      // «Разобрать новое»: отчёт не нужен, результат виден в каталоге и в закладках файлов
             if catTodo == 0 { notes.insert(T("Каталог материала уже был разобран."), at: 0) }
             if marksTodo.isEmpty && !vids.isEmpty { notes.append(String(format: T("Закладки «кто и где» уже есть у видео: %d."), hadMarks)) }
             aiLibrarySummary(note: notes.isEmpty ? nil : notes.joined(separator: "\n"), steps: total)

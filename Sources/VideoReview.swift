@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import Combine
 import UniformTypeIdentifiers
+import AVFoundation
 
 // MARK: - Разборка медиафайлов (ИИ)
 // Отдельный инструмент «Пуска»: закинули ролик — получили заголовок, описание, теги, главы с тайм-кодами и пересказ.
@@ -45,6 +46,15 @@ func vrClock(_ t: Double) -> String {
 
 final class VRModel: ObservableObject {
     static let shared = VRModel()
+    /// Разбор внутри каталога «Монтажа»: своё хранилище и свои закладки
+    static let montage = VRModel(scope: "")
+    /// Папка хранилища; у «Монтажа» своя на каждый проект, пустая — проект ещё ничего не сохранял
+    var scope: String
+    weak var montageModel: MontageModel?
+    init(scope: String = "VideoReview") {
+        self.scope = scope
+        openTabs = VRStore.list(scope).sorted { $0.savedAt < $1.savedAt }.map { $0.path }
+    }
 
     static let langs: [(name: String, locale: String)] = [
         ("Русский", "ru-RU"), ("English", "en-US"), ("Deutsch", "de-DE"), ("Français", "fr-FR"),
@@ -52,8 +62,8 @@ final class VRModel: ObservableObject {
         ("Türkçe", "tr-TR"), ("中文", "zh-CN"), ("日本語", "ja-JP"), ("한국어", "ko-KR")
     ]
 
-    /// 0 — один ролик, 1 — каталог папки
-    @Published var mode = 0
+    /// 0 — один ролик, 1 — каталог папки (открывается первым)
+    @Published var mode = 1
     @Published var url: URL?
     @Published var busy = false
     @Published var status = ""
@@ -68,6 +78,133 @@ final class VRModel: ObservableObject {
     @Published var output: String = ""
     private var cancelled = false
 
+    // расшифровка и работа с текстом (см. VideoReviewText.swift)
+    /// 0 — обзор, 1 — расшифровка, 2 — разделы, 3 — протокол
+    @Published var tab = 0
+    @Published var cues: [MSubs.Cue] = []
+    var words: [MSubs.Word] = []
+    @Published var paras: [VRPara] = []
+    @Published var showClean = false
+    @Published var translated: [MSubs.Cue] = []
+    @Published var trLang = ""
+    @Published var trTarget = ""
+    /// 0 — оригинал, 1 — перевод, 2 — оба
+    @Published var trMode = 0
+    @Published var sections: [VRSection] = []
+    @Published var minutes: VRMinutes?
+    @Published var aiBusy: String?
+    @Published var aiProgress: Double?
+    @Published var aiError: String?
+    @Published var query = ""
+    @Published var withTimes = true
+    @Published var activeAt = -1.0
+    @Published var hasVideo = false
+    @Published var visual: VRVisual?
+    /// Раздел внутри «Визуального анализа» (0 — сцены … 6 — ключевые кадры) и подробность (0 быстро, 1 обычно, 2 подробно)
+    @Published var visTab = 0
+    @Published var visDetail = 1
+    /// Закладки разобранных файлов (пути): появляются после разбора, пропадают при очистке
+    @Published var openTabs: [String] = []
+    let player = AVPlayer()
+    var timeObs: Any?
+    var aiToken = 0
+
+    /// Новый файл или новый запуск: всё, что было получено из текста, сбрасывается
+    func resetText() {
+        aiCancel()
+        player.pause()
+        cues = []; words = []; paras = []; showClean = false
+        translated = []; trLang = ""; trMode = 0
+        sections = []; minutes = nil; visual = nil; visTab = 0
+        aiError = nil; query = ""; activeAt = -1; tab = 0
+    }
+
+    /// Перейти к закладке разобранного файла
+    func showFile(_ path: String) {
+        mode = 0
+        guard !busy, url?.path != path else { return }
+        guard FileManager.default.fileExists(atPath: path) else { error = T("Файл не найден: ") + path; return }
+        load(URL(fileURLWithPath: path))
+    }
+
+    /// Закладка «Один ролик»: новый файл (сохранённое по прежнему файлу остаётся в его закладке)
+    func newClip() {
+        mode = 0
+        guard !busy, let u = url, openTabs.contains(u.path) else { return }
+        url = nil
+        result = nil
+        error = nil
+        resetText()
+        player.replaceCurrentItem(with: nil)
+        hasVideo = false
+    }
+
+    /// Убрать файл и всё полученное по нему
+    func clear() {
+        guard !busy else { return }
+        if let u = url, VRStore.exists(u.path, scope) {
+            let al = NSAlert()
+            al.messageText = T("Очистить результаты по этому файлу?")
+            al.informativeText = T("Расшифровка, чистка, перевод, разделы, протокол и обзор, сохранённые для этого файла, будут удалены. Сам файл не затрагивается.")
+            al.addButton(withTitle: T("Очистить"))
+            al.addButton(withTitle: T("Отмена"))
+            guard al.runModal() == .alertFirstButtonReturn else { return }
+            VRStore.remove(u.path, scope)
+        }
+        if let u = url { openTabs.removeAll { $0 == u.path } }
+        url = nil
+        result = nil
+        error = nil
+        resetText()
+        player.replaceCurrentItem(with: nil)
+        hasVideo = false
+    }
+
+    /// Из каталога: открыть файл в режиме «Один ролик» для подробного разбора
+    func openDetailed(_ u: URL) {
+        guard !busy else { return }
+        mode = 0
+        load(u)
+    }
+
+    /// Только расшифровка: помощник ИИ не нужен, текст появляется сразу после распознавания речи
+    func startTextOnly() {
+        guard !busy, let u = url else { return }
+        error = nil
+        result = nil
+        resetText()
+        preparePlayer(u)
+        guard let t = ToolsManager.shared.tools else {
+            ToolsManager.shared.prepare()
+            error = T("Подождите: загружаются нужные программы (ffmpeg). Затем повторите.")
+            return
+        }
+        AICfg.speechLocale = speech
+        cancelled = false
+        busy = true
+        progress = 0
+        status = T("Распознаю речь…")
+        recognize(t, u, locale: speech, outLang: "", name: speechName, analyzeAfter: false)
+    }
+
+    /// Описание, главы и пересказ по уже готовой расшифровке
+    func makeOverview() {
+        guard !busy, !words.isEmpty else { return }
+        if AIAssistant.needSetup() { return }
+        cancelled = false
+        busy = true
+        progress = nil
+        error = nil
+        status = T("Проверяю связь с помощником…")
+        let name = speechName, out = output
+        AIClient.check { [weak self] okAI, msg in
+            guard let self = self else { return }
+            guard okAI else { self.fail(T("Нет связи с помощником ИИ:") + " " + msg + "\n" + T("Проверьте интернет, ключ и настройки помощника.")); return }
+            if self.cancelled { self.finish(); return }
+            self.analyze(self.words, speechName: name, outLang: out, frames: [], times: [])
+        }
+    }
+
     func setSpeech(_ v: String) { speech = v }
 
     var speechName: String { Self.langs.first { $0.locale == speech }?.name ?? "" }
@@ -81,9 +218,13 @@ final class VRModel: ObservableObject {
         if p.runModal() == .OK, let u = p.url { load(u) }
     }
 
-    func stop() { cancelled = true; status = T("Останавливаю…") }
+    func stop() { cancelled = true; aiCancel(); status = T("Останавливаю…") }
 
-    func again() { if let u = url, !busy { start(u) } }
+    func again() {
+        guard let u = url, !busy else { return }
+        // речь уже распознана (например, только расшифровка): повторно её не распознаём
+        if result == nil, !words.isEmpty { makeOverview() } else { start(u) }
+    }
 
     /// Только выбирает файл: разбор запускается кнопкой «Начать», чтобы можно было выставить языки
     func load(_ u: URL) {
@@ -92,6 +233,9 @@ final class VRModel: ObservableObject {
         url = u
         error = nil
         result = nil
+        resetText()
+        preparePlayer(u)
+        restoreSaved(u)        // файл уже разбирался и не менялся: всё сохранённое на месте
     }
 
     func start(_ u: URL) {
@@ -99,6 +243,8 @@ final class VRModel: ObservableObject {
         url = u
         error = nil
         result = nil
+        resetText()
+        preparePlayer(u)
         if AIAssistant.needSetup() { return }
         guard let t = ToolsManager.shared.tools else {
             ToolsManager.shared.prepare()
@@ -120,11 +266,11 @@ final class VRModel: ObservableObject {
             if self.cancelled { self.finish(); return }
             self.progress = 0
             self.status = T("Распознаю речь…")
-            self.recognize(t, u, locale: locale, outLang: outLang, name: name)
+            self.recognize(t, u, locale: locale, outLang: outLang, name: name, analyzeAfter: true)
         }
     }
 
-    private func recognize(_ t: FFTools, _ u: URL, locale: String, outLang: String, name: String) {
+    private func recognize(_ t: FFTools, _ u: URL, locale: String, outLang: String, name: String, analyzeAfter: Bool = true) {
         MSpeech.requestAuth { [weak self] ok in
             guard let self = self else { return }
             guard ok else {
@@ -144,7 +290,7 @@ final class VRModel: ObservableObject {
                 // помощник, который видит картинки, получает ещё и кадры; тогда годится и ролик без речи
                 var frames: [Data] = []
                 var times: [Double] = []
-                if AICfg.canSee, !self.cancelled, t.ffprobe.path.count > 0, !(r.words.isEmpty && !self.hasPicture(u, t)) {
+                if analyzeAfter, AICfg.canSee, !self.cancelled, t.ffprobe.path.count > 0, !(r.words.isEmpty && !self.hasPicture(u, t)) {
                     DispatchQueue.main.async { self.status = T("Смотрю кадры…"); self.progress = nil }
                     times = AIFrames.evenTimes(from: 0, to: dur, count: min(8, max(3, Int(dur / 30))))
                     frames = AIFrames.extract(path: u.path, times: times)
@@ -152,6 +298,10 @@ final class VRModel: ObservableObject {
                 DispatchQueue.main.async {
                     if self.cancelled { self.finish(); return }
                     if r.words.isEmpty && frames.isEmpty { self.fail(r.words.isEmpty ? String(format: T("Речь не распознана. Сейчас выбран язык речи: %@. Если в ролике другой язык, выберите его в списке «Язык речи в видео» и нажмите «Начать»."), name) : (r.error ?? T("В файле не найдена речь"))); return }
+                    self.words = r.words
+                    self.cues = MSubs.group(r.words)
+                    self.persist()
+                    if !analyzeAfter { self.finish(); self.tab = 1; return }
                     self.analyze(r.words, speechName: name, outLang: outLang, frames: frames, times: times)
                 }
             }
@@ -234,6 +384,7 @@ final class VRModel: ObservableObject {
                 }
                 if res.title.isEmpty && res.summary.isEmpty && res.chapters.isEmpty { self.fail(T("Помощник не вернул текст")); return }
                 self.result = res
+                self.persist()
                 self.finish()
             }
         }
@@ -256,6 +407,10 @@ final class VRModel: ObservableObject {
 
 struct VRPanel: View {
     @ObservedObject var m: VRModel
+    /// Внутри каталога «Монтажа»: вкладка каталога показывает файлы библиотеки проекта
+    var montage: MontageModel? = nil
+    /// Меняется, когда меняется библиотека проекта: подписывает каталог на её обновления
+    var libraryRev = 0
     @State private var dropTargeted = false
 
     private func card<V: View>(_ title: String, _ symbol: String, copy: String?, @ViewBuilder _ content: () -> V) -> some View {
@@ -299,6 +454,8 @@ struct VRPanel: View {
                                             Text(ch.title).font(.system(size: 13)).textSelection(.enabled)
                                             Spacer()
                                         }
+                                        .contentShape(Rectangle())
+                                        .vrStage(m, montage, from: ch.at, to: m.segEnd(ch.at, r.chapters.map { $0.at }), onlyMontage: true)
                                     }
                                 }
                             }
@@ -344,12 +501,35 @@ struct VRPanel: View {
                     Image(systemName: "text.badge.checkmark").font(.system(size: 34)).foregroundColor(.secondary)
                     Text(T("Перетащите сюда видео или аудио с речью — или нажмите «Выбрать файл…»")).foregroundColor(.secondary)
                     Text(T("Получите заголовок, описание, теги, главы с тайм-кодами и пересказ.")).font(.caption).foregroundColor(.secondary)
+                    Text(T("Или только расшифровку: текст с тайм-кодами, чистка, разделы с оглавлением, протокол, перевод; сохранение в TXT, Word, PDF, SRT и другие форматы.")).font(.caption).foregroundColor(.secondary)
                     Text(AICfg.canSee ? T("Помощник смотрит и кадры ролика, поэтому годится и видео без речи.")
                                       : T("Анализ только по речи. Чтобы помощник смотрел и кадры, подключите модель, которая читает картинки (настройки помощника)."))
                         .font(.caption).foregroundColor(.secondary)
                     Spacer()
                 }
                 .frame(maxWidth: .infinity).mZone()
+            }
+        }
+    }
+
+    /// Пока идёт работа или речь ещё не распознана — обычная область; после распознавания появляются вкладки
+    var resultArea: some View {
+        Group {
+            if m.busy || m.url == nil {
+                content
+            } else {
+                VStack(spacing: 8) {
+                    VRTextHeader(m: m, marks: montage != nil)
+                    switch m.tab {
+                    case 4: VRVisualView(m: m, montage: montage)
+                    case 5: if let mt = montage { VRMarksView(m: m, mt: mt) }
+                    case 1: if m.cues.isEmpty { VRNeedSpeech(m: m) } else { VRTranscriptView(m: m, montage: montage) }
+                    case 2: if m.cues.isEmpty { VRNeedSpeech(m: m) } else { VRSectionsView(m: m, montage: montage) }
+                    case 3: if m.cues.isEmpty { VRNeedSpeech(m: m) } else { VRMinutesView(m: m) }
+                    default:
+                        if m.result != nil || m.cues.isEmpty { content } else { VROverviewEmpty(m: m) }
+                    }
+                }
             }
         }
     }
@@ -377,32 +557,42 @@ struct VRPanel: View {
                 mPanelButton(T("Остановить")) { m.stop() }
             } else {
                 mPanelButton(m.result == nil ? T("Начать") : T("Заново")) { m.again() }.disabled(m.url == nil)
+                mPanelButton(T("Только расшифровка")) { m.startTextOnly() }.disabled(m.url == nil)
             }
-            mPanelButton(T("Копировать всё")) { if let r = m.result { m.copy(r.fullText) } }.disabled(m.result == nil)
-            mPanelButton(T("Сохранить в файл…")) { m.save() }.disabled(m.result == nil)
+            mPanelButton(T("Сохранить и копировать…")) { m.saveMenu() }.disabled(!m.hasContent)
+            mPanelButton(T("Очистить")) { m.clear() }.disabled(m.busy || m.url == nil)
         }
+    }
+
+    /// Закладки сверху: каталог, затем разобранные файлы (по одной на файл) и «Один ролик» для нового
+    private var tabs: [VRTab] {
+        var l = [VRTab(id: "catalog", title: T("Каталог материала"), symbol: "square.grid.3x3.square", selected: m.mode == 1, action: { m.mode = 1 })]
+        for p in m.openTabs {
+            l.append(VRTab(id: p, title: (p as NSString).lastPathComponent, symbol: "doc.text",
+                           selected: m.mode == 0 && m.url?.path == p, action: { m.showFile(p) }))
+        }
+        let onSaved = m.url.map { m.openTabs.contains($0.path) } ?? false
+        l.append(VRTab(id: "new", title: T("Один ролик"), symbol: "text.badge.checkmark", selected: m.mode == 0 && !onSaved, action: { m.newClip() }))
+        return l
     }
 
     var body: some View {
         VStack(spacing: 10) {
-            Picker("", selection: $m.mode) {
-                Text(T("Один ролик")).tag(0)
-                Text(T("Каталог материала")).tag(1)
-            }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            VRTabBar(tabs: tabs)
             if m.mode == 0 {
                 langRow
-                content
+                resultArea
                 panel
             } else {
-                VCPanel(m: VCModel.shared)
+                VCPanel(m: VCModel.shared, montage: montage, review: m, libraryRev: libraryRev)
             }
         }
         .padding(10)
-        .frame(minWidth: 760, minHeight: 520)
+        .frame(minWidth: montage != nil ? 560 : 760, minHeight: montage != nil ? 460 : 520)
         .background(MTheme.window)
         .onDrop(of: [UTType.fileURL], isTargeted: $dropTargeted) { providers in
             if m.mode == 1 {
+                if montage != nil { return false }
                 var urls: [URL] = []
                 let g = DispatchGroup()
                 for p in providers { g.enter(); loadDroppedFile(p) { u in DispatchQueue.main.async { urls.append(u); g.leave() } } }
@@ -427,15 +617,15 @@ final class VRWindowController: NSObject, NSWindowDelegate {
     static let shared = VRWindowController()
     private var window: NSWindow?
 
-    func show(store: Store, urls: [URL] = []) {
+    func show(store: Store? = nil, urls: [URL] = []) {
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 640),
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 720),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
                              backing: .buffered, defer: false)
             w.title = T("Разборка медиафайлов (ИИ)")
             w.isReleasedWhenClosed = false
             w.minSize = NSSize(width: 760, height: 520)
-            w.contentView = NSHostingView(rootView: VRWindowRoot(store: store).mToolStyle())
+            w.contentView = NSHostingView(rootView: LangRefresh { VRPanel(m: VRModel.shared) }.mToolStyle())
             w.delegate = self
             if !w.setFrameUsingName("VideoReviewWindow") { w.center() }
             w.setFrameAutosaveName("VideoReviewWindow")
@@ -446,13 +636,14 @@ final class VRWindowController: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
         if ToolsManager.shared.tools == nil { ToolsManager.shared.prepare() }
-        if let u = urls.first { VRModel.shared.load(u) }
+        if let u = urls.first { VRModel.shared.mode = 0; VRModel.shared.load(u) }
     }
 
     @objc private func languageChanged() { window?.title = T("Разборка медиафайлов (ИИ)") }
 
     func windowWillClose(_ notification: Notification) {
         VRModel.shared.stop()
+        VRModel.shared.player.pause()
         NotificationCenter.default.removeObserver(self, name: .languageChanged, object: nil)
         let w = window
         window = nil

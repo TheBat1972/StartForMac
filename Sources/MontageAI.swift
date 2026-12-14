@@ -94,6 +94,12 @@ extension MontageModel {
             ws.map { MSubs.Word(text: $0.text, start: start + ($0.start - inPoint) / speed, end: start + ($0.end - inPoint) / speed) }
         }
         if let w = Self.aiTranscripts[key] { done(toStol(w)); return }
+        // речь этого файла уже распознана в «Каталоге материала» проекта на том же языке: берём готовые слова нужной части файла
+        if let id = project.reviewID, let r = VRStore.load(c.path, "VideoReviewMontage/" + id), r.speech == lang, !r.words.isEmpty,
+           abs(r.mtime - vrMTime(URL(fileURLWithPath: c.path))) < 1 {
+            let ws = r.words.filter { $0.e > c.inPoint && $0.s < c.outPoint }.map { MSubs.Word(text: $0.t, start: $0.s, end: $0.e) }
+            if !ws.isEmpty { Self.aiTranscripts[key] = ws; done(toStol(ws)); return }
+        }
         MSpeech.requestAuth { [weak self] ok in
             guard let self = self else { return }
             guard ok else {

@@ -922,11 +922,21 @@ struct MontageProjectBar: View {
                         .help(T("Почему просмотр идёт старым путём и какие куски собирались"))
                 }
                 Menu(T("Очистить")) {
-                    Button(T("Готовый просмотр")) { m.clearPreviewCache(); m.schedulePrep(delay: 1) }
+                    Button(T("Готовый просмотр")) {
+                        mConfirmClear(T("Удалить готовый просмотр?"), T("Собранные куски просмотра будут удалены. Проекты не затрагиваются, нужное соберётся заново, но пока это идёт, просмотр может быть медленнее.")) { m.clearPreviewCache(); m.schedulePrep(delay: 1) }
+                    }
                         .help(T("Собранные куски просмотра и подготовленные в фоне разворот, стабилизация, звук и эффекты. Нужное соберётся заново"))
-                    Button(T("Лёгкие копии")) { MProxy.clear() }
-                    Button(T("Файлы масок")) { MAutoMaskMaker.clear() }
+                    Button(T("Лёгкие копии")) {
+                        mConfirmClear(T("Удалить лёгкие копии?"), T("Будут удалены лёгкие копии тяжёлых роликов для ВСЕХ проектов, не только для открытого. Они делаются заново в фоне, а пока их нет, просмотр тяжёлых роликов идёт медленнее. Вывод в файл всегда берёт исходники.")) { MProxy.clear() }
+                    }
+                    Button(T("Файлы масок")) {
+                        mConfirmClear(T("Удалить файлы масок?"), T("Будут удалены готовые маски по человеку и предмету во ВСЕХ проектах, не только в открытом. Клипы с масками в любых проектах снова станут обычными, и маску придётся делать заново: это занимает время.")) { MAutoMaskMaker.clear() }
+                    }
                         .help(T("Удаляет готовые файлы масок по человеку и предмету. Клипы с масками снова станут обычными, маску можно сделать заново."))
+                    Button(T("Разбор файлов проекта")) {
+                        mConfirmClear(T("Удалить разбор файлов проекта?"), T("Будут удалены расшифровки, разделы, протоколы и визуальный анализ файлов только этого проекта. Другие проекты не затрагиваются. Файлы можно разобрать заново, но это займёт время.")) { VRModel.montage.clearProjectReview() }
+                    }
+                        .help(T("Удаляет расшифровки, разделы, протоколы и визуальный анализ файлов этого проекта из «Каталога материала». Разобрать можно заново."))
                 }
                 Button(T("Компоненты (ffmpeg)…")) { showComponents = true }
                 Divider()
@@ -1393,6 +1403,15 @@ struct MediaNotesSheet: View {
                         .contentShape(Rectangle())
                         // щелчок по закладке (по строке или по её полям) ставит проигрыватель исходника на это место; окно остаётся открытым
                         .simultaneousGesture(TapGesture().onEnded { if let x = x { m.goToMark(x, mk.time) } })
+                        .contextMenu {
+                            if let x = x, !x.isImage {
+                                // фрагмент: от закладки до следующей закладки или до конца файла
+                                let starts = (x.marks ?? []).map { $0.time }
+                                let end = starts.filter { $0 > mk.time + 0.05 }.min() ?? (x.duration > mk.time ? x.duration : mk.time + 10)
+                                Button(T("Положить фрагмент на стол")) { m.addSegment(path: x.path, from: mk.time, to: end) }
+                                Button(T("Положить весь файл на стол")) { m.add(x, track: nil, at: nil) }
+                            }
+                        }
                     }
                 }
             }
@@ -4505,4 +4524,16 @@ struct MBracketTile: View {
             .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .strokeBorder(LinearGradient(colors: [Color.white.opacity(0.32), Color.black.opacity(0.12)], startPoint: .top, endPoint: .bottom), lineWidth: 0.6))
     }
+}
+
+
+/// Подтверждение очистки с предупреждением о том, что именно будет удалено
+func mConfirmClear(_ title: String, _ info: String, _ action: () -> Void) {
+    let al = NSAlert()
+    al.alertStyle = .warning
+    al.messageText = title
+    al.informativeText = info
+    al.addButton(withTitle: T("Удалить"))
+    al.addButton(withTitle: T("Отмена"))
+    if al.runModal() == .alertFirstButtonReturn { action() }
 }

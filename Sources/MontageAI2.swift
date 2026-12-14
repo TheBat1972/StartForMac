@@ -158,11 +158,39 @@ extension MontageModel {
         cues.min { abs($0.start - t) < abs($1.start - t) }?.start ?? t
     }
 
+    /// Подробный разбор этого файла уже сделан в «Каталоге материала» этого проекта (обзор: заголовок, главы, пересказ) — заново не расшифровываем
+    private func aiSavedOverview(_ c: MClip) -> VRSavedOverview? {
+        guard let id = project.reviewID, let r = VRStore.load(c.path, "VideoReviewMontage/" + id), let o = r.overview,
+              abs(r.mtime - vrMTime(URL(fileURLWithPath: c.path))) < 1 else { return nil }
+        return o
+    }
+
     // MARK: 1. главы и описание
 
     func aiChapters() {
         if AIAssistant.needSetup() { return }
         guard let c = aiSpeechClip() else { return }
+        if let o = aiSavedOverview(c), !o.chapters.isEmpty {
+            // готовые главы из каталога: файловое время переводится во время на столе, берутся только главы той части файла, что лежит на столе
+            let sp = c.speed > 0 ? c.speed : 1
+            var chapters: [(at: Double, title: String)] = []
+            for ch in o.chapters where ch.at >= c.inPoint - 0.5 && ch.at <= c.outPoint {
+                chapters.append((c.start + max(0, ch.at - c.inPoint) / sp, ch.title))
+            }
+            chapters.sort { $0.at < $1.at }
+            if !chapters.isEmpty {
+                chapters[0].at = c.start
+                var out = o.title + "\n\n" + o.description
+                if !o.tags.isEmpty { out += "\n\n" + o.tags.map { "#" + $0.replacingOccurrences(of: " ", with: "") }.joined(separator: " ") }
+                out += "\n\n" + chapters.map { aiClock($0.at - c.start) + " " + $0.title }.joined(separator: "\n")
+                let r = aiShowText(T("Главы и описание"), out, buttons: [T("Поставить главы закладками"), T("Копировать текст"), T("Закрыть")])
+                if r == 0 {
+                    for ch in chapters { addTimelineMark(at: ch.at, text: ch.title, color: 3) }
+                    message = String(format: T("Закладок поставлено: %d"), chapters.count)
+                } else if r == 1 { aiCopy(out) }
+                return
+            }
+        }
         guard let out = aiLanguageDialog(T("Главы и описание"), info: T("Укажите язык речи в клипе и язык, на котором написать результат."), button: T("Составить"), result: true) else { return }
         let origin = c.start
         aiTranscribe(c) { [weak self] words in
@@ -207,6 +235,12 @@ extension MontageModel {
     func aiSummary() {
         if AIAssistant.needSetup() { return }
         guard let c = aiSpeechClip() else { return }
+        if let o = aiSavedOverview(c), !o.summary.isEmpty {
+            // пересказ уже сделан в каталоге: показываем его
+            let out = o.summary + (o.points.isEmpty ? "" : "\n\n" + o.points.map { "• " + $0 }.joined(separator: "\n"))
+            if aiShowText(T("Пересказ"), out, buttons: [T("Копировать текст"), T("Закрыть")]) == 0 { aiCopy(out) }
+            return
+        }
         guard let out = aiLanguageDialog(T("Пересказ"), info: T("Укажите язык речи в клипе и язык, на котором написать результат."), button: T("Пересказать"), result: true) else { return }
         aiTranscribe(c) { [weak self] words in
             guard let self = self else { return }

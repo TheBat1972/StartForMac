@@ -865,6 +865,7 @@ struct MProject: Codable, Equatable {
     var duckDepth: Double? = nil      // на сколько дБ притухать (по умолчанию 12)
     var duckAttack: Double? = nil     // мс, как быстро притухает (по умолчанию 120)
     var duckRelease: Double? = nil    // мс, как быстро возвращается (по умолчанию 700)
+    var reviewID: String? = nil       // хранилище подробного разбора файлов («Каталог материала»): у каждого проекта своё
 }
 
 struct MError: LocalizedError {
