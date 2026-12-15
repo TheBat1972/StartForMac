@@ -699,6 +699,8 @@ final class MinimizeController: NSObject, ObservableObject {
     @Published var finderSortOn = FinderNew.sortEnabled
     @Published var finderAnalyzeOn = FinderNew.analyzeEnabled
     @Published var finderTagsOn = FinderNew.tagsEnabled
+    @Published var finderConvertOn = FinderNew.convertEnabled
+    @Published var finderReviewOn = FinderNew.reviewEnabled
     @Published var finderNewComboTitle = Combo.load(prefix: "finder.new.hk", fallback: Combo.finderNewFallback).title
     /// Переключение окон по ⌥Tab и миниатюры (по умолчанию оба выключены)
     @Published var switcherOn = WindowSwitcher.enabled
@@ -1037,6 +1039,19 @@ final class MinimizeController: NSObject, ObservableObject {
         }
     }
 
+    /// «Конвертировать в Пуске» и «Разобрать ИИ в Пуске» в правом клике по файлам — службы macOS («Службы» в контекстном меню Finder)
+    func setFinderConvert(_ on: Bool) {
+        FinderNew.convertEnabled = on
+        finderConvertOn = on
+        FinderServices.apply()
+    }
+
+    func setFinderReview(_ on: Bool) {
+        FinderNew.reviewEnabled = on
+        finderReviewOn = on
+        FinderServices.apply()
+    }
+
     /// «Анализ аудио и видео» в контекстном меню Finder: то же расширение Finder
     func setFinderAnalyze(_ on: Bool) {
         FinderNew.analyzeEnabled = on
@@ -1103,6 +1118,8 @@ final class MinimizeController: NSObject, ObservableObject {
         if ScreenRecAuto.enabled { ScreenRecAuto.shared.start() }
         if FinderDelete.enabled || FinderDelete.shiftEnabled { FinderDelete.shared.start() }
         FinderNew.shared.registerURLHandler()
+        NSApp.servicesProvider = FinderServices.shared
+        FinderServices.apply()
         registerFinderNewHotkey()
         if FinderNew.enabled || FinderNew.sortEnabled || FinderNew.analyzeEnabled || FinderNew.tagsEnabled { FinderNew.shared.start() }
         if ClipboardHistory.enabled { ClipboardHistory.shared.start() }

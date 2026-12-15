@@ -97,6 +97,8 @@ enum SettingsIndex {
             e("finder", "Finder и рабочий стол", "Delete в Finder — в Корзину", "удалить корзина trash delete"),
             e("finder", "Finder и рабочий стол", "⇧Delete в Finder — удалить мимо Корзины", "удалить сразу навсегда мимо корзины delete permanently"),
             e("finder", "Finder и рабочий стол", "«Создать» в контекстном меню Finder", "новый файл документ контекстное меню create new file context menu"),
+            e("finder", "Finder и рабочий стол", "«Конвертировать в Пуске» в правом клике по файлам", "конвертировать конвертор видео аудио картинки контекстное меню правый клик convert converter context menu"),
+            e("finder", "Finder и рабочий стол", "«Разобрать ИИ в Пуске» в правом клике по файлам", "разбор ии медиа видео аудио расшифровка каталог контекстное меню правый клик ai breakdown transcript catalog context menu"),
             e("finder", "Finder и рабочий стол", "«Анализ аудио и видео» в контекстном меню Finder", "анализ аудио видео медиа файл контекстное меню правый клик analyze media audio video context menu"),
             e("finder", "Finder и рабочий стол", "«Теги аудио» в контекстном меню Finder", "теги аудио mp3 flac m4a ogg контекстное меню правый клик редактор тегов audio tags context menu"),
             e("finder", "Finder и рабочий стол", "Кнопка «Сортировка» на панели Finder", "сортировка панель toolbar sort"),

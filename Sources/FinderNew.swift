@@ -29,6 +29,16 @@ final class FinderNew {
         set { UserDefaults.standard.set(newValue, forKey: "finder.analyze"); UserDefaults.standard.synchronize() }
     }
 
+    /// Пункты «Конвертировать в Пуске» и «Разобрать ИИ в Пуске» в правом клике по выбранным файлам: по умолчанию выключены
+    static var convertEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: "finder.convert") as? Bool ?? false }
+        set { UserDefaults.standard.set(newValue, forKey: "finder.convert"); UserDefaults.standard.synchronize() }
+    }
+    static var reviewEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: "finder.review") as? Bool ?? false }
+        set { UserDefaults.standard.set(newValue, forKey: "finder.review"); UserDefaults.standard.synchronize() }
+    }
+
     /// Пункт «Теги аудио» в правом клике по выбранным аудиофайлам: по умолчанию выключен
     static var tagsEnabled: Bool {
         get { UserDefaults.standard.object(forKey: "finder.tags") as? Bool ?? false }
@@ -56,6 +66,14 @@ final class FinderNew {
             let urls = (comps.queryItems ?? []).filter { $0.name == "path" }.compactMap { $0.value }.map { URL(fileURLWithPath: $0) }
             guard !urls.isEmpty, let store = Store.current else { return }
             store.beginAnalyzer(urls)
+        }
+        else if comps.host == "convert" || comps.host == "review" {
+            // от расширений «Поделиться»: файлы уходят в «Загрузку и конвертацию» или в «Разборку медиафайлов (ИИ)»
+            let urls = (comps.queryItems ?? []).filter { $0.name == "path" }.compactMap { $0.value }.map { URL(fileURLWithPath: $0) }
+                .filter { FileManager.default.fileExists(atPath: $0.path) }
+            guard !urls.isEmpty else { return }
+            if comps.host == "convert" { ConvertLauncher.open(urls) }
+            else if let store = Store.current { store.beginReview(urls) }
         }
         else if comps.host == "tags", FinderNew.tagsEnabled {
             let urls = (comps.queryItems ?? []).filter { $0.name == "path" }.compactMap { $0.value }.map { URL(fileURLWithPath: $0) }

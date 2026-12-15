@@ -98,6 +98,25 @@ else
   codesign --force --entitlements FinderExt/FinderExt.entitlements --sign - "$APPEX"
 fi
 
+# Расширения «Поделиться»: «Конвертор» и «Разбор ИИ» (один код, два пакета; передают файлы «Пуску» ссылкой startformac://)
+for KIND in Convert Review; do
+  SAPPEX="$STAGE/Contents/PlugIns/StartShare$KIND.appex"
+  mkdir -p "$SAPPEX/Contents/MacOS"
+  LIPO=""
+  for A in $ARCHS; do
+    swiftc $OPT -target "$A-apple-macos12.0" -application-extension -module-name "StartShare$KIND" ShareExt/ShareViewController.swift \
+      -Xlinker -e -Xlinker _NSExtensionMain -o "$TMP/share${KIND}_$A"
+    LIPO="$LIPO $TMP/share${KIND}_$A"
+  done
+  lipo -create $LIPO -output "$SAPPEX/Contents/MacOS/StartShare$KIND"
+  cp "ShareExt/Info$KIND.plist" "$SAPPEX/Contents/Info.plist"
+  if [ -n "$SIGN_ID" ]; then
+    codesign --force --options runtime --timestamp --entitlements ShareExt/ShareExt.entitlements --sign "$SIGN_ID" "$SAPPEX"
+  else
+    codesign --force --entitlements ShareExt/ShareExt.entitlements --sign - "$SAPPEX"
+  fi
+done
+
 # Вложенное приложение «Монтаж»: тот же исполняемый файл, но свой пакет, значок и идентификатор. Подписывается раньше внешнего
 MAPP="$STAGE/Contents/Applications/Montage.app"
 mkdir -p "$MAPP/Contents/MacOS" "$MAPP/Contents/Resources"

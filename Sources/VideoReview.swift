@@ -636,7 +636,11 @@ final class VRWindowController: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
         if ToolsManager.shared.tools == nil { ToolsManager.shared.prepare() }
-        if let u = urls.first { VRModel.shared.mode = 0; VRModel.shared.load(u) }
+        if urls.count > 1 {
+            // несколько файлов: ставятся в очередь «Каталога материала»
+            VRModel.shared.mode = 1
+            VCModel.shared.add(urls)
+        } else if let u = urls.first { VRModel.shared.mode = 0; VRModel.shared.load(u) }
     }
 
     @objc private func languageChanged() { window?.title = T("Разборка медиафайлов (ИИ)") }
