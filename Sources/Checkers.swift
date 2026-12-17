@@ -186,10 +186,10 @@ private final class CkSearcher {
         let maxDepth: Int, limit: Double, noise: Int
         switch level {
         case 0:
-            if Int.random(in: 0..<100) < 25 { return moves.randomElement() }
-            maxDepth = 2; limit = 0.3; noise = 30
-        case 1: maxDepth = 6; limit = 0.8; noise = 4
-        default: maxDepth = 16; limit = 2.6; noise = 0
+            if Int.random(in: 0..<100) < 15 { return moves.randomElement() }
+            maxDepth = 3; limit = 0.4; noise = 20
+        case 1: maxDepth = 8; limit = 1.1; noise = 2
+        default: maxDepth = 20; limit = 3.2; noise = 0
         }
         deadline = CFAbsoluteTimeGetCurrent() + limit
         aborted = false

@@ -1,5 +1,37 @@
 # Что нового / What's new
 
+### Версия 27.1
+
+**Добавлено**
+
+- «Передохни» → «Мелок»: игра с iPhone — рисуешь мышью замкнутые фигуры, они падают и становятся предметами; задача — закинуть мячик в корзину. 72 уровня с вертушками, маятниками, батутами, телепортами, чёрными дырами, лазерами и другими препятствиями, звёзды за прохождение и рекорды.
+
+**Изменено**
+
+- «Нарды»: кубики бросаются сами в начале каждого хода (пробел или кнопка «Бросить кубики» — сразу) и в полёте кувыркаются в объёме; подсказки над доской убраны.
+- «Шашки» и «Нарды»: компьютер играет немного сильнее на всех трёх уровнях.
+- «Нарды»: шашку можно перетащить мышью на пункт (за край доски — снять, мимо — вернётся на место); куда можно пойти, показывают бледные шашки с бегущим пунктирным кольцом.
+
+**Исправлено**
+
+- «Нарды»: шесть пунктов подряд через угол доски больше не разрешаются, если впереди нет шашки соперника.
+
+### Version 27.1
+
+**Added**
+
+- Take a Break → Chalk Ball: a game from the iPhone — draw closed shapes with the mouse, they fall and become objects; the goal is to get the ball into the basket. 72 levels with spinners, pendulums, trampolines, teleports, black holes, lasers and other obstacles, stars for each level and records.
+
+**Changed**
+
+- Backgammon: the dice are rolled automatically at the start of every turn (Space or the “Roll the dice” button rolls at once) and tumble in 3D in flight; the hints above the board are gone.
+- Checkers and Backgammon: the computer plays a little stronger on all three levels.
+- Backgammon: a checker can be dragged with the mouse onto a point (off the board — borne off, elsewhere — it slides back); possible moves are shown as pale checkers with a running dashed ring.
+
+**Fixed**
+
+- Backgammon: six points in a row across the corner of the board are no longer allowed without an opponent checker ahead.
+
 ### Версия 27.0
 
 **Добавлено**

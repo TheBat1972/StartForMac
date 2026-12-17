@@ -7755,7 +7755,8 @@ struct RootView: View {
             ToolEntry(title: "Lode Runner", symbol: "figure.run", words: "передохни игра game") { LodeWindowController.shared.show() },
             ToolEntry(title: "Arcan", symbol: "rectangle.grid.3x2", words: "передохни игра арканоид game") { ArcanWindowController.shared.show() },
             ToolEntry(title: "Diam", symbol: "diamond", words: "передохни игра game") { DiamWindowController.shared.show() },
-            ToolEntry(title: "Pacman", symbol: "circle.lefthalf.filled", words: "передохни игра пакман game") { PacmanWindowController.shared.show() }
+            ToolEntry(title: "Pacman", symbol: "circle.lefthalf.filled", words: "передохни игра пакман game") { PacmanWindowController.shared.show() },
+            ToolEntry(title: T("Мелок"), symbol: "scribble.variable", words: "передохни игра мелок мел мячик корзина фигуры физика головоломка доска game chalk ball basket puzzle physics") { ChalkBallWindowController.shared.show() }
         ]
     }
 
@@ -8713,6 +8714,10 @@ struct RootView: View {
                 ToolRow(title: "Pacman", symbol: "circle.lefthalf.filled") {
                     showTools = false
                     PacmanWindowController.shared.show()
+                }
+                ToolRow(title: T("Мелок"), symbol: "scribble.variable") {
+                    showTools = false
+                    ChalkBallWindowController.shared.show()
                 }
                 }
             }

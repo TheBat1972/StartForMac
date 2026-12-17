@@ -53,8 +53,18 @@ build_arch() {
   } > "$D/map.new"
   # список тот же — старый файл не трогаем (новое время изменения не должно сбивать пошаговую сборку)
   if cmp -s "$D/map.new" "$D/map.json"; then rm -f "$D/map.new"; else mv "$D/map.new" "$D/map.json"; fi
+  # «Мелок»: общий код с iPhone-версией (папка ChalkBall/) — отдельный модуль ChalkBallKit, чтобы его имена
+  # (Level, Bar, Chalk…) не пересекались с именами «Пуска». Пересобирается, только если в ChalkBall/ что-то менялось
+  local K="$D/kit"
+  mkdir -p "$K"
+  if [ ! -f "$K/libChalkBallKit.a" ] || [ -n "$(find ChalkBall -name '*.swift' -newer "$K/libChalkBallKit.a")" ]; then
+    swiftc $OPT -wmo -target "$A-apple-macos12.0" -module-name ChalkBallKit -parse-as-library \
+      -emit-library -static -emit-module -emit-module-path "$K/ChalkBallKit.swiftmodule" \
+      ChalkBall/*.swift -o "$K/libChalkBallKit.a"
+  fi
   # имя модуля — как было раньше (по имени выходного файла), чтобы ничего в программе не поменялось
   swiftc $OPT -target "$A-apple-macos12.0" -module-name "$A" -incremental -enable-batch-mode -j "$NCPU" \
+    -I "$K" -L "$K" -lChalkBallKit -framework SpriteKit \
     -output-file-map "$D/map.json" Sources/*.swift -o "$D/$A"
 }
 LIPO=""

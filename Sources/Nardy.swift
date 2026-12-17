@@ -41,9 +41,12 @@ private func ndCan(_ st: NardySt, _ s: Int, _ from: Int, _ d: Int) -> Bool {
     while hi < 23 && occ(hi + 1) { hi += 1 }
     if hi - lo + 1 >= 6 {
         var ahead = false
-        // «впереди заслона» — шашка соперника, уже прошедшая его по своему пути (путь соперника в моих координатах начинается с 12)
-        let hiOpp = (hi + 12) % 24
-        for o in 0..<24 where st.p[(1 - s) * 24 + o] > 0 && o > hiOpp { ahead = true; break }
+        // «впереди заслона» — шашка соперника, уже прошедшая ВЕСЬ заслон по своему пути. Путь соперника в моих координатах
+        // начинается с моего пункта 12, поэтому пункт q для него — (q + 12) % 24. Берём самый дальний для соперника пункт
+        // заслона: если заслон переходит через угол (мои 11 и 12), это его последний пункт 23 — пройти дальше нельзя, заслон запрещён.
+        var far = 0
+        for q in lo...hi { far = max(far, (q + 12) % 24) }
+        for o in 0..<24 where st.p[(1 - s) * 24 + o] > 0 && o > far { ahead = true; break }
         if !ahead { return false }
     }
     return true
@@ -194,7 +197,7 @@ private func ndChoose(_ st: NardySt, _ s: Int, _ rem: [Int], _ level: Int, sampl
     var plans = ndPlans(st, s, rem)
     if plans.isEmpty { return [] }
     if let k = sample, plans.count > k { plans = Array(plans.shuffled().prefix(k)) }
-    if level == 0 && noise && Int.random(in: 0..<100) < 9 { return plans.randomElement() ?? plans[0] }
+    if level == 0 && noise && Int.random(in: 0..<100) < 5 { return plans.randomElement() ?? plans[0] }
     var seen = Set<[Int]>()
     var cands: [(st: NardySt, plan: [NdMove], score: Double)] = []
     for pl in plans {
@@ -208,8 +211,8 @@ private func ndChoose(_ st: NardySt, _ s: Int, _ rem: [Int], _ level: Int, sampl
     cands.sort { $0.score > $1.score }
     if level == 0 { return cands[0].plan }
     if level == 1 {
-        // средний уровень: девять лучших по оценке проверяются ответным броском соперника (все 21 исход кубиков)
-        let top6 = Array(cands.prefix(9))
+        // средний уровень: двенадцать лучших по оценке проверяются ответным броском соперника (все 21 исход кубиков)
+        let top6 = Array(cands.prefix(12))
         var lk = [Double](repeating: 0, count: top6.count)
         lk.withUnsafeMutableBufferPointer { buf in
             DispatchQueue.concurrentPerform(iterations: top6.count) { i in buf[i] = ndLookahead(top6[i].st, s) }
@@ -222,16 +225,16 @@ private func ndChoose(_ st: NardySt, _ s: Int, _ rem: [Int], _ level: Int, sampl
         }
         return top6[bi].plan
     }
-    // сильный уровень: тринадцать лучших по оценке проверяются ответным броском соперника (все 21 исход),
-    // семь лучших из них — ещё и прогонами партии вперёд (на всех ядрах процессора)
-    let top = Array(cands.prefix(13))
+    // сильный уровень: пятнадцать лучших по оценке проверяются ответным броском соперника (все 21 исход),
+    // восемь лучших из них — ещё и прогонами партии вперёд (на всех ядрах процессора)
+    let top = Array(cands.prefix(15))
     var look = [Double](repeating: 0, count: top.count)
     look.withUnsafeMutableBufferPointer { buf in
         DispatchQueue.concurrentPerform(iterations: top.count) { i in buf[i] = ndLookahead(top[i].st, s) }
     }
-    let order = top.indices.sorted { look[$0] > look[$1] }.prefix(7)
+    let order = top.indices.sorted { look[$0] > look[$1] }.prefix(8)
     let finalists = Array(order)
-    let runs = 38
+    let runs = 42
     var res = [Double](repeating: 0, count: finalists.count * runs)
     res.withUnsafeMutableBufferPointer { buf in
         DispatchQueue.concurrentPerform(iterations: finalists.count * runs) { k in
@@ -308,6 +311,8 @@ private final class NardyView: NSView {
     private var diceStart: [CGPoint] = [.zero, .zero]
     private var diceSpin: [CGFloat] = [0, 0]
     private var diceTilt: [CGFloat] = [0, 0]
+    private var diceAxis: [Die3.V] = [Die3.V(1, 0, 0), Die3.V(0, 1, 0)]   // ось кувырка каждого кубика
+    private var diceTurns: [CGFloat] = [0, 0]                             // на сколько он прокрутится за бросок
     private var rollStart: CFTimeInterval = 0
     private var plans: [[NdMove]] = []
     private var firstTurn = [true, true]
@@ -368,6 +373,14 @@ private final class NardyView: NSView {
     private var hoverRot = false
     var designSize: NSSize { restSize }
     private var swipe: (pp: Int, start: NSPoint)?
+    // перетаскивание шашки мышью
+    private var dragFrom: Int?
+    private var dragging = false
+    private var dragPt = CGPoint.zero
+    private var downField = CGPoint.zero
+    private var deselectOnUp = false
+    private var dropFrom: CGPoint?           // где отпустили шашку — оттуда она и летит
+    private var animLift0: CGFloat = 0       // с какой высоты начинается полёт (поднятая мышью шашка)
     private var off: CGPoint { CGPoint(x: max(0, (bounds.width - designW) / 2), y: max(0, (bounds.height - designH) / 2)) }
     private func loc(_ e: NSEvent) -> NSPoint {
         let q = convert(e.locationInWindow, from: nil)
@@ -501,10 +514,12 @@ private final class NardyView: NSView {
         maybeAutoRoll()
     }
 
-    private func maybeAutoRoll() {
-        guard phase == .idle, isComputer, winner == nil else { return }
+    /// Кубики бросаются сами — и у компьютера, и у вас (пробел, щелчок по полю или кнопка бросают сразу, не дожидаясь);
+    /// пока окно игры не показано, не бросаем
+    fileprivate func maybeAutoRoll() {
+        guard phase == .idle, winner == nil, window?.isVisible == true else { return }
         let g = gen
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + (isComputer ? 0.7 : 0.55)) { [weak self] in
             guard let self = self, self.gen == g, self.phase == .idle else { return }
             self.roll()
         }
@@ -526,17 +541,19 @@ private final class NardyView: NSView {
         diceStart = [p0, p1].map { CGPoint(x: x0 + sw * 12 + bar + 70, y: $0.y + CGFloat.random(in: -90...90)) }
         diceSpin = [CGFloat.random(in: 9...14) * (Bool.random() ? 1 : -1), CGFloat.random(in: 9...14) * (Bool.random() ? 1 : -1)]
         diceTilt = [CGFloat.random(in: -0.5...0.5), CGFloat.random(in: -0.5...0.5)]
+        diceAxis = (0..<2).map { _ in Die3.V(CGFloat.random(in: -1...1), CGFloat.random(in: -1...1), CGFloat.random(in: -0.4...0.4)).unit }
+        diceTurns = (0..<2).map { _ in CGFloat.random(in: 4.5...6.5) * .pi }
         rollStart = CACurrentMediaTime()
         phase = .rolling
         sel = nil
         message = ""
         // звуки: стук о борт, первое падение (самое громкое), второе и затухающие подскоки
-        for dl in [0.12, 0.42, 0.72, 0.90] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + dl) { dl == 0.42 ? NdSound.landed() : NdSound.clicked() }
+        for dl in [0.08, 0.36, 0.62, 0.76] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + dl) { dl == 0.36 ? NdSound.landed() : NdSound.clicked() }
         }
         startTimer()
         let g = gen
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.15) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.92) { [weak self] in
             guard let self = self, self.gen == g else { return }
             self.afterRoll()
         }
@@ -573,6 +590,7 @@ private final class NardyView: NSView {
         used = snap.used
         let cnt = st.p[s * 24 + m.from]
         anim = (s, fromPt, stackPoint(ring: ringOf(s, m.from), index: cnt - 1, count: cnt), ringOf(s, m.from), CACurrentMediaTime())
+        animLift0 = 0
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) { NdSound.placed() }
         plans = ndFreeMoves(st, turn, remaining)
         sel = nil
@@ -621,7 +639,9 @@ private final class NardyView: NSView {
     private func doMove(_ from: Int, _ die: Int) {
         let s = turn
         let cnt = st.p[s * 24 + from]
-        let fromPt = stackPoint(ring: ringOf(s, from), index: cnt - 1, count: cnt)
+        let fromPt = dropFrom ?? stackPoint(ring: ringOf(s, from), index: cnt - 1, count: cnt)
+        animLift0 = dropFrom != nil ? 12 : 0
+        dropFrom = nil
         if let j = (0..<dice.count).first(where: { !used[$0] && dice[$0] == die }) { used[j] = true }
         let dest = from + die
         st = ndApply(st, s, from, die)
@@ -691,7 +711,8 @@ private final class NardyView: NSView {
             if rotTarget < 0 { rotTarget += 2 * .pi; rotAngle = rotTarget }
         }
         needsDisplay = true
-        if anim == nil && phase != .rolling && !sliding && !turning { timer?.invalidate(); timer = nil }
+        let live = (sel != nil && phase == .moving) || dragging          // подсказки «дышат», пока шашка выбрана
+        if anim == nil && phase != .rolling && !sliding && !turning && !live { timer?.invalidate(); timer = nil }
     }
 
     // MARK: кнопки, мышь, клавиши
@@ -759,7 +780,7 @@ private final class NardyView: NSView {
         if rotRect.contains(ps) { rotateBoard(); return }
         for (k, r) in buttonRects().enumerated() where r.contains(ps) { press(k); return }
         let p = toField(ps)
-        if canRoll { roll(); return }      // когда пора бросать кубики, бросает щелчок в любом месте поля
+        dragFrom = nil; dragging = false; deselectOnUp = false
         guard phase == .moving, !isComputer, anim == nil, let ring = ringAt(p) else { sel = nil; needsDisplay = true; return }
         let s = turn
         let firsts = plans.map { $0[0] }
@@ -774,17 +795,22 @@ private final class NardyView: NSView {
                 let g = stackPoint(ring: dr, index: n, count: n + 1)
                 if hypot(p.x - g.x, p.y - g.y) <= rad + 8 || (n == 0 && ring == dr) { humanMove(m); return }
             }
-            // щелчок по выбранной шашке: снять с поля (если можно), иначе снять выделение
+            // щелчок по выбранной шашке: снять с поля (если можно); иначе — если просто щёлкнули, снимем выделение, если потащили — это ход
             for c in cands where ppOf(s, c) == f && hitsOwnStack(p, side: s, pp: f) {
                 if let m = firsts.filter({ $0.from == f && $0.from + $0.die >= 24 }).min(by: { $0.die < $1.die }) { humanMove(m); return }
-                sel = nil; needsDisplay = true; return
+                dragFrom = f; downField = p; dragPt = p; deselectOnUp = true; swipe = (f, ps)
+                needsDisplay = true; return
             }
         }
         sel = nil
         message = ""
         for c in cands {
             let pp = ppOf(s, c)
-            if firsts.contains(where: { $0.from == pp }) && hitsOwnStack(p, side: s, pp: pp) { sel = pp; swipe = (pp, ps); break }
+            if firsts.contains(where: { $0.from == pp }) && hitsOwnStack(p, side: s, pp: pp) {
+                sel = pp; swipe = (pp, ps); dragFrom = pp; downField = p; dragPt = p
+                startTimer()
+                break
+            }
         }
         if sel == nil {
             // щёлкнули по своей шашке, у которой нет хода: объясняем почему
@@ -799,8 +825,61 @@ private final class NardyView: NSView {
         needsDisplay = true
     }
 
-    /// Смахнуть шашку с поля: нажать на неё и бросить в сторону «выхода» (у белых — вверх, у чёрных — вниз, с учётом поворота доски)
+    override func mouseDragged(with e: NSEvent) {
+        guard dragFrom != nil, phase == .moving, !isComputer, anim == nil else { return }
+        let fp = toField(loc(e))
+        if !dragging && hypot(fp.x - downField.x, fp.y - downField.y) > 5 { dragging = true; deselectOnUp = false; startTimer() }
+        if dragging { dragPt = fp; needsDisplay = true }
+    }
+
+    /// Куда попадает перетаскиваемая шашка: ход на пункт под мышью (или рядом с прозрачной подсказкой)
+    private func dropMove(at fp: CGPoint, from f: Int) -> NdMove? {
+        let s = turn
+        var best: (NdMove, CGFloat)?
+        for m in plans.map({ $0[0] }) where m.from == f && m.from + m.die < 24 {
+            let dest = m.from + m.die
+            let dr = ringOf(s, dest)
+            let n = st.p[s * 24 + dest]
+            let g = stackPoint(ring: dr, index: n, count: n + 1)
+            let d = hypot(fp.x - g.x, fp.y - g.y)
+            if (d <= rad + 18 || ringAt(fp) == dr) && d < (best?.1 ?? .infinity) { best = (m, d) }
+        }
+        return best?.0
+    }
+
+    /// Отпустили кнопку мыши: перетаскивание — ход (за край доски — снять шашку, мимо — вернётся на место);
+    /// смахнули шашку в сторону «выхода» (у белых — вверх, у чёрных — вниз, с учётом поворота доски) — снять с поля
     override func mouseUp(with e: NSEvent) {
+        let wasDragging = dragging
+        let from = dragFrom
+        dragging = false; dragFrom = nil
+        if deselectOnUp { deselectOnUp = false; sel = nil; swipe = nil; needsDisplay = true; return }
+        needsDisplay = true
+        if wasDragging, let f = from, phase == .moving, !isComputer, anim == nil {
+            let fp = toField(loc(e))
+            if let m = dropMove(at: fp, from: f) { swipe = nil; dropFrom = fp; humanMove(m); return }
+            // утащили за край доски — снять шашку, если можно
+            let inner = CGRect(x: x0, y: y0, width: sw * 12 + bar, height: bh)
+            if !inner.contains(fp), let m = plans.map({ $0[0] }).filter({ $0.from == f && $0.from + $0.die >= 24 }).min(by: { $0.die < $1.die }) {
+                swipe = nil; dropFrom = fp; humanMove(m); return
+            }
+            // потащили шашку в сторону «выхода» (у белых — вверх, у чёрных — вниз) — снять с поля, если можно
+            if let sp = swipe, sp.pp == f,
+               let m = plans.map({ $0[0] }).filter({ $0.from == f && $0.from + $0.die >= 24 }).min(by: { $0.die < $1.die }) {
+                let q = loc(e)
+                let d = CGPoint(x: q.x - sp.start.x, y: q.y - sp.start.y)
+                let dir = rv(CGPoint(x: 0, y: turn == 0 ? -1 : 1), rot)
+                if d.x * dir.x + d.y * dir.y >= 40 { swipe = nil; dropFrom = fp; humanMove(m); return }
+            }
+            // бросили мимо — шашка плавно возвращается на свой пункт (если это не смахивание с поля)
+            let ring = ringOf(turn, f)
+            let n = st.p[turn * 24 + f]
+            if n > 0 {
+                anim = (turn, fp, stackPoint(ring: ring, index: n - 1, count: n), ring, CACurrentMediaTime())
+                animLift0 = 12
+                startTimer()
+            }
+        }
         guard let sp = swipe else { return }
         swipe = nil
         guard phase == .moving, !isComputer, anim == nil, sel == sp.pp else { return }
@@ -904,41 +983,69 @@ private final class NardyView: NSView {
         ctx.restoreGState()
     }
 
-    /// ground — точка на поле под кубиком, h — высота над полем (в полёте кубик выше, крупнее, а тень бледнее и шире)
-    private func drawDie(_ ctx: CGContext, ground: CGPoint, height h: CGFloat, value: Int, angle: CGFloat, alpha: CGFloat) {
-        let s: CGFloat = 46
+    /// Объёмный кубик: куб в пространстве (видно до трёх граней с точками, грани освещены, углы скруглены), лёгкая перспектива;
+    /// тень на поле тем шире и бледнее, чем выше кубик
+    private func drawDie3D(_ ctx: CGContext, ground: CGPoint, height hgt: CGFloat, value: Int, tilt: CGFloat, axis: Die3.V, turn: CGFloat, alpha: CGFloat) {
+        let size: CGFloat = 36 * (1 + hgt / 260)
+        let h = size / 2
+        let rot = Die3.M.rot(Die3.V(0, 0, 1), tilt) * Die3.base(value) * Die3.M.rot(axis, turn)
         ctx.saveGState()
         ctx.setAlpha(alpha)
-        let r = CGRect(x: -s / 2, y: -s / 2, width: s, height: s)
-        let path = CGPath(roundedRect: r, cornerWidth: 9, cornerHeight: 9, transform: nil)
-        ctx.saveGState()
-        ctx.translateBy(x: ground.x + 4 + h * 0.12, y: ground.y + 6)
-        ctx.rotate(by: angle)
-        let sc = 1 + h / 170
-        ctx.scaleBy(x: sc, y: sc)
-        ctx.addPath(path)
-        ctx.setFillColor(NSColor.black.withAlphaComponent(0.32 * (1 - min(0.7, h / 110))).cgColor)
-        ctx.fillPath()
-        ctx.restoreGState()
-        ctx.translateBy(x: ground.x, y: ground.y - h)
-        let k = 1 + h / 300
-        ctx.scaleBy(x: k, y: k)
-        ctx.rotate(by: angle)
-        ctx.saveGState()
-        ctx.addPath(path)
-        ctx.clip()
-        linear(ctx, [rgb(1, 0.99, 0.95), rgb(0.86, 0.82, 0.72)], from: CGPoint(x: -s / 2, y: -s / 2), to: CGPoint(x: s / 2, y: s / 2))
-        ctx.restoreGState()
-        ctx.addPath(path)
-        ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.4).cgColor)
-        ctx.setLineWidth(1)
-        ctx.strokePath()
-        let pips: [[(Int, Int)]] = [[(0, 0)], [(-1, -1), (1, 1)], [(-1, -1), (0, 0), (1, 1)], [(-1, -1), (1, -1), (-1, 1), (1, 1)],
-                                    [(-1, -1), (1, -1), (0, 0), (-1, 1), (1, 1)], [(-1, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (1, 1)]]
-        let pr = s * (value == 1 ? 0.12 : 0.085)
-        ctx.setFillColor((value == 1 ? rgb(0.75, 0.12, 0.12) : rgb(0.1, 0.09, 0.09)).cgColor)
-        for (cx, cy) in pips[max(1, min(6, value)) - 1] {
-            ctx.fillEllipse(in: CGRect(x: CGFloat(cx) * s * 0.27 - pr, y: CGFloat(cy) * s * 0.27 - pr, width: 2 * pr, height: 2 * pr))
+        // тень
+        let sh = 1 + hgt / 80
+        ctx.setFillColor(NSColor.black.withAlphaComponent(0.34 * (1 - min(0.75, hgt / 110))).cgColor)
+        ctx.fillEllipse(in: CGRect(x: ground.x - h * 1.05 * sh + 4, y: ground.y - h * 0.8 * sh + 6, width: 2.1 * h * sh, height: 1.6 * h * sh))
+        let f = h * 7
+        func proj(_ p: Die3.V) -> CGPoint {
+            let k = f / (f - p.z)
+            return CGPoint(x: ground.x + p.x * k, y: ground.y - hgt + p.y * k)
+        }
+        let light = Die3.V(-0.35, -0.55, 0.76).unit
+        // сплошной скруглённый силуэт кубика под гранями — в местах, где сходятся скруглённые углы граней, не просвечивает доска
+        var verts: [CGPoint] = []
+        for sx in [-1, 1] as [CGFloat] { for sy in [-1, 1] as [CGFloat] { for sz in [-1, 1] as [CGFloat] { verts.append(proj(rot.apply(Die3.V(sx, sy, sz)) * h)) } } }
+        let hull = Die3.hull(verts)
+        if hull.count >= 3 {
+            ctx.addPath(Die3.rounded(hull, h * 0.42))
+            ctx.setFillColor(rgb(0.80, 0.77, 0.70).cgColor)
+            ctx.fillPath()
+        }
+        // грани, видные почти ребром, не рисуем — они бы мелькали тонкими полосками
+        let faces = Die3.faces.map { fc -> (Die3.Face, Die3.V) in (fc, rot.apply(fc.n)) }.filter { $0.1.z > 0.06 }.sorted { $0.1.z < $1.1.z }
+        for (fc, nw) in faces {
+            let u = rot.apply(fc.u), v = rot.apply(fc.v)
+            let c = nw * h
+            let corners = [c + (u + v) * h, c + (u - v) * h, c - (u + v) * h, c - (u - v) * h].map(proj)
+            // грань со скруглёнными углами; у острых углов радиус меньше — скругление не вылезает за стороны грани
+            let path = Die3.rounded(corners, h * 0.42)
+            let b = 0.58 + 0.42 * max(0, nw.dot(light))
+            let col = rgb(1 * b, 0.975 * b, 0.93 * b)
+            ctx.addPath(path)
+            ctx.setFillColor(col.cgColor)
+            ctx.fillPath()
+            ctx.addPath(path)
+            ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.14).cgColor)
+            ctx.setLineWidth(0.8)
+            ctx.setLineJoin(.round)           // без «шипов» на острых углах
+            ctx.strokePath()
+            // точки — кружки на грани, в перспективе
+            let pips: [[(CGFloat, CGFloat)]] = [[(0, 0)], [(-1, -1), (1, 1)], [(-1, -1), (0, 0), (1, 1)], [(-1, -1), (1, -1), (-1, 1), (1, 1)],
+                                                [(-1, -1), (1, -1), (0, 0), (-1, 1), (1, 1)], [(-1, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (1, 1)]]
+            let pr = h * (fc.value == 1 ? 0.24 : 0.16)
+            let pc = fc.value == 1 ? rgb(0.78 * b, 0.12 * b, 0.12 * b) : rgb(0.12 * b, 0.10 * b, 0.10 * b)
+            ctx.setFillColor(pc.cgColor)
+            for (px, py) in pips[fc.value - 1] {
+                let center = c + (u * px + v * py) * (h * 0.48)
+                let dot = CGMutablePath()
+                for i in 0..<12 {
+                    let a = CGFloat(i) / 12 * 2 * .pi
+                    let q = proj(center + (u * cos(a) + v * sin(a)) * pr)
+                    if i == 0 { dot.move(to: q) } else { dot.addLine(to: q) }
+                }
+                dot.closeSubpath()
+                ctx.addPath(dot)
+                ctx.fillPath()
+            }
         }
         ctx.restoreGState()
     }
@@ -982,19 +1089,8 @@ private final class NardyView: NSView {
         if let w = winner { drawResult(w) }
     }
 
-    private func drawStatus() {
-        var s = message
-        if s.isEmpty && winner == nil {
-            if canRoll { s = T("Бросьте кубики — пробел") }
-            else if twoPlayers { s = turn == 0 ? T("Ход белых") : T("Ход чёрных") }
-            else if isComputer { s = T("Компьютер думает…") }
-            else if phase == .moving {
-                let bearOff = sel != nil && plans.contains { $0[0].from == sel! && $0[0].from + $0[0].die >= 24 }
-                s = sel == nil ? T("Выберите фишку") : (bearOff ? T("Нажмите ещё раз — фишка уйдёт с поля") : T("Выберите, куда пойти"))
-            }
-        }
-        text(s, NSRect(x: 30, y: 66, width: designW - 60, height: 26), size: 15, weight: .medium, color: NSColor(white: 1, alpha: 0.9))
-    }
+    /// Подсказок и уведомлений над доской нет: кубики бросаются сами, чей ход — видно по плашкам игроков
+    private func drawStatus() {}
 
     private func drawRotButton() {
         let r = rotRect
@@ -1113,6 +1209,7 @@ private final class NardyView: NSView {
                 guard n > 0 else { continue }
                 let ring = ringOf(s, pp)
                 if let a = anim, a.ring == ring, a.side == s { n -= 1 }
+                if dragging, dragFrom == pp, s == turn { n -= 1 }
                 let shown = max(0, n)
                 for k in 0..<shown {
                     let isTop = k == shown - 1
@@ -1122,23 +1219,42 @@ private final class NardyView: NSView {
                 }
             }
         }
-        // подсказки: куда можно пойти выбранной шашкой
+        // подсказки: куда можно пойти выбранной шашкой — бледная тень шашки с бегущим пунктирным кольцом (под мышью — ярче)
         if let f = sel, phase == .moving {
+            let hot = dragging ? dropMove(at: dragPt, from: f) : nil
+            let q = CGFloat(0.5 + 0.5 * sin(now * 5))
             for m in firsts where m.from == f && m.from + m.die < 24 {
                 let dest = m.from + m.die
                 let r = ringOf(turn, dest)
                 let n = st.p[turn * 24 + dest]
-                drawChecker(ctx, at: stackPoint(ring: r, index: n, count: n + 1), black: turn == 1, alpha: 0.18)
+                let at = stackPoint(ring: r, index: n, count: n + 1)
+                let isHot = hot.map { $0.from == m.from && $0.die == m.die } ?? false
+                drawChecker(ctx, at: at, black: turn == 1, alpha: isHot ? 0.55 : 0.10 + 0.08 * q, glow: isHot ? rgb(0.5, 1, 0.65, 0.95) : nil)
+                if !isHot {
+                    ctx.saveGState()
+                    ctx.setStrokeColor(rgb(0.55, 1, 0.7, 0.55 + 0.35 * q).cgColor)
+                    ctx.setLineWidth(2)
+                    ctx.setLineDash(phase: CGFloat(now * 16), lengths: [5, 4])
+                    ctx.strokeEllipse(in: CGRect(x: at.x - rad - 2.5, y: at.y - rad - 2.5, width: 2 * rad + 5, height: 2 * rad + 5))
+                    ctx.restoreGState()
+                }
             }
+        }
+        // шашка, которую тащат мышью
+        if dragging, dragFrom != nil {
+            drawChecker(ctx, at: dragPt, black: turn == 1, scale: 1.15, lift: 12, glow: rgb(0.45, 0.9, 0.6, 0.95))
         }
         // летящая шашка
         if let a = anim {
             let t = min(1, max(0, (now - a.start) / 0.34))
             let e = t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
             let pt = CGPoint(x: a.from.x + (a.to.x - a.from.x) * CGFloat(e), y: a.from.y + (a.to.y - a.from.y) * CGFloat(e))
-            let lift = CGFloat(sin(Double.pi * t)) * 34
+            // отпущенная мышью шашка начинает с той же высоты и размера и плавно опускается
+            let fall = animLift0 * CGFloat(1 - e)
+            let arc = CGFloat(sin(Double.pi * t)) * (animLift0 > 0 ? 8 : 34)
             let alpha: CGFloat = a.ring == nil ? CGFloat(1 - max(0, (t - 0.6) / 0.4)) : 1
-            drawChecker(ctx, at: pt, black: a.side == 1, scale: 1 + 0.15 * CGFloat(sin(Double.pi * t)), alpha: alpha, lift: lift)
+            let sc = 1 + (animLift0 > 0 ? 0.15 * CGFloat(1 - e) : 0.15 * CGFloat(sin(Double.pi * t)))
+            drawChecker(ctx, at: pt, black: a.side == 1, scale: sc, alpha: alpha, lift: fall + arc)
         }
     }
 
@@ -1148,21 +1264,20 @@ private final class NardyView: NSView {
         let usedCount = used.filter { $0 }.count
         for j in 0..<2 {
             if phase == .rolling {
-                // кубик влетает с края, замедляется и трижды подскакивает (всё ниже), вращаясь; грани мелькают всё реже
-                let t = CGFloat(min(1, max(0, (now - rollStart - 0.06 * Double(j)) / 1.0)))
-                let e = CGFloat(1 - pow(1 - Double(t), 2.4))
+                // кубик влетает, подскакивает и кувыркается в объёме вокруг своей оси, плавно замедляясь,
+                // и ложится выпавшей гранью вверх — вращение сходится ровно к конечному положению, без рывка
+                let t = CGFloat(min(1, max(0, (now - rollStart - 0.05 * Double(j)) / 0.82)))
+                let e = CGFloat(1 - pow(1 - Double(t), 2.6))
                 let g = CGPoint(x: diceStart[j].x + (dicePos[j].x - diceStart[j].x) * e, y: diceStart[j].y + (dicePos[j].y - diceStart[j].y) * e)
-                let arcs: [(CGFloat, CGFloat, CGFloat)] = [(0, 0.42, 70), (0.42, 0.72, 30), (0.72, 0.9, 10)]
+                let arcs: [(CGFloat, CGFloat, CGFloat)] = [(0, 0.44, 75), (0.44, 0.72, 30), (0.72, 0.9, 10)]
                 var h: CGFloat = 0
                 for (a, b, hh) in arcs where t >= a && t < b { let u = (t - a) / (b - a); h = hh * 4 * u * (1 - u) }
-                let angle = diceSpin[j] * (1 - e) + diceTilt[j]
-                let fc = 22 * (Double(t) - Double(t * t) * 0.45)
-                let face = t < 0.9 ? (Int(fc) + j * 3) % 6 + 1 : dice[j]
-                drawDie(ctx, ground: g, height: h, value: face, angle: angle, alpha: 1)
+                let spin = CGFloat(pow(1 - Double(t), 2.2))
+                drawDie3D(ctx, ground: g, height: h, value: dice[j], tilt: diceTilt[j], axis: diceAxis[j], turn: diceTurns[j] * spin, alpha: 1)
             } else {
                 // при дубле ходов четыре: первый кубик тускнеет после двух, второй — после четырёх
                 let spent = dbl ? (j == 0 ? usedCount >= 2 : usedCount >= 4) : (used.count > j && used[j])
-                drawDie(ctx, ground: dicePos[j], height: 0, value: dice[j], angle: diceTilt[j], alpha: spent ? 0.35 : 1)
+                drawDie3D(ctx, ground: dicePos[j], height: 0, value: dice[j], tilt: diceTilt[j], axis: diceAxis[j], turn: 0, alpha: spent ? 0.35 : 1)
             }
         }
         if dbl && phase != .rolling && !remaining.isEmpty {
@@ -1215,11 +1330,101 @@ final class NardyWindowController: NSObject, NSWindowDelegate {
         NSApp.windows.compactMap { $0 as? PopupWindow }.forEach { $0.orderOut(nil) }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
-        if let g = game { window?.makeFirstResponder(g) }
+        if let g = game { window?.makeFirstResponder(g); g.maybeAutoRoll() }
     }
 
     @objc private func languageChanged() {
         game?.needsDisplay = true
         window?.title = T("Нарды")
+    }
+}
+
+// MARK: - Объёмный кубик: немного векторной математики
+
+enum Die3 {
+    struct V {
+        var x: CGFloat, y: CGFloat, z: CGFloat
+        init(_ x: CGFloat, _ y: CGFloat, _ z: CGFloat) { self.x = x; self.y = y; self.z = z }
+        var unit: V { let l = max(1e-6, (x * x + y * y + z * z).squareRoot()); return V(x / l, y / l, z / l) }
+        func dot(_ o: V) -> CGFloat { x * o.x + y * o.y + z * o.z }
+        static func + (a: V, b: V) -> V { V(a.x + b.x, a.y + b.y, a.z + b.z) }
+        static func - (a: V, b: V) -> V { V(a.x - b.x, a.y - b.y, a.z - b.z) }
+        static func * (a: V, k: CGFloat) -> V { V(a.x * k, a.y * k, a.z * k) }
+    }
+
+    /// Матрица поворота 3×3 (по строкам)
+    struct M {
+        var m: [CGFloat]
+        static let id = M(m: [1, 0, 0, 0, 1, 0, 0, 0, 1])
+        static func * (a: M, b: M) -> M {
+            var r = [CGFloat](repeating: 0, count: 9)
+            for i in 0..<3 { for j in 0..<3 { r[i * 3 + j] = a.m[i * 3] * b.m[j] + a.m[i * 3 + 1] * b.m[3 + j] + a.m[i * 3 + 2] * b.m[6 + j] } }
+            return M(m: r)
+        }
+        func apply(_ v: V) -> V {
+            V(m[0] * v.x + m[1] * v.y + m[2] * v.z, m[3] * v.x + m[4] * v.y + m[5] * v.z, m[6] * v.x + m[7] * v.y + m[8] * v.z)
+        }
+        /// Поворот на угол t вокруг оси a (формула Родрига)
+        static func rot(_ a: V, _ t: CGFloat) -> M {
+            let u = a.unit, c = cos(t), s = sin(t), k = 1 - c
+            return M(m: [c + u.x * u.x * k, u.x * u.y * k - u.z * s, u.x * u.z * k + u.y * s,
+                         u.y * u.x * k + u.z * s, c + u.y * u.y * k, u.y * u.z * k - u.x * s,
+                         u.z * u.x * k - u.y * s, u.z * u.y * k + u.x * s, c + u.z * u.z * k])
+        }
+    }
+
+    /// Грань кубика: нормаль, две оси на грани и число очков (противоположные грани в сумме дают 7)
+    struct Face { let n: V; let u: V; let v: V; let value: Int }
+    static let faces: [Face] = [
+        Face(n: V(0, 0, 1), u: V(1, 0, 0), v: V(0, 1, 0), value: 1),
+        Face(n: V(0, 0, -1), u: V(-1, 0, 0), v: V(0, 1, 0), value: 6),
+        Face(n: V(1, 0, 0), u: V(0, 0, -1), v: V(0, 1, 0), value: 2),
+        Face(n: V(-1, 0, 0), u: V(0, 0, 1), v: V(0, 1, 0), value: 5),
+        Face(n: V(0, 1, 0), u: V(1, 0, 0), v: V(0, 0, -1), value: 3),
+        Face(n: V(0, -1, 0), u: V(1, 0, 0), v: V(0, 0, 1), value: 4),
+    ]
+
+    /// Выпуклый многоугольник со скруглёнными углами. Для каждого угла радиус подбирается по его остроте:
+    /// точки касания дуги не дальше 45% соседних сторон, поэтому у узких (видных почти с ребра) граней не бывает игл
+    static func rounded(_ pts: [CGPoint], _ rMax: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        let n = pts.count
+        guard n >= 3 else { return path }
+        path.move(to: CGPoint(x: (pts[n - 1].x + pts[0].x) / 2, y: (pts[n - 1].y + pts[0].y) / 2))
+        for i in 0..<n {
+            let p = pts[i], a = pts[(i + n - 1) % n], b = pts[(i + 1) % n]
+            let la = hypot(a.x - p.x, a.y - p.y), lb = hypot(b.x - p.x, b.y - p.y)
+            if la < 0.01 || lb < 0.01 { path.addLine(to: p); continue }
+            let cosT = ((a.x - p.x) * (b.x - p.x) + (a.y - p.y) * (b.y - p.y)) / (la * lb)
+            let theta = acos(max(-1, min(1, cosT)))                    // угол при вершине
+            if theta > .pi - 0.02 || theta < 0.02 { path.addLine(to: p); continue }
+            let r = min(rMax, 0.45 * min(la, lb) * tan(theta / 2))
+            if r < 0.3 { path.addLine(to: p) } else { path.addArc(tangent1End: p, tangent2End: b, radius: r) }
+        }
+        path.closeSubpath()
+        return path
+    }
+
+    /// Выпуклая оболочка точек — для силуэта кубика
+    static func hull(_ pts: [CGPoint]) -> [CGPoint] {
+        let p = pts.sorted { $0.x == $1.x ? $0.y < $1.y : $0.x < $1.x }
+        if p.count < 3 { return p }
+        func cross(_ o: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat { (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x) }
+        var lower: [CGPoint] = [], upper: [CGPoint] = []
+        for q in p { while lower.count >= 2 && cross(lower[lower.count - 2], lower[lower.count - 1], q) <= 0 { lower.removeLast() }; lower.append(q) }
+        for q in p.reversed() { while upper.count >= 2 && cross(upper[upper.count - 2], upper[upper.count - 1], q) <= 0 { upper.removeLast() }; upper.append(q) }
+        return Array(lower.dropLast() + upper.dropLast())
+    }
+
+    /// Положение, в котором грань value смотрит на нас
+    static func base(_ value: Int) -> M {
+        switch value {
+        case 2: return M.rot(V(0, 1, 0), -.pi / 2)
+        case 3: return M.rot(V(1, 0, 0), .pi / 2)
+        case 4: return M.rot(V(1, 0, 0), -.pi / 2)
+        case 5: return M.rot(V(0, 1, 0), .pi / 2)
+        case 6: return M.rot(V(1, 0, 0), .pi)
+        default: return M.id
+        }
     }
 }
