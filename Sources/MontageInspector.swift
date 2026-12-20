@@ -1453,6 +1453,11 @@ struct MontageInspector: View {
             }
             Button { MGradeWindow.shared.show(m) } label: { Label(T("Цветокоррекция…"), systemImage: "circle.lefthalf.filled") }
                 .buttonStyle(MButtonStyle())
+            if MFxStack.supports(c) {
+            Button { MFxPanelWindow.shared.show(m) } label: { Label(T("Панель эффектов…") + ((c.fxStack?.count ?? 0) > 0 ? " (\(c.fxStack!.count))" : ""), systemImage: "square.stack.3d.up") }
+                .buttonStyle(MButtonStyle())
+                .help(T("Отдельное окно: несколько эффектов подряд, у каждого — на весь кадр или только в областях (прямоугольники и овалы, можно несколько)"))
+            }
             Button(T("Сбросить цвет")) { m.editSelected { $0.color = nil; $0.vignette = nil } }
             .disabled(!(c.color?.isActive == true || c.vignette != nil))
         }
@@ -1494,6 +1499,11 @@ struct MontageInspector: View {
             Button { MGradeWindow.shared.show(m) } label: { Label(T("Цветокоррекция…"), systemImage: "circle.lefthalf.filled") }
                 .buttonStyle(MButtonStyle())
                 .help(T("Отдельное окно: цветовые колёса, кривые, таблица цвета (LUT), осциллограф и вектороскоп"))
+            if MFxStack.supports(c) {
+            Button { MFxPanelWindow.shared.show(m) } label: { Label(T("Панель эффектов…") + ((c.fxStack?.count ?? 0) > 0 ? " (\(c.fxStack!.count))" : ""), systemImage: "square.stack.3d.up") }
+                .buttonStyle(MButtonStyle())
+                .help(T("Отдельное окно: несколько эффектов подряд, у каждого — на весь кадр или только в областях (прямоугольники и овалы, можно несколько)"))
+            }
             Button { m.startMatchColorPick() } label: { Label(T("Подобрать по образцу…"), systemImage: "eyedropper") }
                 .buttonStyle(MButtonStyle()).disabled(!m.canMatchColor)
                 .help(T("Нажмите и щёлкните по клипу на столе — он станет образцом. Выбранные клипы подгоняются под его цвет по яркости, контрасту, цветности и теплоте (кадр образца — в точке щелчка). Прежние яркость, контраст, цветность, теплота и тон выбранных клипов заменяются."))

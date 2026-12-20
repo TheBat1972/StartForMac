@@ -741,6 +741,7 @@ struct MClip: Identifiable, Codable, Equatable {
     var flipH: Bool? = nil        // зеркально слева направо
     var flipV: Bool? = nil        // зеркально сверху вниз
     var adj: Bool? = nil          // корректирующий слой (титр без текста): цвет, размытие и виньетка действуют на всё, что лежит под ним
+    var fxStack: [MFxItem]? = nil // «Панель эффектов»: стопка эффектов, каждый — на весь кадр или в своих областях (MontageFxStack)
     var hide: MHide? = nil        // скрытие области (размытие или мозаика в движущейся рамке); рамка — в keys
     var sub: Bool? = nil          // титр — реплика субтитров (для SRT и для переключателя «вшить в картинку»)
     var vignette: Double? = nil   // виньетка корректирующего слоя: затемнение по краям, 0…1
@@ -1367,9 +1368,17 @@ enum MontageRender {
                 if c.kind == .title, c.adj == true {
                     // корректирующий слой: копия всего, что собрано под ним, проходит через цвет, размытие и виньетку и ложится обратно на время слоя
                     let fl = MontageRender.adjustmentFilters(c, n: n)
-                    if fl.isEmpty { continue }
+                    let fxs = MFxStack.active(c)
+                    if fl.isEmpty && fxs.isEmpty { continue }
                     parts.append("[\(cur)]split[ja\(step)][jb\(step)]")
-                    parts.append("[jb\(step)]\(fl.joined(separator: ","))[jc\(step)]")
+                    if fxs.isEmpty {
+                        parts.append("[jb\(step)]\(fl.joined(separator: ","))[jc\(step)]")
+                    } else {
+                        // «Панель эффектов» — после цвета слоя; области — в долях кадра проекта
+                        var src = "jb\(step)"
+                        if !fl.isEmpty { parts.append("[jb\(step)]\(fl.joined(separator: ","))[jd\(step)]"); src = "jd\(step)" }
+                        parts += MFxStack.lines(c, items: fxs, tag: "jx\(step)", inL: src, outL: "jc\(step)", loc: "(T-\(n(c.start - a)))", kw: Double(W) / 1920, n: n)
+                    }
                     parts.append("[ja\(step)][jc\(step)]overlay=eof_action=pass:enable='between(t,\(n(v.s)),\(n(v.e)))'[\(next)]")
                     cur = next
                     continue
@@ -1784,6 +1793,13 @@ enum MontageRender {
                         }
                         return lines
                     }))
+                }
+                let fxItems = MFxStack.active(c)
+                if !fxItems.isEmpty {
+                    // «Панель эффектов»: после цвета, стиля и вторичной коррекции, до вырезания фона и размера; области — в долях кадра клипа
+                    let cc = c, tag = "\(step)px", kw = Double(W) / 1920, loc = "(T+\(n(v.cs - c.start)))"
+                    cuts.append((filters.count, { inL, outL in MFxStack.lines(cc, items: fxItems, tag: tag, inL: inL, outL: outL, loc: loc, kw: kw, n: n) }))
+                    filters.append("null")
                 }
                 if let kg = c.keying, kg.on {
                     // вырезание фона: после цвета и обрезки, до размера и положения (прозрачность дальше сохраняется)

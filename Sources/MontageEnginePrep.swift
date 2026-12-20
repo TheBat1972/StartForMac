@@ -208,7 +208,9 @@ enum MEnginePrep {
 
     /// Эффекты, которые движок не рисует сам (свечение, зерно, деформация, стиль, свет, вспышки, шумоподавление, вторичная коррекция)
     static func needsBake(_ c: MClip) -> Bool {
-        guard c.kind == .video || c.kind == .image, let k = c.color else { return false }
+        guard c.kind == .video || c.kind == .image else { return false }
+        if MFxStack.needsBake(c) { return true }
+        guard let k = c.color else { return false }
         return k.hasFx || (k.secondary ?? []).contains { $0.isActive }
     }
 

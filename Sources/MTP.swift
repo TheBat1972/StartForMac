@@ -621,6 +621,17 @@ final class MTPSession {
         }
     }
 
+    /// Описание нового объекта. Корень хранилища одни устройства понимают как 0 (Android), другие только как 0xFFFFFFFF
+    /// (по стандарту MTP; например, DBI на Nintendo Switch) — при отказе пробуем второй вариант
+    private func sendInfo(storage: UInt32, parent: UInt32, _ info: Data) throws -> (code: UInt16, params: [UInt32]) {
+        guard parent == 0xFFFF_FFFF || parent == 0 else { return try run(0x100C, [storage, parent], sendSize: info.count, sendChunk: oneShot(info)) }
+        do {
+            return try run(0x100C, [storage, 0], sendSize: info.count, sendChunk: oneShot(info))
+        } catch MTPError.response(let code) where code == 0x2009 || code == 0x201D {
+            return try run(0x100C, [storage, 0xFFFF_FFFF], sendSize: info.count, sendChunk: oneShot(info))
+        }
+    }
+
     @discardableResult
     func upload(file url: URL, storage: UInt32, parent: UInt32) throws -> UInt32 {
         lock.lock(); defer { lock.unlock() }
@@ -630,7 +641,7 @@ final class MTPSession {
         let date = (attrs[.modificationDate] as? Date) ?? Date()
         let p: UInt32 = parent == 0xFFFF_FFFF ? 0 : parent
         let info = objectInfo(name: url.lastPathComponent, format: 0x3000, size: UInt32(size), assoc: 0, date: date)
-        let r = try run(0x100C, [storage, p], sendSize: info.count, sendChunk: oneShot(info))
+        let r = try sendInfo(storage: storage, parent: p, info)
         let handle = r.params.count >= 3 ? r.params[2] : 0
         let fh = try FileHandle(forReadingFrom: url)
         defer { try? fh.close() }
@@ -647,7 +658,7 @@ final class MTPSession {
         lock.lock(); defer { lock.unlock() }
         let p: UInt32 = parent == 0xFFFF_FFFF ? 0 : parent
         let info = objectInfo(name: name, format: 0x3001, size: 0, assoc: 1, date: Date())
-        let r = try run(0x100C, [storage, p], sendSize: info.count, sendChunk: oneShot(info))
+        let r = try sendInfo(storage: storage, parent: p, info)
         return r.params.count >= 3 ? r.params[2] : 0
     }
 

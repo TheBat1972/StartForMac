@@ -762,7 +762,9 @@ final class MEngineCompositor: NSObject, AVVideoCompositing {
             if c.adj == true {
                 if let h = c.hide { return MEngineFx.hide(img, c, h, t: t, sc: sc) }
                 if before { return img }                     // «до»: корректирующий слой цвета не действует
-                return MEngineFx.adjust(img, c, sc: sc)
+                let adjusted = MEngineFx.adjust(img, c, sc: sc)
+                if c.fxStack == nil { return adjusted }
+                return MFxStack.applyAdjCI(adjusted.cropped(to: full), c, local: t - c.start, sc: sc)
             }
             var ti: CIImage?
             if let pp = L.platePath { ti = MEngineTitles.plate(c, path: pp, t: t, sc: sc) }
@@ -840,6 +842,7 @@ enum MEngineGeometry {
                 im = norm(im.cropped(to: CGRect(x: w * CGFloat(k.l), y: h * (1 - CGFloat(k.t) - hf), width: w * wf, height: h * hf)))
             }
             if !noColor { im = MEngineColor.apply(im, c, local: local, ratio: ratio) }
+            if !noColor, c.fxStack != nil { im = MFxStack.applyClipCI(im, c, local: local, ratio: ratio) }      // «Панель эффектов» — после цвета
         }
         if let kg = c.keying, kg.on { im = MEngineFx.key(im, kg, ratio: ratio) }      // вырезание фона — после цвета, до размера и места
         let w = max(1, im.extent.width), h = max(1, im.extent.height)

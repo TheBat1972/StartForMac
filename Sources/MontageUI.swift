@@ -2005,6 +2005,7 @@ struct MontagePreview: View {
                 }
                 if let c = editorClip, !(m.playerURL != nil && m.isPlaying) { MFrameEditor(m: m, id: c.id).padding(frameFit).offset(m.viewPan) }
                 if let c = m.selected, c.adj == true, c.hide != nil, m.sourcePath == nil, !(m.playerURL != nil && m.isPlaying) { MHideEditor(m: m, id: c.id).padding(frameFit).offset(m.viewPan) }
+                if let c = m.selected, m.sourcePath == nil, !(m.playerURL != nil && m.isPlaying) { MFxRegionLayer(m: m, id: c.id).padding(frameFit).offset(m.viewPan) }   // области «Панели эффектов»
                 if let c = editorClip, (c.keys?.count ?? 0) >= 2, !(m.playerURL != nil && m.isPlaying) { MPathEditor(m: m, id: c.id).padding(frameFit).offset(m.viewPan) }   // пока видео идёт, рамка не нужна
                 // «до и после»: линию и подписи рисует сам движок в кадре (MEngineCompositor.splitMarks); поверх — только ручка, за которую шторка тянется
                 if m.splitCompare != nil, m.engineActive, m.sourcePath == nil {

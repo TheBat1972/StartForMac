@@ -1,5 +1,31 @@
 # Что нового / What's new
 
+### Версия 27.2
+
+**Добавлено**
+
+- «Монтаж» → «Панель эффектов» у клипа и у корректирующего слоя: несколько эффектов подряд (размытие, мозаика, резкость, цвет, чёрно-белое, стили), каждый — на весь кадр или только в областях (прямоугольники и овалы, мягкий край, «везде, кроме областей»); области тянутся мышкой в окне просмотра.
+
+**Изменено**
+
+**Исправлено**
+
+- «Файл менеджер»: копирование в корень устройства MTP на Nintendo Switch (DBI) больше не выдаёт «Объект не найден на телефоне».
+- «Нарды»: снова можно занять пункты у головы соперника, если это даёт шесть пунктов подряд через угол доски.
+
+### Version 27.2
+
+**Added**
+
+- Video Editor → “Effects Panel” for a clip and an adjustment layer: several effects in a row (blur, mosaic, sharpen, colour, black and white, styles), each on the whole frame or only in regions (rectangles and ovals, soft edge, “everywhere except the regions”); regions are dragged in the viewer.
+
+**Changed**
+
+**Fixed**
+
+- File Manager: copying to the root of an MTP device on Nintendo Switch (DBI) no longer fails with “Object not found on the phone”.
+- Backgammon: points next to the opponent's starting point can be taken again when this makes six points in a row across the corner of the board.
+
 ### Версия 27.1
 
 **Добавлено**
