@@ -180,8 +180,27 @@ enum MEngineFx {
         return im
     }
 
+    /// Маска «Человек и предмет» для «Панели эффектов»: на «родном» кадре клипа, край и мягкость — как у маски, без инверсии
+    static func autoMaskRaw(_ im0: CIImage, _ c: MClip, local: Double) -> CIImage? {
+        guard let am = c.activeMask else { return nil }
+        let ext = im0.extent
+        let srcT = c.inPoint + local * c.speed
+        guard var m = maskFrame(am.dir, Int(((srcT - am.from) * Double(am.fps)).rounded(.down))) else { return nil }
+        m = m.transformed(by: CGAffineTransform(scaleX: ext.width / max(1, m.extent.width), y: ext.height / max(1, m.extent.height)))
+            .transformed(by: CGAffineTransform(translationX: ext.minX, y: ext.minY))
+        let toSrc = ext.width / CGFloat(max(1, am.w))
+        let r = Double(am.w) / 1280
+        if am.grow != 0 {
+            let passes = CGFloat(min(12, max(1, Int((Double(abs(am.grow)) * r).rounded()))))
+            m = m.clampedToExtent().applyingFilter(am.grow > 0 ? "CIMorphologyMaximum" : "CIMorphologyMinimum",
+                                                   parameters: [kCIInputRadiusKey: passes * toSrc]).cropped(to: ext)
+        }
+        if am.feather > 0.01 { m = MEngineTrans.blur(m, CGFloat(am.feather * 6 * r) * toSrc) }
+        return m.cropped(to: ext)
+    }
+
     static func autoMask(_ im0: CIImage, _ c: MClip, local: Double) -> CIImage {
-        guard let am = c.activeMask else { return im0 }
+        guard let am = c.activeMask, am.mode != 5 else { return im0 }       // 5 — маска только для «Панели эффектов»
         let ext = im0.extent
         let srcT = c.inPoint + local * c.speed
         guard var m = maskFrame(am.dir, Int(((srcT - am.from) * Double(am.fps)).rounded(.down))) else { return im0 }

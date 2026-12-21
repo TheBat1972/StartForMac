@@ -1586,9 +1586,16 @@ enum MontageRender {
                     default: bg = "eq=brightness=\(n(-0.1 - amount * 0.7)):saturation=\(n(1 - amount * 0.5))"
                     }
                     let mode = am.mode, mw = am.w, mh = am.h
+                    // «Панель эффектов» берёт ту же маску: отдельной веткой, с отражением, поворотом и обрезкой, как у кадра клипа
+                    let fxUse = MFxStack.maskUsers(c) > 0, fxGeo = MFxStack.maskGeometry(c, n: n)
                     cuts.append((filters.count, { inL, outL in
-                        var l = ["[\(inL)]scale=\(mw):\(mh):flags=bicubic,setsar=1[mv\(st)]", mk + "[mm\(st)]"]
-                        if mode == 0 {
+                        var l = ["[\(inL)]scale=\(mw):\(mh):flags=bicubic,setsar=1[mv\(st)]",
+                                 mk + (fxUse ? ",split=2[mm\(st)][fxa\(st)]" : "[mm\(st)]")]
+                        if fxUse { l.append("[fxa\(st)]\(fxGeo)[fxam\(st)]") }
+                        if mode == 5 {                     // маска только для «Панели эффектов»: кадр не меняется
+                            l = ["[\(inL)]null[\(outL)]", mk + (fxUse ? ",split=2[mm\(st)][fxa\(st)]" : "[mm\(st)]"), "[mm\(st)]nullsink"]
+                            if fxUse { l.append("[fxa\(st)]\(fxGeo)[fxam\(st)]") }
+                        } else if mode == 0 {
                             l.append("[mv\(st)][mm\(st)]alphamerge[\(outL)]")
                         } else {
                             l += ["[mv\(st)]split[ma\(st)][mb\(st)]", "[mb\(st)]\(bg)[mbb\(st)]", "[ma\(st)][mm\(st)]alphamerge[maa\(st)]",
@@ -1798,7 +1805,8 @@ enum MontageRender {
                 if !fxItems.isEmpty {
                     // «Панель эффектов»: после цвета, стиля и вторичной коррекции, до вырезания фона и размера; области — в долях кадра клипа
                     let cc = c, tag = "\(step)px", kw = Double(W) / 1920, loc = "(T+\(n(v.cs - c.start)))"
-                    cuts.append((filters.count, { inL, outL in MFxStack.lines(cc, items: fxItems, tag: tag, inL: inL, outL: outL, loc: loc, kw: kw, n: n) }))
+                    let amIn: String? = (c.activeMask != nil && v.maskIndex >= 0 && MFxStack.maskUsers(c) > 0) ? "fxam\(step)" : nil
+                    cuts.append((filters.count, { inL, outL in MFxStack.lines(cc, items: fxItems, tag: tag, inL: inL, outL: outL, loc: loc, kw: kw, amIn: amIn, n: n) }))
                     filters.append("null")
                 }
                 if let kg = c.keying, kg.on {

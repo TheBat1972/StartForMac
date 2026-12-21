@@ -12,7 +12,7 @@ struct MAutoMask: Codable, Equatable {
     var to = 0.0             // по какое
     var fps = 25             // частота кадров маски
     var w = 0, h = 0         // размер, к которому приводится клип перед маской
-    var mode = 1             // 0 убрать фон (прозрачный), 1 размыть, 2 чёрно-белый, 3 затемнить
+    var mode = 1             // 0 убрать фон (прозрачный), 1 размыть, 2 чёрно-белый, 3 затемнить, 4 цвет, 5 ничего (маска для «Панели эффектов»)
     var amount = 0.7         // сила размытия, обесцвечивания или затемнения
     var grow = 0             // край: −6 сжать … +6 расширить
     var feather = 0.3        // мягкость края
@@ -30,7 +30,7 @@ struct MAutoMask: Codable, Equatable {
     var shapeKind: Int? = nil          // фигура-вырез (овал, звезда …): вместо контура объекта; повторяет его движение
     var shapeRect: [Double]? = nil     // где поставили фигуру: x, y, ширина, высота (доли кадра)
     var shapeTime: Double? = nil       // время исходника кадра, где фигуру поставили
-    static let names = ["Убрать фон", "Размыть фон", "Фон чёрно-белый", "Затемнить фон", "Поправить цвет фона"]
+    static let names = ["Убрать фон", "Размыть фон", "Фон чёрно-белый", "Затемнить фон", "Поправить цвет фона", "Только для панели эффектов"]
 
     init() {}
     enum CodingKeys: String, CodingKey { case dir, from, to, fps, w, h, mode, amount, grow, feather, invert, people, picked, area, cExp, cSat, cWarm, strokes, savedTime, pickPt, areaRect, shapeKind, shapeRect, shapeTime }

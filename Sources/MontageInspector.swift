@@ -724,7 +724,7 @@ struct MontageInspector: View {
                         fxSliderT(T("Экспозиция"), am.cExp, -2...2, String(format: "%+.1f", am.cExp), reset: 0) { v in maskSet { $0.cExp = v } }
                         fxSliderT(T("Цветность"), am.cSat, 0...2, "\(Int((am.cSat * 100).rounded()))%", reset: 1) { v in maskSet { $0.cSat = v } }
                         fxSliderT(T("Теплота"), am.cWarm, -1...1, "\(Int((am.cWarm * 100).rounded()))%", reset: 0) { v in maskSet { $0.cWarm = v } }
-                    } else if am.mode != 0 {
+                    } else if am.mode != 0 && am.mode != 5 {
                         fxSliderT(T("Сила"), am.amount, 0...1, "\(Int((am.amount * 100).rounded()))%", reset: 0.7) { v in maskSet { $0.amount = v } }
                     }
                     fxSliderT(T("Край"), Double(am.grow), -6...6, am.grow == 0 ? T("как есть") : (am.grow > 0 ? "+\(am.grow)" : "\(am.grow)"), reset: 0) { v in maskSet { $0.grow = Int(v.rounded()) } }

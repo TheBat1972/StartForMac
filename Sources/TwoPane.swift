@@ -1029,12 +1029,30 @@ final class TPState: ObservableObject {
         for s in RemoteStore.load() { add("🌐 " + s.name) { [weak self] in self?.connectRemote(pane, s, index: index) } }
         add(T("Серверы FTP, SFTP, HTTP…")) { [weak self] in self?.showRemoteManager(pane: pane, index: index) }
         menu.addItem(.separator())
-        let devs = MTPScanner.scan()          // свежий опрос USB в момент нажатия
-        if devs.map({ $0.id }) != mtpDevices.map({ $0.id }) { mtpDevices = devs }
-        if devs.isEmpty {
-            menu.addItem(NSMenuItem(title: T("Android: не найден (на телефоне выберите «Передача файлов»)"), action: nil, keyEquivalent: ""))
+        // устройства: пока меню открыто, список обновляется раз в секунду — подключённый телефон или Switch появляется сразу
+        let devStart = menu.items.count
+        var shown: [UInt64]? = nil
+        var hintShown = false
+        func fillDevices() {
+            let devs = MTPScanner.scan()
+            let hint = devs.isEmpty && MTPScanner.switchWithoutMTP
+            if shown == devs.map({ $0.id }), hint == hintShown { return }
+            shown = devs.map { $0.id }
+            hintShown = hint
+            if devs.map({ $0.id }) != mtpDevices.map({ $0.id }) { mtpDevices = devs }
+            while menu.items.count > devStart { menu.removeItem(at: devStart) }
+            if devs.isEmpty {
+                menu.addItem(NSMenuItem(title: T("Android: не найден (на телефоне выберите «Передача файлов»)"), action: nil, keyEquivalent: ""))
+                if hint {
+                    menu.addItem(NSMenuItem(title: T("Nintendo Switch: в DBI выберите «Запустить MTP соединение»"), action: nil, keyEquivalent: ""))
+                }
+            }
+            for d in devs { add("📱 " + d.name) { [weak self] in self?.connectMTP(pane, d, index: index) } }
         }
-        for d in devs { add("📱 " + d.name) { [weak self] in self?.connectMTP(pane, d, index: index) } }
+        fillDevices()
+        let timer = Timer(timeInterval: 1, repeats: true) { _ in fillDevices() }
+        RunLoop.main.add(timer, forMode: .eventTracking)        // меню открыто — главный цикл в режиме отслеживания
+        defer { timer.invalidate() }
         if let w = window, let ev = NSApp.currentEvent, let v = w.contentView {
             NSMenu.popUpContextMenu(menu, with: ev, for: v)
         }

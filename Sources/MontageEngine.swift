@@ -827,22 +827,27 @@ enum MEngineGeometry {
         let local = t - c.start
         var im = norm(src)
         if !baked {
+            // маска «Человек и предмет» для «Панели эффектов»: проходит те же отражение, поворот и обрезку, что и кадр
+            var fxm: CIImage? = (!noColor && MFxStack.maskUsers(c) > 0) ? MEngineFx.autoMaskRaw(im, c, local: local) : nil
             if c.activeMask != nil { im = MEngineFx.autoMask(im, c, local: local) }        // маска по объекту — на «родном» кадре, до отражения и обрезки
-            if c.flipH == true { im = norm(im.transformed(by: CGAffineTransform(scaleX: -1, y: 1))) }
-            if c.flipV == true { im = norm(im.transformed(by: CGAffineTransform(scaleX: 1, y: -1))) }
+            func both(_ f: (CIImage) -> CIImage) { im = f(im); fxm = fxm.map(f) }
+            if c.flipH == true { both { norm($0.transformed(by: CGAffineTransform(scaleX: -1, y: 1))) } }
+            if c.flipV == true { both { norm($0.transformed(by: CGAffineTransform(scaleX: 1, y: -1))) } }
             switch (c.rot ?? 0) % 4 {          // по часовой стрелке (у Core Image положительный угол — против)
-            case 1: im = norm(im.transformed(by: CGAffineTransform(rotationAngle: -.pi / 2)))
-            case 2: im = norm(im.transformed(by: CGAffineTransform(rotationAngle: .pi)))
-            case 3: im = norm(im.transformed(by: CGAffineTransform(rotationAngle: .pi / 2)))
+            case 1: both { norm($0.transformed(by: CGAffineTransform(rotationAngle: -.pi / 2))) }
+            case 2: both { norm($0.transformed(by: CGAffineTransform(rotationAngle: .pi))) }
+            case 3: both { norm($0.transformed(by: CGAffineTransform(rotationAngle: .pi / 2))) }
             default: break
             }
             if !c.animCrop, !cropBaked, let k = c.crop, k.isActive {
-                let w = im.extent.width, h = im.extent.height
                 let wf = CGFloat(max(0.1, 1 - k.l - k.r)), hf = CGFloat(max(0.1, 1 - k.t - k.b))
-                im = norm(im.cropped(to: CGRect(x: w * CGFloat(k.l), y: h * (1 - CGFloat(k.t) - hf), width: w * wf, height: h * hf)))
+                both { x in
+                    let w = x.extent.width, h = x.extent.height
+                    return norm(x.cropped(to: CGRect(x: w * CGFloat(k.l), y: h * (1 - CGFloat(k.t) - hf), width: w * wf, height: h * hf)))
+                }
             }
             if !noColor { im = MEngineColor.apply(im, c, local: local, ratio: ratio) }
-            if !noColor, c.fxStack != nil { im = MFxStack.applyClipCI(im, c, local: local, ratio: ratio) }      // «Панель эффектов» — после цвета
+            if !noColor, c.fxStack != nil { im = MFxStack.applyClipCI(im, c, local: local, ratio: ratio, am: fxm) }      // «Панель эффектов» — после цвета
         }
         if let kg = c.keying, kg.on { im = MEngineFx.key(im, kg, ratio: ratio) }      // вырезание фона — после цвета, до размера и места
         let w = max(1, im.extent.width), h = max(1, im.extent.height)

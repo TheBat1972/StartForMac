@@ -547,6 +547,11 @@ struct MontageTimelineZone: View {
                         Divider()
                         Button(T("Копировать свойства клипа") + "\t⌥⌘C") { m.copyProps() }.disabled(m.selected == nil)
                         Button(T("Вставить свойства на выбранные") + "\t⌥⌘V") { m.pasteProps() }.disabled(!m.canPasteProps)
+                        Divider()
+                        Button(T("Копировать эффекты клипа")) { if let c = m.selected { m.fxCopy(c.id) } }
+                            .disabled((m.selected?.fxStack ?? []).isEmpty)
+                        Button(T("Вставить эффекты на выбранные")) { m.fxPaste() }
+                            .disabled(MFxStack.clipboard.isEmpty || m.selection == nil)
                     } label: { Text("") }
                         .menuStyle(.borderlessButton).fixedSize().mMenuIcon("doc.on.doc", .blue)
                         .help(T("Копирование") + ": " + T("Копировать выделенное (⌘C), вставить на место указателя (⌘V), сделать копию сразу за выделенным (⌘D)"))
@@ -689,6 +694,11 @@ struct MontageTimelineZone: View {
                     Button { m.setMarkOut() } label: { MBracketTile("]") }
                         .buttonStyle(.borderless)
                         .help(T("Конец диапазона (]): с положения маркера; ⌥] — удалить всё после зоны. Как O. ⌥X — убрать отметки, Del — удалить зону"))
+                    }
+                    MToolGroup {
+                    Button { MFxPanelWindow.shared.show(m) } label: { MIconTile("square.stack.3d.up", .purple) }
+                        .buttonStyle(.borderless)
+                        .help(T("Панель эффектов: несколько эффектов подряд у выбранного клипа или корректирующего слоя, на весь кадр или в областях, с ключами и слежением"))
                     }
                     Spacer()
                     MToolGroup {
@@ -3795,6 +3805,21 @@ struct MClipView: View {
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 12)
+            }
+            if (clip.fxStack ?? []).contains(where: { $0.on }) {
+                // значок «fx»: у клипа есть эффекты из «Панели эффектов»; щелчок выбирает клип и открывает панель
+                Text("fx").font(.system(size: 9, weight: .heavy, design: .rounded)).foregroundColor(.white)
+                    .padding(.horizontal, 4).padding(.vertical, 1)
+                    .background(Capsule().fill(Color(red: 0.55, green: 0.30, blue: 0.85)))
+                    .overlay(Capsule().stroke(Color.white.opacity(0.7), lineWidth: 0.5))
+                    .contentShape(Capsule())
+                    .highPriorityGesture(TapGesture().onEnded {
+                        m.selection = clip.id
+                        MFxPanelWindow.shared.show(m)
+                    })
+                    .help(Tf("Эффекты: %@ — открыть «Панель эффектов»", "\((clip.fxStack ?? []).filter { $0.on }.count)"))
+                    .padding(.top, 4).padding(.trailing, 8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
             if let ks = clip.keys, !ks.isEmpty {
                 ZStack(alignment: .topLeading) {

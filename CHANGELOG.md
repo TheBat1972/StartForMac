@@ -4,9 +4,12 @@
 
 **Добавлено**
 
-- «Монтаж» → «Панель эффектов» у клипа и у корректирующего слоя: несколько эффектов подряд (размытие, мозаика, резкость, цвет, чёрно-белое, стили), каждый — на весь кадр или только в областях (прямоугольники и овалы, мягкий край, «везде, кроме областей»); области тянутся мышкой в окне просмотра.
+- «Монтаж» → «Панель эффектов» у клипа и у корректирующего слоя: несколько эффектов подряд (размытие, мозаика, резкость, цвет, чёрно-белое, стили), каждый — на весь кадр или только в областях (прямоугольники и овалы, мягкий край, «везде, кроме областей»); области тянутся мышкой в окне просмотра; ключи силы и областей, слежение области за предметом, ограничение маской «Человек и предмет» (режим маски «Только для панели эффектов»), замена эффекта другим и копия эффекта, плавность ключей, «Показать маску», копирование эффектов между клипами, значок «fx» на клипе, эффекты по ритму музыки; новые эффекты: размытие движения, «оставить один цвет», свечение, виньетка, сепия, негатив, зерно, тряска камеры.
 
 **Изменено**
+
+- «Файл менеджер»: на телефоны и другие устройства MTP (в том числе Nintendo Switch с DBI) копируются файлы больше 4 ГБ.
+- «Файл менеджер»: в открытом меню дисков подключённый телефон или Nintendo Switch появляется сразу, без повторного открытия меню; если Switch подключена не в режиме MTP, там же подсказка.
 
 **Исправлено**
 
@@ -17,9 +20,12 @@
 
 **Added**
 
-- Video Editor → “Effects Panel” for a clip and an adjustment layer: several effects in a row (blur, mosaic, sharpen, colour, black and white, styles), each on the whole frame or only in regions (rectangles and ovals, soft edge, “everywhere except the regions”); regions are dragged in the viewer.
+- Video Editor → “Effects Panel” for a clip and an adjustment layer: several effects in a row (blur, mosaic, sharpen, colour, black and white, styles), each on the whole frame or only in regions (rectangles and ovals, soft edge, “everywhere except the regions”); regions are dragged in the viewer; keyframes for strength and regions, region tracking, limiting to the “Person and object” mask (“Effects panel only” mask mode), replacing an effect with another and duplicating it, keyframe easing, “Show mask”, copying effects between clips, an “fx” badge on the clip, effects to the music beat; new effects: motion blur, keep one colour, glow, vignette, sepia, negative, grain, camera shake.
 
 **Changed**
+
+- File Manager: files larger than 4 GB can be copied to phones and other MTP devices (including Nintendo Switch with DBI).
+- File Manager: a connected phone or Nintendo Switch appears in the open drives menu right away, without reopening it; if the Switch is not in MTP mode, a hint is shown there.
 
 **Fixed**
 

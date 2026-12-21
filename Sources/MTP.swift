@@ -39,6 +39,7 @@ enum MTPLog {
 struct MTPDeviceInfo: Identifiable {
     let id: UInt64          // номер записи в реестре IOKit
     let name: String
+    var nintendo = false    // Nintendo Switch с DBI: при подключении долго ответа не ждём
 }
 
 struct MTPEntry {
@@ -177,12 +178,22 @@ enum MTPScanner {
         IORegistryEntryCreateCFProperty(svc, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String
     }
 
+    private static func searchInt(_ svc: io_registry_entry_t, _ key: String) -> Int? {
+        let opts = IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)
+        return (IORegistryEntrySearchCFProperty(svc, kIOServicePlane, key as CFString, kCFAllocatorDefault, opts) as? NSNumber)?.intValue
+    }
+
     private static var lastSignature = ""
 
     /// Устройства с интерфейсом «Still Image / MTP» (так Android показывает режим «Передача файлов»)
     /// или с интерфейсом, в названии которого есть MTP (так делают некоторые производители)
+    /// Подключена Nintendo Switch, но MTP на ней не запущен (последний опрос)
+    private(set) static var switchWithoutMTP = false
+
     static func scan() -> [MTPDeviceInfo] {
         var result: [MTPDeviceInfo] = []
+        var switchSeen = false
+        defer { switchWithoutMTP = switchSeen && result.isEmpty }
         var dump: [String] = []
         var it: io_iterator_t = 0
         guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOUSBHostInterface"), &it) == KERN_SUCCESS else { return [] }
@@ -195,18 +206,22 @@ enum MTPScanner {
             let ifName = strProp(svc, "USB Interface Name") ?? ""
             dump.append("iface class=\(cls) sub=\(sub) proto=\(pro) name=\"\(ifName)\" product=\"\(searchString(svc, "USB Product Name") ?? "")\"")
             let prod = searchString(svc, "USB Product Name") ?? searchString(svc, "kUSBProductString") ?? ""
+            // Nintendo Switch: MTP — только когда в DBI запущен MTP (6/1/1). Интерфейс 255/255/255 «DBI» — «Установка через DBIbackend»
+            // (свой протокол, не MTP), класс 3 — сама приставка без DBI: тут только подсказка
+            let nintendo = searchInt(svc, "idVendor") == 0x057E || prod.uppercased() == "DBI"
             // стандартный интерфейс MTP/PTP, либо «производительский» (255/255/0 — так MTP показывают Samsung и ридеры)
             let isMTP = (cls == 6 && sub == 1 && pro == 1)
                 || ifName.uppercased().contains("MTP")
                 || (cls == 255 && prod.uppercased().contains("MTP"))
                 || (cls == 255 && sub == 255 && pro == 0)
+            if nintendo, !isMTP { switchSeen = true }
             if isMTP {
                 var rid: UInt64 = 0
                 if IORegistryEntryGetRegistryEntryID(svc, &rid) == KERN_SUCCESS {
                     let product = searchString(svc, "USB Product Name") ?? searchString(svc, "kUSBProductString") ?? "Android"
                     let vendor = searchString(svc, "USB Vendor Name") ?? searchString(svc, "kUSBVendorString") ?? ""
                     let name = (vendor.isEmpty || product.lowercased().contains(vendor.lowercased())) ? product : vendor + " " + product
-                    result.append(MTPDeviceInfo(id: rid, name: name))
+                    result.append(MTPDeviceInfo(id: rid, name: name, nintendo: nintendo))
                 }
             }
             IOObjectRelease(svc)
@@ -234,6 +249,7 @@ final class MTPSession {
     private var maxIn = 512
     private var maxOut = 512
     private var tid: UInt32 = 0
+    private var ioTimeout: TimeInterval = 30
     private(set) var dead = false
 
     private static var cache: [UInt64: MTPSession] = [:]
@@ -246,6 +262,12 @@ final class MTPSession {
         let s = try MTPSession(info: info)
         cache[info.id] = s
         return s
+    }
+
+    /// Сеанс с устройством уже открыт и жив
+    static func isOpen(_ id: UInt64) -> Bool {
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        return cache[id].map { !$0.dead } ?? false
     }
 
     deinit {
@@ -373,6 +395,9 @@ final class MTPSession {
         MTPLog.log("каналы: in=0x\(String(ep.bulkIn, radix: 16)) (пакет \(ep.maxIn)), out=0x\(String(ep.bulkOut, radix: 16)) (пакет \(ep.maxOut))")
         iface = ifc
 
+        // приставка, не дождавшись ответа, через пару секунд переподключается сама: долго ждать бессмысленно
+        if info.nintendo { ioTimeout = 3 }
+        defer { ioTimeout = 30 }
         do {
             try run(0x1002, [1])                       // OpenSession
         } catch MTPError.response(0x201E) {             // сеанс уже открыт
@@ -395,7 +420,7 @@ final class MTPSession {
         let sem = DispatchSemaphore(value: 0)
         var status: IOReturn = kIOReturnSuccess
         var count = 0
-        try pipe.enqueueIORequest(with: data, completionTimeout: 30) { st, n in
+        try pipe.enqueueIORequest(with: data, completionTimeout: ioTimeout) { st, n in
             status = st
             count = n
             sem.signal()
@@ -423,7 +448,7 @@ final class MTPSession {
 
     private func header(len: Int, type: UInt16, code: UInt16, tid: UInt32) -> Data {
         var d = Data()
-        d.putU32(UInt32(truncatingIfNeeded: len))
+        d.putU32(len > 0xFFFF_FFFF ? 0xFFFF_FFFF : UInt32(len))     // данные больше 4 ГБ: длина «неизвестна», размер уже сообщён заранее
         d.putU16(type)
         d.putU16(code)
         d.putU32(tid)
@@ -624,11 +649,31 @@ final class MTPSession {
     /// Описание нового объекта. Корень хранилища одни устройства понимают как 0 (Android), другие только как 0xFFFFFFFF
     /// (по стандарту MTP; например, DBI на Nintendo Switch) — при отказе пробуем второй вариант
     private func sendInfo(storage: UInt32, parent: UInt32, _ info: Data) throws -> (code: UInt16, params: [UInt32]) {
-        guard parent == 0xFFFF_FFFF || parent == 0 else { return try run(0x100C, [storage, parent], sendSize: info.count, sendChunk: oneShot(info)) }
+        try withRoot(parent) { p in try run(0x100C, [storage, p], sendSize: info.count, sendChunk: oneShot(info)) }
+    }
+
+    private func withRoot(_ parent: UInt32, _ op: (UInt32) throws -> (code: UInt16, params: [UInt32])) throws -> (code: UInt16, params: [UInt32]) {
+        guard parent == 0xFFFF_FFFF || parent == 0 else { return try op(parent) }
         do {
-            return try run(0x100C, [storage, 0], sendSize: info.count, sendChunk: oneShot(info))
+            return try op(0)
         } catch MTPError.response(let code) where code == 0x2009 || code == 0x201D {
-            return try run(0x100C, [storage, 0xFFFF_FFFF], sendSize: info.count, sendChunk: oneShot(info))
+            return try op(0xFFFF_FFFF)
+        }
+    }
+
+    /// Описание файла больше 4 ГБ: SendObjectPropList (размер 64-битный, в параметрах команды), в списке свойств — имя файла
+    private func sendPropList(storage: UInt32, parent: UInt32, name: String, size: Int64) throws -> (code: UInt16, params: [UInt32]) {
+        var d = Data()
+        d.putU32(1)                 // число свойств
+        d.putU32(0)                 // объект (ещё не создан)
+        d.putU16(0xDC07)            // имя файла
+        d.putU16(0xFFFF)            // строка
+        d.putStr(name)
+        let hi = UInt32(truncatingIfNeeded: UInt64(size) >> 32), lo = UInt32(truncatingIfNeeded: UInt64(size))
+        do {
+            return try withRoot(parent) { p in try run(0x9808, [storage, p, 0x3000, hi, lo], sendSize: d.count, sendChunk: oneShot(d)) }
+        } catch MTPError.response(0x2005) {
+            throw MTPError.protocolError(T("Устройство не принимает файлы больше 4 ГБ") + ": " + name)
         }
     }
 
@@ -637,11 +682,15 @@ final class MTPSession {
         lock.lock(); defer { lock.unlock() }
         let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
         let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
-        guard size < 0xFFFF_FF00 else { throw MTPError.protocolError(T("Файл больше 4 ГБ: пока не поддерживается") + ": " + url.lastPathComponent) }
         let date = (attrs[.modificationDate] as? Date) ?? Date()
         let p: UInt32 = parent == 0xFFFF_FFFF ? 0 : parent
-        let info = objectInfo(name: url.lastPathComponent, format: 0x3000, size: UInt32(size), assoc: 0, date: date)
-        let r = try sendInfo(storage: storage, parent: p, info)
+        let r: (code: UInt16, params: [UInt32])
+        if size >= 0xFFFF_FFFF {
+            r = try sendPropList(storage: storage, parent: p, name: url.lastPathComponent, size: size)
+        } else {
+            let info = objectInfo(name: url.lastPathComponent, format: 0x3000, size: UInt32(size), assoc: 0, date: date)
+            r = try sendInfo(storage: storage, parent: p, info)
+        }
         let handle = r.params.count >= 3 ? r.params[2] : 0
         let fh = try FileHandle(forReadingFrom: url)
         defer { try? fh.close() }
