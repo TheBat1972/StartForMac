@@ -323,6 +323,7 @@ struct MAnimView: View {
                                   begin: { m.checkpoint() })
                 }
             }
+            .mKeyMark(abs(k.t - m.keyLocal(c)) < 0.04)
         }
         }
     }

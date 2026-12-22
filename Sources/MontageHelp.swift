@@ -66,14 +66,16 @@ enum MontageHelp {
             ("Полный экран", "Просмотр на весь экран с перемоткой по всему монтажу."),
         ]),
         s("clip", "slider.horizontal.3", "Свойства клипа", [
+            ("Порядок", "У видео и картинок сверху стабилизация, появление и затухание, затем разделы: переход, время и скорость, цвет и изображение, звук, анимация, размер и место, обрезка кадра, шум и объектив, кеинг, автоматическая маска, ручная маска. Раскрытый раздел сам прокручивается вверх. Эффекты кадра (деформация, свет и вспышки, стили) — в «Панели эффектов»."),
             ("Скорость и время", "Скорость клипа, плавное ускорение, задом наперёд, стоп-кадр. Звук при изменении скорости сохраняет высоту."),
-            ("Размер и место", "Рамка в окне просмотра: тяните клип, углы меняют размер, кружок над рамкой поворачивает (⇧ — шагами по 15°). Клип прилипает к краям и центру кадра и других клипов; ⇧ или ⌃ — двигать только по одной оси; Esc отменяет. Есть ползунки, поворот на 90°, отражение и обрезка."),
+            ("Размер и место", "Рамка в окне просмотра: тяните клип, углы меняют размер, кружок над рамкой поворачивает (⇧ — шагами по 15°), рамка поворачивается вместе с клипом. Клип прилипает к краям и центру кадра и других клипов; ⇧ или ⌃ — двигать только по одной оси; Esc отменяет. Есть ползунки, поворот на 90°, отражение и обрезка."),
+            ("Геометрия", "Третья кнопка рядом с «Размером» и «Обрезкой» над окном просмотра: на рамке четыре зелёных кружка, каждый угол видео или картинки тянется сам по себе — для перспективы, «вписать в экран» на другом кадре и других искажений. Двигается вместе с клипом и меняется по ключам. Отмена — «Сбросить геометрию» в разделе «Размер и место». Вывернуть кадр «бантиком» нельзя; у клипа с анимированной обрезкой режим не действует."),
             ("Прозрачность и наложение", "Прозрачность клипа и режим наложения на то, что под ним: умножение, экран, перекрытие, мягкий свет и другие."),
             ("Стабилизация", "Слабая, средняя или сильная — убирает дрожание камеры."),
             ("Выключить", "«Выкл.» — клип не виден и не слышен, но остаётся на столе."),
         ]),
         s("motion", "point.topleft.down.curvedto.point.bottomright.up", "Движение и ключевые кадры", [
-            ("Ключи", "Поставьте маркер, измените место, размер, поворот, прозрачность, цвет или громкость — и поставьте ключ. Между ключами значение плавно меняется. Ключи видны ромбиками на клипе: их можно тянуть и удалять."),
+            ("Ключи", "Поставьте маркер, измените место, размер, поворот, прозрачность, цвет или громкость — и поставьте ключ. Между ключами значение плавно меняется. Ключи видны ромбиками на клипе: их можно тянуть и удалять. В списке ключей оранжевым выделен тот, на котором стоит указатель."),
             ("Путь", "Готовые движения одним нажатием: по кругу, восьмёркой, волной. Путь правится мышкой прямо в кадре, рамка пути растягивает его, не меняя размер картинки."),
             ("Наезд и панорама", "Эффект Кена Бёрнса оживляет фото: плавный наезд, отъезд или панорама."),
             ("Анимация титров", "Титр может выезжать сбоку, появляться масштабом и уходить; подложка — «стираться»."),
@@ -84,33 +86,30 @@ enum MontageHelp {
             ("Автоцвет и баланс белого", "Одной кнопкой: подбираются яркость, контраст, цветность, теплота и тон по кадру; «Баланс белого» убирает только цветной оттенок."),
             ("Подбор по образцу", "Нажмите кнопку и щёлкните по клипу-образцу — выбранные клипы подгоняются под его цвет."),
             ("HDR", "Видео HDR с телефона переводится в обычный цвет, как у Apple, одинаково в просмотре и в выводе."),
-            ("Шум, плёнка и объектив", "Шумоподавление по кадру и по времени, убрать мерцание, исправление искажения объектива, плёночное зерно, свечение и гало."),
+            ("Шум и объектив", "Шумоподавление по кадру и по времени, убрать мерцание, исправление искажения объектива."),
         ]),
         s("fx", "square.stack.3d.up", "Панель эффектов", [
-            ("Как открыть", "Фиолетовая кнопка со стопкой на панели над линией времени (справа от кнопок зоны), кнопка «Панель эффектов…» в свойствах клипа или значок «fx» на клипе. Панель показывает клип, выбранный на столе: видео, картинку или корректирующий слой."),
-            ("Эффекты", "«Добавить эффект»: размытие, мозаика, резкость, размытие движения; экспозиция, яркость, контраст, цветность, чёрно-белое, теплота, оттенок, «оставить один цвет»; свечение, виньетка, сепия, негатив, зерно, тряска камеры; у видео и картинок — ещё все стили кадра. Эффекты действуют сверху вниз; порядок меняется стрелками. Название эффекта — это меню: эффект можно заменить другим, области сохранятся."),
+            ("Как открыть", "Кнопка «Эффекты» с фиолетовым значком на панели над линией времени (справа от кнопок зоны), кнопка «Панель эффектов…» в свойствах клипа или значок «fx» на клипе. Панель показывает клип, выбранный на столе: видео, картинку или корректирующий слой."),
+            ("Эффекты", "«Добавить эффект»: размытие, мозаика, резкость, размытие движения; экспозиция, яркость, контраст, цветность, чёрно-белое, теплота, оттенок, «оставить один цвет»; свечение, виньетка, сепия, негатив, зерно, тряска камеры; у видео и картинок — ещё деформация (рябь, волна, выпуклость, рыбий глаз, закручивание, калейдоскоп, перспектива, зеркало, полярные координаты), свет и вспышки (рассеивание, анаморфные блики, лучи света, блики объектива, неон, гало, вспышки, стробоскоп) и все стили кадра (их просмотр готовится несколько секунд). Эффекты действуют сверху вниз; порядок меняется стрелками. Название эффекта — это меню: эффект можно заменить другим, области сохранятся."),
             ("Сила, смешивание и наложение", "У каждого эффекта своё значение, «Смешивание» (сколько эффекта подмешивается к исходному кадру) и «Наложение» (как результат ложится на кадр: обычно или режимами экран, умножение и другие)."),
-            ("Области", "Без областей эффект действует на весь кадр. «+ Прямоугольник» и «+ Овал» добавляют области, сколько угодно; они тянутся мышкой в окне просмотра, квадратик в углу меняет размер; у каждой области свой цвет и номер — те же в панели и на кадре. У второй и следующих областей выбирается сложение: «Добавить», «Вычесть» (дырка: «овал минус прямоугольник»), «Пересечь» (только общая часть) или «Кроме общего» (обе области, но без того места, где они накладываются). «Мягкость края» и «Наоборот: везде, кроме областей»."),
-            ("Маска «Человек и предмет»", "Галочка «По маске «Человек и предмет»» ограничивает эффект найденным человеком или предметом, с «Наоборот» — фоном. Вместе с областями — человек внутри областей. Маску делают в свойствах клипа; чтобы она сама ничего не меняла, выберите режим «Только для панели эффектов»."),
+            ("Области", "Без областей эффект действует на весь кадр. Меню «Добавить область» (прямоугольник, овал, скруглённый прямоугольник, звезда, сердце, треугольник, ромб, шестиугольник) добавляет области, сколько угодно. «Нарисовать свою» в том же меню — обведите область мышкой прямо на кадре или щёлкайте по углам, замкнуть — щелчком по первой точке или кнопкой «Готово»; нарисованная область двигается, меняет размер и следит за предметом, как обычная. Области тянутся мышкой в окне просмотра, квадратик в углу меняет размер; у каждой области свой цвет и номер — те же в панели и на кадре. Форму готовой области можно сменить в её карточке. У второй и следующих областей выбирается сложение: «Добавить», «Вычесть» (дырка: «овал минус прямоугольник»), «Пересечь» (только общая часть) или «Кроме общего» (обе области, но без того места, где они накладываются). «Мягкость края» и «Наоборот: везде, кроме областей»."),
+            ("Маски клипа", "Эффект можно ограничить масками клипа: галочка «По автоматической маске» и отдельная галочка на каждую фигуру ручной маски (чего на клипе нет — неактивно). Выбранные маски и области складываются по порядку сверху вниз так же, как области: добавить, вычесть, пересечь или кроме общего; «Наоборот» берёт всё, что снаружи результата. Автоматическая и ручная маски могут быть на клипе одновременно. Чтобы маска сама ничего не меняла в кадре, выберите в свойствах клипа «Только для панели эффектов»."),
             ("Ключи силы", "Ромбик ◆ рядом со значением ставит ключ на указателе, стрелки ◀ ▶ — к соседнему ключу. Полоска ключей: щелчок по ромбику — перейти, перетаскивание — сдвинуть во времени. В списке ключей правится время и значение, выбирается характер перехода (по прямой, плавно, «пружина»), ключ удаляется."),
             ("Ключи и слежение областей", "У каждой области свои ключи: между ними она движется и меняет размер. Щелчок по «Область N» раскрывает её ключи. Кнопка-прицел — слежение: область сама идёт за предметом от указателя до конца клипа."),
             ("По ритму музыки", "Кнопка-метроном ставит ключи на биты музыки под клипом: эффект вспыхивает на каждом бите (на каждый бит, на каждый второй, на каждый такт)."),
             ("Показать маску", "Только в просмотре: белое — эффект действует, чёрное — нет, серое — частично."),
             ("Копирование и наборы", "Кнопки в шапке панели: скопировать эффекты клипа и вставить во все выбранные. Звёздочка — наборы: сохранить эффекты под именем и добавлять одним щелчком (наборы общие для всех проектов)."),
         ]),
-        s("frame", "wand.and.rays", "Эффекты кадра в свойствах", [
-            ("Деформация", "Выпуклость, рыбий глаз, закручивание, рябь, волна, перспектива, калейдоскоп, зеркало, полярные координаты."),
-            ("Свет и вспышки", "Рассеивание, анаморфные блики, лучи, блики объектива, неон, вспышки и стробоскоп."),
-            ("Стиль и помехи", "VHS, кинескоп, помехи, разделение RGB, рисунок, мультфильм, масло, акварель, двухцветные, ночное видение, тепловизор, бинокль."),
-        ]),
         s("mask", "person.crop.rectangle", "Маски и вырезание фона", [
-            ("Маска по человеку и предмету", "Раздел в свойствах клипа. Программа находит людей и предметы в каждом кадре; нужного можно выбрать щелчком, область — рамкой. Фон убирается, размывается, делается чёрно-белым, затемняется или поправляется по цвету; край, мягкость и инверсия настраиваются."),
-            ("Кисть и фигура", "Зелёной кистью закрасьте нужное, красной — лишнее; «Стереть» вырезает лишнее на всём клипе, «Ластик» убирает мазки. «Фигура» — вырез овалом, звездой, сердцем, который повторяет движение маски."),
+            ("Автоматическая маска", "Раздел в свойствах клипа (маска по человеку и предмету). Программа находит людей и предметы в каждом кадре; нужных и ненужных отмечают кистями; без мазков берутся все найденные. Фон убирается, размывается, делается чёрно-белым, затемняется или поправляется по цвету; край, мягкость и инверсия настраиваются. Только для видео: клип до 3 минут и не развёрнутый; счёт идёт в фоне, можно работать дальше."),
+            ("Кисть и фигура", "Зелёной кистью закрасьте нужное, красной — лишнее, «Ластик» убирает мазки; при повторном открытии мазки можно поправить. Список «Фигура» — вырез овалом, звездой, сердцем или своей фигурой («Своя — нарисовать»: обведите на кадре мышкой или щёлкайте по углам): она становится маской вместо контура объекта и движется вместе с ним. Фигуру тянут мышкой, за углы меняют размер; снова подвинуть её — выбрать тот же пункт списка."),
+            ("Ручная маска", "Раздел в свойствах клипа: фигуры, которые вы ставите и анимируете сами. «Добавить фигуру» — готовая или «Своя — нарисовать» прямо на кадре. В окне просмотра фигуру тянут, квадратиком меняют размер, кружком сверху поворачивают. Фигур сколько угодно: «Добавить», «Вычесть», «Пересечь», «Кроме общего». Галочка «Править в окне просмотра» прячет фигуры, чтобы они не мешали. Фон, край, мягкость и инверсия — как у автоматической. Ручную маску можно сочетать с автоматической: тогда фигуры складываются с ней, а общие настройки — в разделе «Автоматическая маска». Только для видео. Двигать фигуры в окне просмотра можно, пока раскрыт раздел «Ручная маска»; в остальное время видны только пунктирные контуры с номерами. Контуры показываются лишь на кадре своего клипа и идут вместе с ним: за размером, поворотом, геометрией и движением по ключам."),
+            ("Движение маски", "Переставьте указатель, нажмите «Ключ на маркере» и передвиньте фигуру (или просто передвиньте, когда ключей уже несколько). У каждого отрезка свой ход: ровно, плавно, разгон, торможение, ступенька или своя кривая Безье. Значок прицела следит за предметом и сам расставляет ключи — их можно поправить. Пропорции фигуры при этом не меняются: она только движется и вместе с предметом растёт или уменьшается. Ключи привязаны к кадрам исходника: разрезание, подрезка и скорость движение не сбивают."),
             ("Кеинг", "Вырезание зелёного или синего фона: готовые цвета и пипетка, допуск, мягкость края, подавление отсвета, сжатие и растушёвка края, показ маски."),
         ]),
         s("layers", "square.on.square.dashed", "Корректирующий слой и скрытие области", [
-            ("Корректирующий слой", "Титр без текста: цвет, размытие, мозаика и виньетка действуют на всё, что лежит под ним, пока слой стоит на столе. У слоя есть и «Панель эффектов»."),
-            ("Скрыть область", "Размытие или мозаика в рамке (лицо, номер, экран). Рамка движется по ключам или сама следит за предметом."),
+            ("Корректирующий слой", "Добавляется фиолетовой кнопкой с двумя квадратами слева от кнопки «Эффекты». Цвет, размытие, мозаика и виньетка действуют на всё, что лежит под ним, пока слой стоит на столе. У слоя есть и «Панель эффектов»."),
+            ("Скрыть область", "В том же меню. Размытие или мозаика в рамке (лицо, номер, экран). Рамка движется по ключам или сама следит за предметом, сохраняя свои пропорции."),
         ]),
         s("trans", "sparkles", "Переходы", [
             ("Переходы", "Наплыв, через чёрное, вспышка, сдвиги, шторки, диагональ, ирис, жалюзи, часы, спираль, мозаика, по маске-картинке, помехи, плёночный, засветка, разделение RGB, размытие, наезд, резкая панорама, жидкий, осколки, перелистывание."),
@@ -208,14 +207,16 @@ enum MontageHelp {
             ("Full screen", "Full-screen playback with scrubbing over the whole edit."),
         ]),
         s("clip", "slider.horizontal.3", "Clip properties", [
+            ("Order", "For videos and pictures: stabilization, fade in and fade out on top, then the sections: transition, time and speed, colour and image, sound, animation, size and position, crop, noise and lens, keying, automatic mask, manual mask. An expanded section scrolls up into view. Frame effects (distortion, light and flashes, styles) are in the Effects Panel."),
             ("Speed and time", "Clip speed, smooth ramp, reverse, freeze frame; sound keeps its pitch."),
-            ("Size and position", "Drag the clip in the viewer, corners resize, the circle rotates (⇧ — 15° steps). Snapping to frame and clip edges; ⇧ or ⌃ lock an axis; Esc cancels. Sliders, 90° turns, flip and crop."),
+            ("Size and position", "Drag the clip in the viewer, corners resize, the circle rotates (⇧ — 15° steps) and the frame turns with the clip. Snapping to frame and clip edges; ⇧ or ⌃ lock an axis; Esc cancels. Sliders, 90° turns, flip and crop."),
+            ("Distort", "The third button next to “Size” and “Crop” above the viewer: four green circles, each corner of a video or picture is dragged on its own — for perspective, fitting into a screen in another shot and other distortions. It follows the clip and can be keyframed. Undo with “Reset distortion” in “Size and position”. The picture cannot be folded over itself; the mode does not work on a clip with animated crop."),
             ("Opacity and blend", "Opacity and blend mode over what is below: multiply, screen, overlay, soft light and more."),
             ("Stabilization", "Weak, medium or strong."),
             ("Off", "“Off” keeps the clip on the timeline but hides it."),
         ]),
         s("motion", "point.topleft.down.curvedto.point.bottomright.up", "Motion and keyframes", [
-            ("Keyframes", "Move the playhead, change position, size, rotation, opacity, colour or volume and set a keyframe; values change smoothly between keyframes. Drag or delete the diamonds on the clip."),
+            ("Keyframes", "Move the playhead, change position, size, rotation, opacity, colour or volume and set a keyframe; values change smoothly between keyframes. Drag or delete the diamonds on the clip. The key at the playhead is highlighted orange in the key list."),
             ("Path", "Ready-made motion: circle, figure eight, wave. Edit the path in the frame; the path box stretches it without resizing the picture."),
             ("Ken Burns", "Zoom in, zoom out or pan to bring photos to life."),
             ("Title animation", "Titles slide in, scale in and out; plates can wipe."),
@@ -226,33 +227,30 @@ enum MontageHelp {
             ("Auto colour and white balance", "One button picks brightness, contrast, saturation, warmth and tint from the frame."),
             ("Match colour", "Click the button, then the reference clip: selected clips are matched to it."),
             ("HDR", "Phone HDR is converted to normal colour like Apple does, the same in viewer and export."),
-            ("Noise, film and lens", "Spatial and temporal noise reduction, deflicker, lens correction, film grain, glow and halation."),
+            ("Noise and lens", "Spatial and temporal noise reduction, deflicker, lens correction."),
         ]),
         s("fx", "square.stack.3d.up", "Effects panel", [
-            ("Opening", "The purple stack button above the timeline (right of the range buttons), “Effects Panel…” in clip properties, or the “fx” badge on a clip. The panel shows the clip selected on the timeline: video, picture or adjustment layer."),
-            ("Effects", "“Add effect”: blur, mosaic, sharpen, motion blur; exposure, brightness, contrast, saturation, black and white, warmth, hue, keep one colour; glow, vignette, sepia, negative, grain, camera shake; plus all frame styles for videos and pictures. Effects apply top to bottom; reorder with the arrows. The effect name is a menu to replace it, keeping its regions."),
+            ("Opening", "The “Effects” button with a purple icon above the timeline (right of the range buttons), “Effects Panel…” in clip properties, or the “fx” badge on a clip. The panel shows the clip selected on the timeline: video, picture or adjustment layer."),
+            ("Effects", "“Add effect”: blur, mosaic, sharpen, motion blur; exposure, brightness, contrast, saturation, black and white, warmth, hue, keep one colour; glow, vignette, sepia, negative, grain, camera shake; plus, for videos and pictures, distortion (ripple, wave, bulge, fisheye, twirl, kaleidoscope, perspective, mirror, polar coordinates), light and flashes (bloom, anamorphic flares, light rays, lens flare, neon, halation, flashes, strobe) and all frame styles (their preview takes a few seconds to prepare). Effects apply top to bottom; reorder with the arrows. The effect name is a menu to replace it, keeping its regions."),
             ("Value, mix and blend", "Each effect has its value, “Mix” (how much of it goes over the original) and “Blend” (normal or screen, multiply and other modes)."),
-            ("Regions", "Without regions an effect covers the whole frame. “+ Rectangle” and “+ Oval” add regions, dragged in the viewer, resized by the corner square. Each region has its own colour and number, the same in the panel and on the frame. From the second region on choose “Add”, “Subtract” (a hole), “Intersect” (common part only) or “Exclude overlap” (both regions, without the part where they overlap). Edge softness and “Inverse: everywhere except the regions”."),
-            ("Person and object mask", "“By the Person and object mask” limits the effect to the found person or object; with “Inverse” — to the background. Make the mask in clip properties; choose “Effects panel only” so the mask itself changes nothing."),
+            ("Regions", "Without regions an effect covers the whole frame. The “Add region” menu (rectangle, oval, rounded rectangle, star, heart, triangle, diamond, hexagon) adds any number of regions. “Draw your own” in the same menu: outline the area with the mouse right on the frame or click its corners, close by clicking the first point or “Done”; a drawn region moves, resizes and tracks like any other. Regions are dragged in the viewer, resized by the corner square. The shape of a ready region can be changed in its card. Each region has its own colour and number, the same in the panel and on the frame. From the second region on choose “Add”, “Subtract” (a hole), “Intersect” (common part only) or “Exclude overlap” (both regions, without the part where they overlap). Edge softness and “Inverse: everywhere except the regions”."),
+            ("Clip masks", "An effect can be limited by the clip masks: “By automatic mask” and a separate checkbox for every manual mask shape (missing masks are greyed out). Chosen masks and regions combine from top to bottom the same way regions do: add, subtract, intersect or exclude; “Invert” takes everything outside the result. A clip can have the automatic and the manual mask at once. To keep the mask from changing the picture itself, choose “Effects panel only” in the clip properties."),
             ("Strength keyframes", "◆ sets a keyframe at the playhead, ◀ ▶ jump between them. In the keyframe strip click a diamond to go to it, drag to move it. The keyframe list edits time and value, the easing (linear, smooth, spring) and deletes keyframes."),
             ("Region keyframes and tracking", "Each region has its own keyframes. Clicking “Region N” shows them. The scope button tracks an object from the playhead to the clip end."),
             ("To the beat", "The metronome button sets keyframes on the music beats under the clip: the effect flashes on every beat."),
             ("Show mask", "Viewer only: white — effect applies, black — not, grey — partly."),
             ("Copying and sets", "Header buttons copy the clip's effects and paste them into all selected clips. The star menu saves effects as named sets shared by all projects."),
         ]),
-        s("frame", "wand.and.rays", "Frame effects in properties", [
-            ("Distortion", "Bulge, fisheye, twirl, ripple, wave, perspective, kaleidoscope, mirror, polar."),
-            ("Light and flashes", "Bloom, anamorphic flares, rays, lens flare, neon, flashes and strobe."),
-            ("Style and noise", "VHS, CRT, glitch, RGB split, sketch, cartoon, oil, watercolour, duotone, night vision, thermal, binoculars."),
-        ]),
         s("mask", "person.crop.rectangle", "Masks and keying", [
-            ("Person and object mask", "Finds people and objects in each frame; pick one with a click or an area with a box. The background is removed, blurred, made black and white, darkened or recoloured; edge, softness and inversion are adjustable."),
-            ("Brush and shape", "Green brush — keep, red — drop; “Erase” cuts on the whole clip, “Eraser” removes strokes. “Shape” cuts an oval, star or heart that follows the mask."),
+            ("Automatic mask", "Person and object mask: finds people and objects in each frame; mark what to keep and drop with the brushes; with nothing painted everything found is taken. The background is removed, blurred, made black and white, darkened or recoloured; edge, softness and inversion are adjustable. Video only: up to 3 minutes and not reversed; it is computed in the background."),
+            ("Brush and shape", "Green brush — keep, red — drop, “Eraser” removes strokes; reopen the window to adjust them. The “Shape” list cuts an oval, star, heart or your own shape (“Draw your own”: outline it on the frame or click its corners): it becomes the mask instead of the object outline and moves with the object. Drag it to move, the corners to resize; pick the same list item to move it again."),
+            ("Manual mask", "A section in clip properties: shapes you place and animate yourself. “Add shape” — a ready one or “Draw your own” right on the frame. In the viewer drag the shape, resize it by the square, rotate it by the circle on top. Any number of shapes: “Add”, “Subtract”, “Intersect”, “Exclude overlap”. “Edit in the viewer” hides the shapes when they get in the way. Background, edge, softness and inversion work as in the automatic mask. It can be combined with the automatic mask: the shapes are then added to it, and the common settings are in the “Automatic mask” section. Video only. Shapes can be dragged in the viewer while the “Manual mask” section is open; otherwise only dashed outlines with numbers are shown. Outlines appear only over their own clip and follow its size, rotation, distortion and keyframed motion."),
+            ("Mask motion", "Move the playhead, press “Key at marker” and move the shape (or just move it once there are several keys). Each segment has its own timing: linear, smooth, ease in, ease out, step or a custom Bezier curve. The target icon tracks an object and sets keys for you — you can edit them. The shape keeps its proportions: it only moves, and grows or shrinks with the object. Keys are tied to source frames, so splitting, trimming and speed do not break the motion."),
             ("Keying", "Green or blue screen: presets and eyedropper, tolerance, softness, despill, shrink and feather, show mask."),
         ]),
         s("layers", "square.on.square.dashed", "Adjustment layer and hide area", [
-            ("Adjustment layer", "A title without text: colour, blur, mosaic and vignette apply to everything below it. It has the Effects panel too."),
-            ("Hide area", "Blur or mosaic in a box (face, number plate, screen) that moves by keyframes or tracks the object."),
+            ("Adjustment layer", "Add it with the purple two-squares button left of “Effects”. Colour, blur, mosaic and vignette apply to everything below it. It has the Effects panel too."),
+            ("Hide area", "In the same menu. Blur or mosaic in a box (face, number plate, screen) that moves by keyframes or tracks the object. Tracking keeps the box proportions."),
         ]),
         s("trans", "sparkles", "Transitions", [
             ("Transitions", "Dissolve, dip to black, flash, slides, wipes, iris, blinds, clock, spiral, mosaic, luma mask, glitch, film, light leak, RGB split, blur, zoom, whip pan, liquid, shatter, page turn."),
@@ -355,89 +353,137 @@ struct MontageHelpView: View {
         return out
     }
 
+    /// Цвет раздела: по порядку в оглавлении; у «Панели эффектов» — фиолетовый, как у её кнопки
+    private func color(_ id: String) -> Color {
+        if id == "fx" { return .purple }
+        let palette: [Color] = [.blue, .teal, .indigo, .orange, .green, .pink, .red]
+        return palette[(sections.firstIndex { $0.id == id } ?? 0) % palette.count]
+    }
+
+    /// Значок на цветной плашке, как у карточек панели эффектов
+    private func tile(_ icon: String, _ col: Color, side: CGFloat) -> some View {
+        Image(systemName: icon).font(.system(size: side * 0.52, weight: .semibold)).foregroundColor(.white)
+            .frame(width: side, height: side)
+            .background(RoundedRectangle(cornerRadius: side * 0.26, style: .continuous)
+                .fill(LinearGradient(colors: [col, col.opacity(0.75)], startPoint: .top, endPoint: .bottom)))
+    }
+
     var body: some View {
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 4) {
-                    Image(systemName: "magnifyingglass").foregroundColor(.secondary)
-                    TextField(T("Поиск по справке"), text: $query).textFieldStyle(.plain)
-                    if !query.isEmpty {
-                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundColor(.secondary) }.buttonStyle(.plain)
-                    }
+            sidebar
+                .padding(10)
+                .frame(width: 260)
+                .background(Color.primary.opacity(0.03))
+            Divider()
+            content
+        }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundColor(.secondary)
+                TextField(T("Поиск по справке"), text: $query).textFieldStyle(.plain)
+                if !query.isEmpty {
+                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundColor(.secondary) }.buttonStyle(.plain)
                 }
-                .padding(6)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 2) {
-                        if query.isEmpty {
-                            ForEach(sections) { s in
-                                Button { current = s.id; target = s.id } label: {
-                                    Label(s.title, systemImage: s.icon).lineLimit(1)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(.vertical, 4).padding(.horizontal, 6)
-                                        .background(RoundedRectangle(cornerRadius: 5).fill(current == s.id ? Color.accentColor.opacity(0.2) : .clear))
-                                        .contentShape(Rectangle())
+            }
+            .padding(.horizontal, 9).padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 9).fill(Color.primary.opacity(0.05)))
+            .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.primary.opacity(0.12), lineWidth: 1))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 3) {
+                    if query.isEmpty {
+                        ForEach(sections) { s in
+                            let col = color(s.id), on = current == s.id
+                            Button { current = s.id; target = s.id } label: {
+                                HStack(spacing: 8) {
+                                    tile(s.icon, col, side: 22)
+                                    Text(s.title).font(.system(size: 12.5, weight: on ? .semibold : .regular)).lineLimit(1)
+                                    Spacer(minLength: 0)
                                 }
-                                .buttonStyle(.plain)
+                                .padding(.vertical, 4).padding(.horizontal, 6)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(col.opacity(on ? 0.16 : 0)))
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(col.opacity(on ? 0.6 : 0), lineWidth: 1))
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
+                        }
+                    } else {
+                        let h = hits
+                        if h.isEmpty {
+                            Text(T("Ничего не найдено")).foregroundColor(.secondary).padding(6)
                         } else {
-                            let h = hits
-                            if h.isEmpty {
-                                Text(T("Ничего не найдено")).foregroundColor(.secondary).padding(6)
-                            } else {
-                                Text(Tf("Найдено: %@", "\(h.count)")).font(.caption).foregroundColor(.secondary).padding(.horizontal, 6)
-                            }
-                            ForEach(h, id: \.item.id) { r in
-                                Button { current = r.sec.id; target = r.item.id } label: {
+                            Text(Tf("Найдено: %@", "\(h.count)")).font(.caption).foregroundColor(.secondary).padding(.horizontal, 6)
+                        }
+                        ForEach(h, id: \.item.id) { r in
+                            Button { current = r.sec.id; target = r.item.id } label: {
+                                HStack(spacing: 8) {
+                                    tile(r.sec.icon, color(r.sec.id), side: 20)
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(r.item.title).lineLimit(1)
                                         Text(r.sec.title).font(.caption).foregroundColor(.secondary).lineLimit(1)
                                     }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.vertical, 4).padding(.horizontal, 6)
-                                    .contentShape(Rectangle())
+                                    Spacer(minLength: 0)
                                 }
-                                .buttonStyle(.plain)
+                                .padding(.vertical, 4).padding(.horizontal, 6)
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
                         }
                     }
-                }
-            }
-            .padding(10)
-            .frame(width: 250)
-            Divider()
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
-                        ForEach(sections) { s in
-                            VStack(alignment: .leading, spacing: 10) {
-                                Label(s.title, systemImage: s.icon).font(.title2.bold())
-                                ForEach(s.items) { it in
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(highlight(it.title)).font(.headline)
-                                        Text(highlight(it.text)).fixedSize(horizontal: false, vertical: true)
-                                            .textSelection(.enabled)
-                                    }
-                                    .id(it.id)
-                                }
-                            }
-                            .id(s.id)
-                        }
-                    }
-                    .padding(20)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .onChange(of: target) { t in
-                    guard let t = t else { return }
-                    withAnimation { proxy.scrollTo(t, anchor: .top) }
-                    DispatchQueue.main.async { target = nil }
-                }
-                .onAppear {
-                    current = start ?? sections.first?.id ?? ""
-                    if let st = start { DispatchQueue.main.async { proxy.scrollTo(st, anchor: .top) } }
                 }
             }
         }
+    }
+
+    private var content: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 26) {
+                    ForEach(sections) { s in
+                        let col = color(s.id)
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 10) {
+                                tile(s.icon, col, side: 32)
+                                Text(s.title).font(.title2.bold())
+                            }
+                            ForEach(s.items) { it in card(it, col).id(it.id) }
+                        }
+                        .id(s.id)
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .onChange(of: target) { t in
+                guard let t = t else { return }
+                withAnimation { proxy.scrollTo(t, anchor: .top) }
+                DispatchQueue.main.async { target = nil }
+            }
+            .onAppear {
+                current = start ?? sections.first?.id ?? ""
+                if let st = start { DispatchQueue.main.async { proxy.scrollTo(st, anchor: .top) } }
+            }
+        }
+    }
+
+    /// Пункт справки — карточка: цветная шапка с названием и текст под ней
+    private func card(_ it: MHelpItem, _ col: Color) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(highlight(it.title)).font(.system(size: 13, weight: .semibold))
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(col.opacity(0.11))
+            Text(highlight(it.text)).font(.system(size: 13)).lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .padding(.horizontal, 12).padding(.vertical, 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(Color.primary.opacity(0.03))
+        .clipShape(RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(col.opacity(0.3), lineWidth: 1))
     }
 
     /// Найденные слова выделяются

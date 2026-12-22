@@ -48,7 +48,7 @@ enum MFx {
     /// Деформация кадра. Каждый шаг — готовые карты «откуда брать пиксель» и фильтр remap: он работает на порядок быстрее формул для каждого пикселя.
     /// Неподвижные карты (линза, закрутка, зеркало, перспектива…) считаются один раз на одном кадре и повторяются; рябь и волна меняются во времени,
     /// их карты считаются на кадре вчетверо меньше и растягиваются. Порядок: зеркало, калейдоскоп, полярные координаты, объектив, закрутка, рябь, волна, перспектива
-    static func geometryLines(_ k: MColorAdj, tag: String, inL: String, outL: String, n: (Double) -> String) -> [String] {
+    static func geometryLines(_ k: MColorAdj, tag: String, inL: String, outL: String, n: (Double) -> String, alpha: Bool = false) -> [String] {
         var st: [(x: String, y: String, dyn: Bool)] = []
         let dx = "(X-W/2)", dy = "(Y-H/2)"
         let rr = "(hypot(\(dx),\(dy))/(hypot(W,H)/2))"
@@ -128,7 +128,7 @@ enum MFx {
         for (i, s) in st.enumerated() {
             let nxt = i == st.count - 1 ? outL : "\(tag)n\(i)"
             let p = "\(tag)\(i)"
-            lines.append("[\(cur)]format=gbrp,split=3[\(p)a][\(p)b][\(p)c]")
+            lines.append("[\(cur)]format=\(alpha ? "gbrap" : "gbrp"),split=3[\(p)a][\(p)b][\(p)c]")
             if s.dyn {
                 lines.append("[\(p)b]scale=iw/4:ih/4,format=gray16le,geq=lum='clip(\(full(s.x)),0,W*4-1)'[\(p)xs]")
                 lines.append("[\(p)c]scale=iw/4:ih/4,format=gray16le,geq=lum='clip(\(full(s.y)),0,H*4-1)'[\(p)ys]")
@@ -192,6 +192,32 @@ enum MFx {
             br.append(("ne", "format=gbrp,edgedetect=low=0.03:high=0.12:mode=colormix,eq=saturation=3,lutrgb=r='clip(val*3.5,0,255)':g='clip(val*3.5,0,255)':b='clip(val*3.5,0,255)',gblur=sigma=\(n((1 + k.neon * 4) * kw)):steps=2,format=gbrap", min(1, k.neon * 2.5), 2))
         }
         return br
+    }
+
+    /// Гало: красно-оранжевое свечение вокруг светов, ветка для режима «экран»
+    static func halationBranch(_ k: MColorAdj, kw: Double, n: (Double) -> String) -> (name: String, chain: String, opacity: Double, low: Int) {
+        ("h", "format=gbrap,curves=all='0/0 0.68/0 1/1',colorchannelmixer=rr=0.7:rg=0.7:rb=0.7:gr=0.2:gg=0.2:gb=0.2:br=0:bg=0:bb=0,gblur=sigma=\(n((14 + k.halation * 30) * kw / 2)):steps=2", min(1, k.halation), 2)
+    }
+
+    /// Накладывает ветки света на кадр режимом «экран»: вход inL, выход outL
+    static func screenLines(_ branches: [(name: String, chain: String, opacity: Double, low: Int)], tag: String, inL: String, outL: String, n: (Double) -> String) -> [String] {
+        let lows = branches.filter { $0.low > 0 }.count
+        var lines = ["[\(inL)]format=gbrap,split=\(branches.count + 1 + lows)[\(tag)x]" + branches.map { "[\(tag)\($0.name)0]" }.joined() + branches.filter { $0.low > 0 }.map { "[\(tag)\($0.name)r]" }.joined()]
+        var curL = "\(tag)x"
+        for (i, b) in branches.enumerated() {
+            if b.low > 0 {
+                // ветка считается на уменьшенном кадре и возвращается к размеру кадра (scale2ref — безопасно для нечётных размеров)
+                lines.append("[\(tag)\(b.name)0]scale=iw/\(b.low):ih/\(b.low),\(b.chain)[\(tag)\(b.name)s]")
+                lines.append("[\(tag)\(b.name)s][\(tag)\(b.name)r]scale2ref=flags=bilinear[\(tag)\(b.name)1][\(tag)\(b.name)q]")
+                lines.append("[\(tag)\(b.name)q]nullsink")
+            } else {
+                lines.append("[\(tag)\(b.name)0]\(b.chain)[\(tag)\(b.name)1]")
+            }
+            let o = i == branches.count - 1 ? outL : "\(tag)m\(i)"
+            lines.append("[\(curL)][\(tag)\(b.name)1]blend=all_mode=screen:all_opacity=\(n(b.opacity)):c3_expr=A:shortest=1[\(o)]")
+            curL = o
+        }
+        return lines
     }
 
     /// Стиль: цепочка с входом inL и выходом outL; стиль смешивается с исходным кадром по «Силе»

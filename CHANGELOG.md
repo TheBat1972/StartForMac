@@ -1,5 +1,67 @@
 # Что нового / What's new
 
+### Версия 29.0
+
+**Добавлено**
+
+- «Монтаж» → «Панель эффектов»: деформация — рябь, волна, выпуклость, рыбий глаз, закручивание, калейдоскоп (для видео и картинок).
+- «Панель эффектов»: свет и вспышки — рассеивание, анаморфные блики, лучи света, блики объектива, неон, вспышки, стробоскоп.
+- «Панель эффектов»: перспектива, зеркало, полярные координаты, гало.
+- Кнопка панели эффектов над линией времени подписана «Эффекты».
+- «Монтаж»: раскрытый раздел в свойствах клипа сам прокручивается вверх.
+- «Монтаж»: новый порядок разделов в свойствах видео и картинки — переход, время и скорость, цвет, звук, анимация, дальше остальное.
+- «Монтаж»: новое оформление справки — цветные разделы и карточки.
+- «Монтаж»: «Корректирующий слой» и «Скрыть область» перенесены из меню титров в отдельную кнопку слева от «Эффектов».
+- «Панель эффектов»: области любой формы — готовые фигуры из маски и своя, нарисованная на кадре.
+- «Маска по человеку и предмету»: своя фигура-вырез, нарисованная на кадре.
+- «Монтаж»: ручная маска — готовые и свои фигуры с ключами, кривыми движения и слежением за предметом.
+- «Монтаж»: режим «Геометрия» — углы видео и картинки тянутся по отдельности, с ключами.
+
+**Изменено**
+
+- Разделы «Деформация», «Свет и вспышки» и «Стиль и помехи» убраны из свойств клипа — всё это в «Панели эффектов».
+- Зерно, свечение и гало тоже перенесены в «Панель эффектов»; раздел называется «Шум и объектив».
+- Окно автоматической маски упрощено: кисти, ластик и список фигур; «Стереть», рамка и выбор щелчком убраны.
+- «Монтаж»: в списках ключей выделен ключ, на котором стоит указатель.
+
+**Исправлено**
+
+- «Монтаж» → «Панель эффектов»: маска «Человек и предмет» и области больше не мешают друг другу — они складываются.
+- Исправлено искажение формы рамки при слежении за предметом.
+- Исправлены рамки клипа и областей эффектов на повёрнутом клипе.
+- Исправлена бесконечная подготовка эффектов у повёрнутого клипа.
+
+### Version 29.0
+
+**Added**
+
+- Video Editor → Effects Panel: distortion — ripple, wave, bulge, fisheye, twirl, kaleidoscope (for videos and pictures).
+- Effects Panel: light and flashes — bloom, anamorphic flares, light rays, lens flare, neon, flashes, strobe.
+- Effects Panel: perspective, mirror, polar coordinates, halation.
+- The Effects Panel button above the timeline is labelled “Effects”.
+- Video Editor: an expanded section in clip properties scrolls up into view.
+- Video Editor: new order of sections for video and picture clips — transition, time and speed, colour, sound, animation, then the rest.
+- Video Editor: redesigned help — colour-coded sections and cards.
+- Video Editor: “Adjustment layer” and “Hide an area” moved from the titles menu to their own button left of “Effects”.
+- Effects Panel: regions of any shape — the mask shapes and your own drawn on the frame.
+- Person and object mask: your own cut-out shape drawn on the frame.
+- Video Editor: a manual mask — ready and hand-drawn shapes with keys, motion curves and object tracking.
+- Video Editor: a Distort mode — drag each corner of a video or picture, with keyframes.
+
+**Changed**
+
+- The Distortion, Light and flashes and Style and noise sections are removed from clip properties — it is all in the Effects Panel.
+- Grain, glow and halation moved to the Effects Panel too; the section is now “Noise and lens”.
+- The automatic mask window is simpler: brushes, eraser and a shape list; “Erase”, the area box and click picking are gone.
+- Video Editor: key lists highlight the key at the playhead.
+
+**Fixed**
+
+- Video Editor → Effects Panel: the person-and-object mask and regions no longer get in each other’s way — they add up.
+- Fixed the tracked box changing its shape.
+- Fixed clip and effect region outlines on a rotated clip.
+- Fixed endless effect preparation on a rotated clip.
+
 ### Версия 28.0
 
 **Добавлено**

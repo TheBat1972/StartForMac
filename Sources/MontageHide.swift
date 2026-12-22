@@ -169,6 +169,7 @@ extension MontageModel {
                 let s0 = toSrc(r0)
                 var obs = VNDetectedObjectObservation(boundingBox: CGRect(x: s0.x - s0.w / 2, y: 1 - s0.y - s0.h / 2, width: s0.w, height: s0.h))
                 keys.append(MKey(t: t0 - layerStart, x: r0.x, y: r0.y, w: r0.w, h: r0.h))
+                var found: [(Int, MFxTracker.R)] = []
                 for (i, f) in files.enumerated() where i > 0 {
                     if task.cancelled { break }
                     guard let src = CGImageSourceCreateWithURL(dir.appendingPathComponent(f) as CFURL, nil),
@@ -179,12 +180,16 @@ extension MontageModel {
                     guard let res = req.results?.first as? VNDetectedObjectObservation, res.confidence > 0.25 else { break }
                     obs = res
                     let b = res.boundingBox
-                    let q = toProj((Double(b.midX), Double(1 - b.midY), Double(b.width), Double(b.height)))
-                    keys.append(MKey(t: t0 - layerStart + Double(i) * step, x: q.x, y: q.y, w: q.w, h: q.h))
+                    found.append((i, (Double(b.midX), Double(1 - b.midY), Double(b.width), Double(b.height))))
                     if i % 5 == 0 {
                         let pr = Double(i) / Double(files.count)
                         await MainActor.run { task.progress = pr; task.detail = String(format: T("кадр %d из %d"), i, files.count) }
                     }
+                }
+                // рамка только движется (и растёт вместе с предметом): заданные пропорции не меняются
+                for (i, q) in MFxTracker.keepShape(found, start: (s0.x, s0.y, s0.w, s0.h)) {
+                    let o = toProj((q.x, q.y, q.w, q.h))
+                    keys.append(MKey(t: t0 - layerStart + Double(i) * step, x: o.x, y: o.y, w: o.w, h: o.h))
                 }
             }
             // лишние ключи (рамка и так идёт по прямой между соседями) убираем: проще проект, быстрее просмотр

@@ -402,7 +402,7 @@ struct MColorAdj: Codable, Equatable {
     var hasGeo: Bool {
         abs(bulge) > 0.01 || fisheye > 0.01 || abs(twirl) > 0.01 || ripple > 0.01 || wave > 0.01 || abs(keyH) > 0.005 || abs(keyV) > 0.005 || kaleido > 0.01 || mirrorMode != 0 || polar
     }
-    /// Искажение объектива («Шум, плёнка и объектив»): делается картой переноса вместе с деформацией
+    /// Искажение объектива («Шум и объектив»): делается картой переноса вместе с деформацией
     var hasLens: Bool { abs(lensK1) > 0.005 || abs(lensK2) > 0.005 }
     var hasLight: Bool { bloom > 0.01 || anamorphic > 0.01 || rays > 0.01 || flare > 0.01 || neon > 0.01 }
     var hasTiming: Bool { flash > 0.01 || strobe > 0.01 }
@@ -484,6 +484,7 @@ struct MKey: Identifiable, Codable, Equatable {
     var pan: Double? = nil        // панорама звука, −1 (слева) … 1 (справа)
     var ease: Int? = nil          // как идёт отрезок от этого ключа к следующему: 0 ровно, 1 плавно, 2 разгон, 3 торможение, 4 ступенька, 5 своя кривая; nil — как у клипа
     var bz: [Double]? = nil       // своя кривая (ease = 5): x1, y1, x2, y2 кубической кривой Безье
+    var quad: [Double]? = nil     // сдвиги углов (режим «Геометрия»), как у клипа
 }
 
 /// Как идёт отрезок между ключами: 0 ровно, 1 плавно (замедление с обеих сторон), 2 разгон, 3 торможение, 4 ступенька, 5 кривая Безье
@@ -736,6 +737,8 @@ struct MClip: Identifiable, Codable, Equatable {
     var ty: Double? = nil
     var posX: Double? = nil       // свободное положение «картинки в картинке» (доля свободного места); nil — по готовой настройке pos
     var posY: Double? = nil
+    // «Геометрия»: сдвиги четырёх углов от рамки клипа в долях её ширины и высоты — x, y левого верхнего, правого верхнего, левого нижнего, правого нижнего
+    var quad: [Double]? = nil
     var angle: Double? = nil      // свободный доворот картинки или видео без ключей, градусы по часовой стрелке (с ключами — ang у ключей)
     var rot: Int? = nil           // поворот по часовой стрелке в четвертях оборота: 1 — 90°, 2 — 180°, 3 — 270° (nil — без поворота)
     var flipH: Bool? = nil        // зеркально слева направо
@@ -788,6 +791,15 @@ struct MClip: Identifiable, Codable, Equatable {
     var animEqH: Bool { anyKey(\.eqH) }
     var animOpa: Bool { (kind == .video || kind == .image || kind == .title) && anyKey(\.opa) }
     var animAng: Bool { (kind == .video || kind == .image || kind == .title) && anyKey(\.ang) }
+    var animQuad: Bool { (kind == .video || kind == .image) && keys?.contains { $0.quad != nil } == true }
+    var hasQuad: Bool { (kind == .video || kind == .image) && (quad != nil || animQuad) }
+    /// Сдвиги углов в момент local
+    func quadAt(_ ks: [MKey], _ local: Double) -> [Double] {
+        let base = quad ?? [Double](repeating: 0, count: 8)
+        guard base.count == 8 else { return [Double](repeating: 0, count: 8) }
+        if ks.isEmpty { return base }
+        return (0..<8).map { i in mkInterp(ks, local, ease: true) { ($0.quad?.count == 8 ? $0.quad! : base)[i] } }
+    }
     var animCrop: Bool { (kind == .video || kind == .image) && keys?.contains { $0.crop != nil } == true }
     var animSize: Bool { kind == .title && keys?.contains { $0.tsize != nil } == true }
     /// Ключи действительно двигают или растягивают клип (а не только меняют громкость, яркость, прозрачность…)
@@ -1043,6 +1055,39 @@ enum MontageRender {
     private static func n(_ v: Double) -> String { String(format: "%.3f", v) }
 
     /// Выражение ffmpeg для значения между ключевыми кадрами; local — выражение «секунд от начала клипа»
+    /// «Геометрия»: кадр w×h лежит в холсте с полями mx, my; фильтр perspective ставит углы холста так, чтобы углы кадра
+    /// оказались в заданных точках (проективное преобразование по четырём углам, как у CIPerspectiveTransform в просмотре)
+    static func quadFilter(_ c: MClip, _ ks: [MKey], time: String, w: Int, h: Int, mx: Int, my: Int, n: (Double) -> String) -> String {
+        let base = c.quadAt([], 0)
+        let animated = c.animQuad
+        let still = c.quadAt(ks.isEmpty ? [] : [ks[0]], 0)
+        // x0, y0, x1, y1, x2, y2, x3, y3: левый верхний, правый верхний, левый нижний, правый нижний
+        let pts: [String] = (0..<8).map { i in
+            let corner = i / 2, isX = i % 2 == 0
+            let origin = Double(isX ? mx + (corner % 2) * w : my + (corner / 2) * h)
+            let size = Double(isX ? w : h)
+            let d = animated ? keyExpr(ks, local: time, ease: true) { ($0.quad?.count == 8 ? $0.quad! : base)[i] } : "(\(n(still[i])))"
+            return "(\(n(origin))+\(d)*\(n(size)))"
+        }
+        // st(0…7) — углы; dx1 = x1−x3, dx2 = x2−x3, sx = x0−x1+x3−x2; st(8), st(9) — коэффициенты перспективы g, h
+        let set = (0..<8).map { "st(\($0),\(pts[$0]))" }.joined(separator: ";")
+        let dx1 = "(ld(2)-ld(6))", dx2 = "(ld(4)-ld(6))", sx = "(ld(0)-ld(2)+ld(6)-ld(4))"
+        let dy1 = "(ld(3)-ld(7))", dy2 = "(ld(5)-ld(7))", sy = "(ld(1)-ld(3)+ld(7)-ld(5))"
+        let den = "(\(dx1)*\(dy2)-\(dx2)*\(dy1))"
+        let solve = set + ";st(8,(\(sx)*\(dy2)-\(dx2)*\(sy))/\(den));st(9,(\(dx1)*\(sy)-\(sx)*\(dy1))/\(den))"
+        // куда попадает точка (u, v) в долях кадра
+        func map(_ u: Double, _ v: Double, _ isX: Bool) -> String {
+            let o = isX ? 0 : 1
+            let a = "(ld(\(2 + o))-ld(\(o))+ld(8)*ld(\(2 + o)))", b = "(ld(\(4 + o))-ld(\(o))+ld(9)*ld(\(4 + o)))"
+            return "(\(a)*(\(n(u)))+\(b)*(\(n(v)))+ld(\(o)))/(ld(8)*(\(n(u)))+ld(9)*(\(n(v)))+1)"
+        }
+        let u0 = -Double(mx) / Double(w), u1 = 1 - u0, v0 = -Double(my) / Double(h), v1 = 1 - v0
+        let canvas = [(u0, v0), (u1, v0), (u0, v1), (u1, v1)]
+        var q = ""
+        for (i, p) in canvas.enumerated() { q += "x\(i)='\(solve);\(map(p.0, p.1, true))':y\(i)='\(solve);\(map(p.0, p.1, false))':" }
+        return "perspective=\(q)sense=destination:interpolation=linear:eval=frame"
+    }
+
     static func keyExpr(_ keys: [MKey], local: String, ease: Bool, spline: Bool = false, _ val: (MKey) -> Double) -> String {
         let ks = keys.sorted { $0.t < $1.t }
         guard let last = ks.last else { return "0" }
@@ -1119,6 +1164,7 @@ enum MontageRender {
         var srcIn: Double
         var srcSpan: Double
         var maskIndex = -1      // вход с кадрами маски по человеку и предмету
+        var fxMasks: [Int] = [] // входы масок эффектов «Панели эффектов», по порядку эффектов
         var tmaskIndex = -1     // вход с картинкой-маской перехода
     }
 
@@ -1304,10 +1350,21 @@ enum MontageRender {
                 inputs += ["-ss", n(v.srcIn), "-t", n(v.srcSpan), "-i", srcPath]
                 v.index = inputCount; inputCount += 1
                 // маска по человеку и предмету: готовые кадры маски идут вторым входом, с того же места исходника
+                func addMask(_ am: MAutoMask) throws -> Int {
+                    if am.hand?.isEmpty == false {          // ручные фигуры (и автоматическая под ними): кадры рисуются сейчас, с начала этого куска
+                        let r = try MHand.render(am, from: v.srcIn, span: v.srcSpan + 0.5)
+                        if r.still { inputs += ["-loop", "1", "-framerate", "\(am.fps)", "-t", n(v.srcSpan + 0.5), "-i", r.dir + "/m00000.png"] }
+                        else { inputs += ["-framerate", "\(am.fps)", "-start_number", "0", "-t", n(v.srcSpan + 0.5), "-i", r.dir + "/m%05d.png"] }
+                    } else {
+                        let k = max(0, Int(((v.srcIn - am.from) * Double(am.fps)).rounded(.down)))
+                        inputs += ["-framerate", "\(am.fps)", "-start_number", "\(k)", "-t", n(v.srcSpan + 0.5), "-i", am.dir + "/m%05d.png"]
+                    }
+                    inputCount += 1
+                    return inputCount - 1
+                }
                 if !soundOnly, let am = c.activeMask {
-                    let k = max(0, Int(((v.srcIn - am.from) * Double(am.fps)).rounded(.down)))
-                    inputs += ["-framerate", "\(am.fps)", "-start_number", "\(k)", "-t", n(v.srcSpan + 0.5), "-i", am.dir + "/m%05d.png"]
-                    v.maskIndex = inputCount; inputCount += 1
+                    v.maskIndex = try addMask(am)
+                    for it in MFxStack.active(c) { if let fm = MFxStack.maskFor(it, c) { let k = try addMask(fm); v.fxMasks.append(k) } }
                 }
             }
             if !soundOnly, c.isVisual, c.transition == .mask, let mp = c.transitionMask, FileManager.default.fileExists(atPath: mp) {
@@ -1587,14 +1644,11 @@ enum MontageRender {
                     }
                     let mode = am.mode, mw = am.w, mh = am.h
                     // «Панель эффектов» берёт ту же маску: отдельной веткой, с отражением, поворотом и обрезкой, как у кадра клипа
-                    let fxUse = MFxStack.maskUsers(c) > 0, fxGeo = MFxStack.maskGeometry(c, n: n)
                     cuts.append((filters.count, { inL, outL in
                         var l = ["[\(inL)]scale=\(mw):\(mh):flags=bicubic,setsar=1[mv\(st)]",
-                                 mk + (fxUse ? ",split=2[mm\(st)][fxa\(st)]" : "[mm\(st)]")]
-                        if fxUse { l.append("[fxa\(st)]\(fxGeo)[fxam\(st)]") }
+                                 mk + "[mm\(st)]"]
                         if mode == 5 {                     // маска только для «Панели эффектов»: кадр не меняется
-                            l = ["[\(inL)]null[\(outL)]", mk + (fxUse ? ",split=2[mm\(st)][fxa\(st)]" : "[mm\(st)]"), "[mm\(st)]nullsink"]
-                            if fxUse { l.append("[fxa\(st)]\(fxGeo)[fxam\(st)]") }
+                            l = ["[\(inL)]null[\(outL)]", mk + "[mm\(st)]", "[mm\(st)]nullsink"]
                         } else if mode == 0 {
                             l.append("[mv\(st)][mm\(st)]alphamerge[\(outL)]")
                         } else {
@@ -1716,30 +1770,10 @@ enum MontageRender {
                     if k.glow > 0.01 {
                         br.append(("g", "format=gbrap,curves=all='0/0 0.5/0 1/1',gblur=sigma=\(n((8 + k.glow * 24) * kw / 2)):steps=2", min(1, k.glow), 2))
                     }
-                    if k.halation > 0.01 {
-                        br.append(("h", "format=gbrap,curves=all='0/0 0.68/0 1/1',colorchannelmixer=rr=0.7:rg=0.7:rb=0.7:gr=0.2:gg=0.2:gb=0.2:br=0:bg=0:bb=0,gblur=sigma=\(n((14 + k.halation * 30) * kw / 2)):steps=2", min(1, k.halation), 2))
-                    }
+                    if k.halation > 0.01 { br.append(MFx.halationBranch(k, kw: kw, n: n)) }
                     br += MFx.lightBranches(k, kw: kw, n: n)
                     let tag = "\(step)fx", branches = br
-                    cuts.append((filters.count, { inL, outL in
-                        let lows = branches.filter { $0.low > 0 }.count
-                        var lines = ["[\(inL)]format=gbrap,split=\(branches.count + 1 + lows)[\(tag)x]" + branches.map { "[\(tag)\($0.name)0]" }.joined() + branches.filter { $0.low > 0 }.map { "[\(tag)\($0.name)r]" }.joined()]
-                        var curL = "\(tag)x"
-                        for (i, b) in branches.enumerated() {
-                            if b.low > 0 {
-                                // ветка считается на уменьшенном кадре и возвращается к размеру кадра (scale2ref — безопасно для нечётных размеров)
-                                lines.append("[\(tag)\(b.name)0]scale=iw/\(b.low):ih/\(b.low),\(b.chain)[\(tag)\(b.name)s]")
-                                lines.append("[\(tag)\(b.name)s][\(tag)\(b.name)r]scale2ref=flags=bilinear[\(tag)\(b.name)1][\(tag)\(b.name)q]")
-                                lines.append("[\(tag)\(b.name)q]nullsink")
-                            } else {
-                                lines.append("[\(tag)\(b.name)0]\(b.chain)[\(tag)\(b.name)1]")
-                            }
-                            let o = i == branches.count - 1 ? outL : "\(tag)m\(i)"
-                            lines.append("[\(curL)][\(tag)\(b.name)1]blend=all_mode=screen:all_opacity=\(n(b.opacity)):c3_expr=A:shortest=1[\(o)]")
-                            curL = o
-                        }
-                        return lines
-                    }))
+                    cuts.append((filters.count, { inL, outL in MFx.screenLines(branches, tag: tag, inL: inL, outL: outL, n: n) }))
                     filters.append("null")                                 // чтобы следующий «разрез» не оказался на том же месте
                 }
                 if let k = c.color, k.hasLook {
@@ -1805,8 +1839,22 @@ enum MontageRender {
                 if !fxItems.isEmpty {
                     // «Панель эффектов»: после цвета, стиля и вторичной коррекции, до вырезания фона и размера; области — в долях кадра клипа
                     let cc = c, tag = "\(step)px", kw = Double(W) / 1920, loc = "(T+\(n(v.cs - c.start)))"
-                    let amIn: String? = (c.activeMask != nil && v.maskIndex >= 0 && MFxStack.maskUsers(c) > 0) ? "fxam\(step)" : nil
-                    cuts.append((filters.count, { inL, outL in MFxStack.lines(cc, items: fxItems, tag: tag, inL: inL, outL: outL, loc: loc, kw: kw, amIn: amIn, n: n) }))
+                    // у каждого эффекта с маской — свой поток маски: тот же край и мягкость, отражение, поворот и обрезка, что у кадра
+                    var amIns: [String] = [], amChains: [String] = []
+                    if let am = c.activeMask {
+                        let r = Double(am.w) / 1280, geo = MFxStack.maskGeometry(c, n: n)
+                        for (k, mi) in v.fxMasks.enumerated() {
+                            var mk = "[\(mi):v]format=gray,setpts=(PTS-STARTPTS)/\(n(c.speed)),fps=\(fps),tpad=stop_mode=clone:stop_duration=2,scale=\(am.w):\(am.h):flags=bicubic"
+                            if am.grow != 0 {
+                                let passes = min(12, max(1, Int((Double(abs(am.grow)) * r).rounded())))
+                                for _ in 0..<passes { mk += am.grow > 0 ? ",dilation" : ",erosion" }
+                            }
+                            if am.feather > 0.01 { mk += ",gblur=sigma=\(n(am.feather * 6 * r))" }
+                            amChains.append(mk + ",\(geo)[fxam\(step)_\(k)]")
+                            amIns.append("fxam\(step)_\(k)")
+                        }
+                    }
+                    cuts.append((filters.count, { inL, outL in amChains + MFxStack.lines(cc, items: fxItems, tag: tag, inL: inL, outL: outL, loc: loc, kw: kw, amIns: amIns, n: n) }))
                     filters.append("null")
                 }
                 if let kg = c.keying, kg.on {
@@ -1834,14 +1882,28 @@ enum MontageRender {
                     let animCrop = c.animCrop
                     func cropOf(_ k: MKey) -> MCrop { k.crop ?? c.crop ?? MCrop() }
                     // «видимый» прямоугольник — то, что остаётся после обрезки; «полный» — весь исходник (шире видимого)
-                    let full: [MKey] = ks.map { k in
+                    var full: [MKey] = ks.map { k in
                         guard animCrop else { return k }
                         let cr = cropOf(k)
                         let fw = k.w / max(0.05, 1 - cr.l - cr.r), fh = k.h / max(0.05, 1 - cr.t - cr.b)
                         return MKey(t: k.t, x: k.x - cr.l * fw, y: k.y - cr.t * fh, w: fw, h: fh)
                     }
-                    let bwMax = max(2, even(Int((full.map { $0.w }.max()! * Wd).rounded())))
-                    let bhMax = max(2, even(Int((full.map { $0.h }.max()! * Hd).rounded())))
+                    var bwMax = max(2, even(Int((full.map { $0.w }.max()! * Wd).rounded())))
+                    var bhMax = max(2, even(Int((full.map { $0.h }.max()! * Hd).rounded())))
+                    var warp: [String] = []
+                    if c.hasQuad {
+                        let w0 = bwMax, h0 = bhMax
+                        let states = [c.quadAt([], 0)] + ks.map { c.quadAt([$0], 0) }
+                        // насколько углы выходят за рамку: столько пустого места добавляется с каждой стороны
+                        let out = states.flatMap { q in [-q[0], q[2], -q[4], q[6], -q[1], -q[3], q[5], q[7]] }.max() ?? 0
+                        let e = min(1.5, max(0, out) + 0.05)
+                        let mx = even(Int((e * Double(w0)).rounded(.up))) + 2, my = even(Int((e * Double(h0)).rounded(.up))) + 2
+                        bwMax = w0 + 2 * mx; bhMax = h0 + 2 * my
+                        let ex = Double(mx) / Double(w0), ey = Double(my) / Double(h0)
+                        full = full.map { k -> MKey in var k2 = k; k2.x = k.x - k.w * ex; k2.y = k.y - k.h * ey; k2.w = k.w * (1 + 2 * ex); k2.h = k.h * (1 + 2 * ey); return k2 }
+                        warp = ["scale=\(w0):\(h0)", "setsar=1", "format=rgba", "pad=\(bwMax):\(bhMax):\(mx):\(my):color=black@0",
+                                Self.quadFilter(c, ks, time: "(in/\(fps)+\(n(v.cs - c.start)))", w: w0, h: h0, mx: mx, my: my, n: n)]
+                    }
                     // холст должен вместить и «полный» прямоугольник (с обрезанным краем), иначе pad падает: «Padded dimensions cannot be smaller»
                     let minX = min(0, full.map { $0.x * Wd }.min()!), maxX = max(Wd, full.map { ($0.x + $0.w) * Wd }.max()!)
                     let minY = min(0, full.map { $0.y * Hd }.min()!), maxY = max(Hd, full.map { ($0.y + $0.h) * Hd }.max()!)
@@ -1879,7 +1941,8 @@ enum MontageRender {
                         for i in 0..<4 { q += "x\(i)='\(rx(xs[i], ys[i]))':y\(i)='\(ry(xs[i], ys[i]))':" }
                         return "perspective=\(q)sense=destination:interpolation=linear:eval=frame"
                     }
-                    filters += ["scale=\(bwMax):\(bhMax)", "setsar=1", "format=rgba", "pad=\(CW + 2 * PB):\(CH + 2 * PB):\(PB):\(PB):color=black@0",
+                    filters += (warp.isEmpty ? ["scale=\(bwMax):\(bhMax)", "setsar=1", "format=rgba"] : warp)
+                    filters += ["pad=\(CW + 2 * PB):\(CH + 2 * PB):\(PB):\(PB):color=black@0",
                                 perspective(full), "format=yuva420p"]
                     if animCrop {
                         // всё, что вне видимого прямоугольника, скрывает маска: белый прямоугольник, который двигается тем же способом
@@ -2432,21 +2495,27 @@ final class MontageModel: ObservableObject {
             p.clips[i].normGain = MontageThumbs.shared.normGainDB(c.path, c.inPoint, c.outPoint) ?? 0
             if p.clips[i].normGain == 0 { MontageThumbs.shared.ensure(c) }
         }
-        guard p.clips.contains(where: { ($0.kind == .video || $0.kind == .image) && abs($0.angle ?? 0) > 0.05 && ($0.keys ?? []).isEmpty }) else { return p }
+        guard p.clips.contains(where: { ($0.kind == .video || $0.kind == .image) && (abs($0.angle ?? 0) > 0.05 || $0.quad != nil) && ($0.keys ?? []).isEmpty }) else { return p }
         var q = p
         for i in q.clips.indices {
             let c = q.clips[i]
-            guard c.kind == .video || c.kind == .image, let a = c.angle, abs(a) > 0.05, (c.keys ?? []).isEmpty else { continue }
+            let a = c.angle ?? 0
+            guard c.kind == .video || c.kind == .image, abs(a) > 0.05 || c.quad != nil, (c.keys ?? []).isEmpty else { continue }
             var k0 = snapshotKey(c, at: 0), k1 = snapshotKey(c, at: c.duration)
-            k0.ang = a; k1.ang = a
+            if abs(a) > 0.05 { k0.ang = a; k1.ang = a }
+            // номера служебных ключей выводятся из номера клипа: случайные меняли бы отпечаток настроек при каждой сборке,
+            // и подготовка эффектов начиналась бы заново без конца
+            var u = c.id.uuid
+            u.15 ^= 1; k0.id = UUID(uuid: u)
+            u.15 ^= 3; k1.id = UUID(uuid: u)
             q.clips[i].keys = [k0, k1]
         }
         return q
     }
 
     /// Доворот клипа на маркере: у клипа с ключами — значение ключа под маркером (ключ создаётся, если его нет), иначе — обычный угол
-    func angleAt(_ c: MClip) -> Double {
-        if let ks = c.keys, !ks.isEmpty { return c.animAng ? mkInterp(ks, keyLocal(c), ease: c.linearKeys != true) { $0.ang ?? 0 } : 0 }
+    func angleAt(_ c: MClip, local: Double? = nil) -> Double {
+        if let ks = c.keys, !ks.isEmpty { return c.animAng ? mkInterp(ks, local ?? keyLocal(c), ease: c.linearKeys != true) { $0.ang ?? 0 } : 0 }
         return c.angle ?? 0
     }
 
@@ -2501,6 +2570,7 @@ final class MontageModel: ObservableObject {
     @Published var scrollTick = 0      // каждый раз, когда библиотеку надо прокрутить к выбранному файлу
     /// Режим рамки в окне просмотра: false — размер и место, true — обрезка
     @Published var cropMode = false
+    @Published var warpMode = false       // квадратики тянут углы по отдельности («Геометрия»)
     /// При изменении размера сохранять пропорции
     @Published var keepAspect = true
     func showSource(_ x: MMedia) { mediaSel = x.id; sourceIsImage = x.isImage; sourcePath = x.path }
@@ -3023,10 +3093,10 @@ final class MontageModel: ObservableObject {
     }
 
     /// Где клип лежит в кадре проекта (в пикселях кадра) — по тем же правилам, что и при сборке
-    func frameRect(_ c: MClip) -> CGRect? {
+    func frameRect(_ c: MClip, local: Double? = nil) -> CGRect? {
         guard c.kind == .video || c.kind == .image else { return nil }
         let W = Double(project.width), H = Double(project.height)
-        if let kb = keyedBox(c, local: keyLocal(c)) { return CGRect(x: kb.x * W, y: kb.y * H, width: kb.w * W, height: kb.h * H) }
+        if let kb = keyedBox(c, local: local ?? keyLocal(c)) { return CGRect(x: kb.x * W, y: kb.y * H, width: kb.w * W, height: kb.h * H) }
         if let b = c.box { return CGRect(x: b.x * W, y: b.y * H, width: b.w * W, height: b.h * H) }
         var a = aspect(of: c)
         if let k = c.crop, k.isActive { a *= max(0.1, 1 - k.l - k.r) / max(0.1, 1 - k.t - k.b) }
@@ -3347,6 +3417,7 @@ final class MontageModel: ObservableObject {
             k.bri = c.animBri ? mkInterp(ks, local, ease: true) { $0.bri ?? (c.color?.brightness ?? 0) } : (c.color?.brightness ?? 0)
             if c.animCrop { k.crop = cropAt(c, local: local) }
             else if c.crop?.isActive == true { k.crop = c.crop }
+            if c.hasQuad { k.quad = c.quadAt(ks, local) }
         }
         // остальные свойства запоминаются в новом ключе, только если уже анимируются (иначе остаются обычными)
         if c.kind != .title {
@@ -3383,6 +3454,7 @@ final class MontageModel: ObservableObject {
         if !c.animCrop { k.crop = nil }
         if !c.animSize { k.tsize = nil }
         if !c.animAng { k.ang = nil }
+        if !c.animQuad { k.quad = nil }
         return k
     }
 
@@ -3726,17 +3798,17 @@ final class MontageModel: ObservableObject {
             if a >= W / H { w = W; h = W / a } else { h = H; w = H * a }
             let key = ks[ki].id
             edit(id) { c in
-                c.rot = nil; c.flipH = nil; c.flipV = nil; c.angle = nil
+                c.rot = nil; c.flipH = nil; c.flipV = nil; c.angle = nil; c.quad = nil
                 guard var ks = c.keys, let i = ks.firstIndex(where: { $0.id == key }) else { return }
                 ks[i].x = (W - w) / 2 / W; ks[i].y = (H - h) / 2 / H; ks[i].w = w / W; ks[i].h = h / H
-                ks[i].crop = nil; ks[i].ang = nil
+                ks[i].crop = nil; ks[i].ang = nil; ks[i].quad = nil
                 c.keys = ks
             }
             return
         }
         edit(id) { c in
             c.box = nil; c.scale = 1; c.posX = nil; c.posY = nil; c.crop = nil
-            c.rot = nil; c.flipH = nil; c.flipV = nil; c.angle = nil
+            c.rot = nil; c.flipH = nil; c.flipV = nil; c.angle = nil; c.quad = nil
         }
     }
 
@@ -3758,9 +3830,10 @@ final class MontageModel: ObservableObject {
         edit(id) { c in
             c.box = nil; c.scale = 1; c.posX = nil; c.posY = nil; c.crop = nil
             if orientation { c.rot = nil; c.flipH = nil; c.flipV = nil; c.angle = nil }
+            c.quad = nil
             guard var ks = c.keys else { return }
             for i in ks.indices {
-                ks[i].crop = nil; ks[i].ang = nil
+                ks[i].crop = nil; ks[i].ang = nil; ks[i].quad = nil
                 if c.kind != .title, let d = def { ks[i].x = d.x; ks[i].y = d.y; ks[i].w = d.w; ks[i].h = d.h }
             }
             ks.removeAll { $0.vol == nil && $0.bri == nil && $0.tsize == nil && $0.con == nil && $0.sat == nil && $0.gam == nil
@@ -5500,7 +5573,7 @@ final class MontageModel: ObservableObject {
         let sAudio = (s.kind == .video && s.hasAudio) || s.kind == .audio
         if sVisual, t.kind == .video || t.kind == .image {
             t.scale = s.scale; t.pos = s.pos; t.posX = s.posX; t.posY = s.posY; t.box = s.box; t.crop = s.crop; t.color = s.color
-            t.keying = s.keying; t.opacity = s.opacity; t.angle = s.angle; t.rot = s.rot; t.flipH = s.flipH; t.flipV = s.flipV
+            t.keying = s.keying; t.opacity = s.opacity; t.angle = s.angle; t.quad = s.quad; t.rot = s.rot; t.flipH = s.flipH; t.flipV = s.flipV
             t.transition = s.transition; t.transitionDur = s.transitionDur; t.fadeIn = s.fadeIn; t.fadeOut = s.fadeOut
             if t.kind == .video && s.kind == .video { t.stab = s.stab }
         }
@@ -6534,6 +6607,7 @@ final class MontageModel: ObservableObject {
     /// новой правкой, а берёт самое свежее состояние в момент запуска
     private var framePending = false
     func requestFrame(delay: Double = 0.18) {
+        MViewTime.shared.set(frameTime)
         if engineActive {
             // кадр показывает плеер нового движка: на паузе он сразу встаёт на нужное место (маркер, край обрезки, кадр под мышью)
             if !(playerURL == MEngine.liveURL && isPlaying) { userSeek?(frameTime) }

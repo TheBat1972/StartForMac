@@ -231,7 +231,7 @@ enum MEnginePrep {
         let f = min(1, 1280 / origMax)
         let W = max(2, Int((w * f / 2).rounded()) * 2), H = max(2, Int((h * f / 2).rounded()) * 2)
         sc.id = UUID(uuidString: "00000000-0000-0000-0000-000000000000")!
-        sc.name = ""; sc.start = 0; sc.box = nil; sc.scale = 1; sc.pos = 4; sc.posX = nil; sc.posY = nil
+        sc.name = ""; sc.start = 0; sc.angle = nil; sc.quad = nil; sc.box = nil; sc.scale = 1; sc.pos = 4; sc.posX = nil; sc.posY = nil
         sc.opacity = nil; sc.fadeIn = 0; sc.fadeOut = 0; sc.transition = .none; sc.transitionDur = nil; sc.transitionMask = nil
         sc.blendMode = nil; sc.keying = nil; sc.muted = true; sc.linkID = nil
         // маска по объекту запекается вместе с эффектами (она считается на «родном» кадре, до эффектов); без эффектов её рисует сам движок
@@ -240,9 +240,15 @@ enum MEnginePrep {
         // ключи остаются только ради цвета: место, размер, угол, обрезка, прозрачность и звук — у движка
         sc.keys = c.keys.map { ks in ks.map { k in
             var k = k
-            k.x = 0; k.y = 0; k.w = 1; k.h = 1; k.crop = nil; k.ang = nil; k.opa = nil; k.vol = nil; k.eqL = nil; k.eqM = nil; k.eqH = nil; k.pan = nil
+            k.x = 0; k.y = 0; k.w = 1; k.h = 1; k.quad = nil; k.crop = nil; k.ang = nil; k.opa = nil; k.vol = nil; k.eqL = nil; k.eqM = nil; k.eqH = nil; k.pan = nil
             return k
         } }
+        // в ключах не осталось ничего, кроме места (его ведёт движок), — готовить заново при их правке незачем
+        if let ks = sc.keys, ks.allSatisfy({ k in
+            var blank = MKey(t: k.t, x: 0, y: 0)
+            blank.id = k.id; blank.w = 1; blank.h = 1; blank.ease = k.ease; blank.bz = k.bz
+            return k == blank
+        }) { sc.keys = nil }
         var sub = p
         sub.clips = [sc]
         sub.media = p.media.filter { $0.path == c.path }

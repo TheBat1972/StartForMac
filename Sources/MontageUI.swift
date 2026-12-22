@@ -569,9 +569,6 @@ struct MontageTimelineZone: View {
                         Button(T("Художественные титры…")) { MontageTitleLibraryController.shared.show() }
                         Button(T("Значки…")) { MontageIconLibraryController.shared.show() }
                         Divider()
-                        Button(T("Корректирующий слой")) { m.addTitle(adjustment: true) }
-                        Button(T("Скрыть область (размытие, мозаика)")) { m.addHideLayer() }
-                        Divider()
                         Button(T("Загрузить субтитры (SRT)…")) { m.importSRT() }
                         Button(T("Сохранить субтитры (SRT)…")) { m.exportSRT() }.disabled(m.subtitleClips.isEmpty)
                         Button(T("Подогнать субтитры под кадр")) { m.fitSubtitlesToFrame() }.disabled(m.subtitleClips.isEmpty)
@@ -696,7 +693,15 @@ struct MontageTimelineZone: View {
                         .help(T("Конец диапазона (]): с положения маркера; ⌥] — удалить всё после зоны. Как O. ⌥X — убрать отметки, Del — удалить зону"))
                     }
                     MToolGroup {
-                    Button { MFxPanelWindow.shared.show(m) } label: { MIconTile("square.stack.3d.up", .purple) }
+                    MFrozenMenu(key: mfKey("layers")) {
+                        Button(T("Корректирующий слой")) { m.addTitle(adjustment: true) }
+                        Button(T("Скрыть область (размытие, мозаика)")) { m.addHideLayer() }
+                    } label: { Text("") }
+                        .menuStyle(.borderlessButton).fixedSize().mMenuIcon("square.on.square.dashed", .purple)
+                        .help(T("Слои: корректирующий слой (эффекты и цвет на всё, что под ним) и скрытие области (размытие или мозаика в рамке)"))
+                    Button { MFxPanelWindow.shared.show(m) } label: {
+                        HStack(spacing: 5) { MIconTile("square.stack.3d.up", .purple); Text(T("Эффекты")).lineLimit(1).fixedSize() }
+                    }
                         .buttonStyle(.borderless)
                         .help(T("Панель эффектов: несколько эффектов подряд у выбранного клипа или корректирующего слоя, на весь кадр или в областях, с ключами и слежением"))
                     }
@@ -2018,6 +2023,7 @@ struct MontagePreview: View {
                 if let c = editorClip, !(m.playerURL != nil && m.isPlaying) { MFrameEditor(m: m, id: c.id).padding(frameFit).offset(m.viewPan) }
                 if let c = m.selected, c.adj == true, c.hide != nil, m.sourcePath == nil, !(m.playerURL != nil && m.isPlaying) { MHideEditor(m: m, id: c.id).padding(frameFit).offset(m.viewPan) }
                 if let c = m.selected, m.sourcePath == nil, !(m.playerURL != nil && m.isPlaying) { MFxRegionLayer(m: m, id: c.id).padding(frameFit).offset(m.viewPan) }   // области «Панели эффектов»
+                if let c = m.selected, c.kind == .video, m.sourcePath == nil, !(m.playerURL != nil && m.isPlaying) { MHandMaskLayer(m: m, id: c.id).padding(frameFit).offset(m.viewPan) }   // ручная маска
                 if let c = editorClip, (c.keys?.count ?? 0) >= 2, !(m.playerURL != nil && m.isPlaying) { MPathEditor(m: m, id: c.id).padding(frameFit).offset(m.viewPan) }   // пока видео идёт, рамка не нужна
                 // «до и после»: линию и подписи рисует сам движок в кадре (MEngineCompositor.splitMarks); поверх — только ручка, за которую шторка тянется
                 if m.splitCompare != nil, m.engineActive, m.sourcePath == nil {
@@ -2149,17 +2155,18 @@ struct MontagePreview: View {
                         .menuStyle(.borderlessButton).fixedSize()
                         .help(T("Кадр") + ": " + T("Вписать — по большей стороне, видно весь клип. На весь кадр — по меньшей стороне, лишнее уходит за края."))
                     // значками, а не словами: строка короче, окно сжимается сильнее
-                    Picker("", selection: $m.cropMode) {
-                        Image(systemName: "rectangle.arrowtriangle.2.outward").help(T("Размер")).tag(false)
-                        Image(systemName: "crop").help(T("Обрезка")).tag(true)
+                    Picker("", selection: Binding(get: { m.warpMode ? 2 : (m.cropMode ? 1 : 0) }, set: { v in m.cropMode = v == 1; m.warpMode = v == 2 })) {
+                        Image(systemName: "rectangle.arrowtriangle.2.outward").help(T("Размер")).tag(0)
+                        Image(systemName: "crop").help(T("Обрезка")).tag(1)
+                        Image(systemName: "skew").help(T("Геометрия")).tag(2)
                     }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
-                    .help(T("Что делают квадратики по краям рамки") + ": " + T("Размер") + " / " + T("Обрезка"))
+                    .help(T("Что делают квадратики по краям рамки") + ": " + T("Размер") + " / " + T("Обрезка") + " / " + T("Геометрия"))
                     // пропорции — цепочка, как в графических редакторах
                     Toggle(isOn: $m.keepAspect) { Image(systemName: "link") }
                         .toggleStyle(.button).fixedSize()
                         .help(T("Пропорции") + ": " + T("Сохранять пропорции при изменении размера"))
-                        .disabled(m.cropMode)
+                        .disabled(m.cropMode || m.warpMode)
                     // направляющие — значком, чтобы строка не расползалась
                     Toggle(isOn: $m.frameSnap) { Image(systemName: "squareshape.split.3x3") }
                         .toggleStyle(.button).fixedSize()
@@ -2246,6 +2253,7 @@ struct MFrameEditor: View {
     @ObservedObject var m: MontageModel
     let id: UUID
     @State private var live: CGRect?
+    @State private var warpLive: [Double]?
     @State private var pendingCrop: MCrop?
     @State private var moveDelta: CGSize?     // пока рамку тянут: на сколько сдвинуты все выбранные вместе с ней
     @State private var resize: (from: CGRect, to: CGRect)?    // множественный выбор: самую большую рамку растягивают, остальные — пропорционально
@@ -2275,29 +2283,36 @@ struct MFrameEditor: View {
                 Group {
                 if others.isEmpty {
                 let r = live ?? base
+                let ang = m.angleAt(c)
+                let mid = CGPoint(x: ox + r.midX * s, y: oy + r.midY * s)
                 ZStack(alignment: .topLeading) {
                     Rectangle().fill(Color.white.opacity(0.001))
                         .frame(width: r.width * s, height: r.height * s)
                         .overlay(Rectangle().stroke(Color.yellow, lineWidth: 2))
+                        .rotationEffect(.degrees(ang))
                         .offset(x: ox + r.minX * s, y: oy + r.minY * s)
                         .gesture(moveGesture(base: base, W: W, H: H, s: s))
-                    ForEach(0..<8, id: \.self) { i in
+                    let warping = m.warpMode && (c.kind == .video || c.kind == .image)
+                    if warping { warpHandles(c, rect: r, s: s, ox: ox, oy: oy) }
+                    ForEach(warping ? 0..<0 : 0..<8, id: \.self) { i in
                         let hx = [0, 0.5, 1, 1, 1, 0.5, 0, 0][i], hy = [0, 0, 0, 0.5, 1, 1, 1, 0.5][i]
                         Rectangle().fill((m.cropMode && c.kind != .title) ? Color.orange : Color.white)
                             .overlay(Rectangle().stroke(Color.black, lineWidth: 1))
                             .frame(width: 11, height: 11)
-                            .offset(x: ox + (r.minX + r.width * CGFloat(hx)) * s - 5.5, y: oy + (r.minY + r.height * CGFloat(hy)) * s - 5.5)
+                            .rotationEffect(.degrees(ang))
+                            .position(Self.spin(CGPoint(x: ox + (r.minX + r.width * CGFloat(hx)) * s, y: oy + (r.minY + r.height * CGFloat(hy)) * s), mid, ang))
                             .gesture(sizeGesture(edges: edges(hx, hy), base: base, W: W, H: H, s: s, keep: c.kind == .title), including: (m.cropMode && c.kind != .title) ? .none : .all)
                             .gesture(cropGesture(edges: edges(hx, hy), c: c, base: base, W: W, H: H, s: s), including: (m.cropMode && c.kind != .title) ? .all : .none)
                     }
                     if !(m.cropMode && c.kind != .title), c.crawl != true {
-                        // ручка поворота над рамкой
-                        let hcx = ox + r.midX * s, top = oy + r.minY * s, hcy = top - 26
-                        Path { p in p.move(to: CGPoint(x: hcx, y: top)); p.addLine(to: CGPoint(x: hcx, y: hcy + 6)) }
+                        // ручка поворота над рамкой — поворачивается вместе с ней
+                        let top = oy + r.minY * s
+                        let from = Self.spin(CGPoint(x: mid.x, y: top), mid, ang), knob = Self.spin(CGPoint(x: mid.x, y: top - 26), mid, ang)
+                        Path { p in p.move(to: from); p.addLine(to: knob) }
                             .stroke(Color.yellow, lineWidth: 1).allowsHitTesting(false)
                         Circle().fill(Color.white).overlay(Circle().stroke(Color.black, lineWidth: 1))
                             .frame(width: 12, height: 12)
-                            .offset(x: hcx - 6, y: hcy - 6)
+                            .position(knob)
                             .gesture(rotateGesture(c: c, center: CGPoint(x: ox + r.midX * s, y: oy + r.midY * s)))
                             .help(T("Поворот: тяните кружок; с ⇧ — шагами по 15°"))
                     }
@@ -2313,6 +2328,7 @@ struct MFrameEditor: View {
                             Rectangle().fill(Color.white.opacity(0.001))
                                 .frame(width: rr.width * s, height: rr.height * s)
                                 .overlay(Rectangle().stroke(Color.yellow, style: item.0.id == owner.0.id ? StrokeStyle(lineWidth: 2) : StrokeStyle(lineWidth: 1.5, dash: [5, 3])))
+                                .rotationEffect(.degrees(m.angleAt(item.0)))
                                 .offset(x: ox + rr.minX * s, y: oy + rr.minY * s)
                                 .gesture(moveGesture(base: base, W: W, H: H, s: s))
                         }
@@ -2323,7 +2339,8 @@ struct MFrameEditor: View {
                             Rectangle().fill(Color.white)
                                 .overlay(Rectangle().stroke(Color.black, lineWidth: 1))
                                 .frame(width: 11, height: 11)
-                                .offset(x: ox + (orr.minX + orr.width * CGFloat(hx)) * s - 5.5, y: oy + (orr.minY + orr.height * CGFloat(hy)) * s - 5.5)
+                                .position(Self.spin(CGPoint(x: ox + (orr.minX + orr.width * CGFloat(hx)) * s, y: oy + (orr.minY + orr.height * CGFloat(hy)) * s),
+                                                    CGPoint(x: ox + orr.midX * s, y: oy + orr.midY * s), m.angleAt(owner.0)))
                                 .gesture(groupSizeGesture(edges: edges(hx, hy), base: owner.1, all: all.map { ($0.0.id, $0.1) }, W: W, H: H, s: s,
                                                           keep: owner.0.kind == .title))
                         }
@@ -2515,12 +2532,72 @@ struct MFrameEditor: View {
             }
     }
 
+    /// Поворот точки вокруг center по часовой стрелке (ось Y вниз), градусы
+    private static func spin(_ p: CGPoint, _ center: CGPoint, _ deg: Double) -> CGPoint {
+        let a = CGFloat(deg * .pi / 180), dx = p.x - center.x, dy = p.y - center.y
+        return CGPoint(x: center.x + dx * cos(a) - dy * sin(a), y: center.y + dx * sin(a) + dy * cos(a))
+    }
+
+    /// Клип поворачивается вокруг своего центра: после смены размера в его осях центр сдвигается с учётом поворота,
+    /// чтобы противоположная сторона оставалась на месте
+    private static func turned(_ rect: CGRect, from base: CGRect, _ deg: Double) -> CGRect {
+        guard abs(deg) > 0.01 else { return rect }
+        let c = spin(CGPoint(x: rect.midX, y: rect.midY), CGPoint(x: base.midX, y: base.midY), deg)
+        return CGRect(x: c.x - rect.width / 2, y: c.y - rect.height / 2, width: rect.width, height: rect.height)
+    }
+
+    /// «Геометрия»: четыре угла, каждый тянется сам по себе
+    private func warpHandles(_ c: MClip, rect r: CGRect, s: CGFloat, ox: CGFloat, oy: CGFloat) -> some View {
+        let q = warpLive ?? c.quadAt(c.keys ?? [], m.keyLocal(c))
+        let ang = CGFloat(m.angleAt(c) * .pi / 180)
+        let mid = CGPoint(x: ox + r.midX * s, y: oy + r.midY * s)
+        func corner(_ i: Int) -> CGPoint {
+            let x = ox + (r.minX + r.width * (CGFloat(i % 2) + CGFloat(q[i * 2]))) * s
+            let y = oy + (r.minY + r.height * (CGFloat(i / 2) + CGFloat(q[i * 2 + 1]))) * s
+            let dx = x - mid.x, dy = y - mid.y
+            return CGPoint(x: mid.x + dx * cos(ang) - dy * sin(ang), y: mid.y + dx * sin(ang) + dy * cos(ang))
+        }
+        return ZStack(alignment: .topLeading) {
+            Path { p in
+                p.move(to: corner(0)); p.addLine(to: corner(1)); p.addLine(to: corner(3)); p.addLine(to: corner(2)); p.closeSubpath()
+            }
+            .stroke(Color.green, lineWidth: 2).allowsHitTesting(false)
+            ForEach(0..<4, id: \.self) { i in
+                Circle().fill(Color.green).overlay(Circle().stroke(Color.black, lineWidth: 1))
+                    .frame(width: 13, height: 13)
+                    .position(corner(i))
+                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named(space))
+                        .onChanged { v in
+                            if m.frameDragCancelled { return }
+                            if c.animCrop { m.message = T("У клипа с анимированной обрезкой геометрия не меняется: уберите ключи обрезки"); return }
+                            m.frameDragging = true
+                            var n = c.quadAt(c.keys ?? [], m.keyLocal(c))
+                            // сдвиг мыши — в осях самого клипа (с учётом его поворота)
+                            let tx = v.translation.width, ty = v.translation.height
+                            n[i * 2] += Double((tx * cos(ang) + ty * sin(ang)) / s / max(1, r.width))
+                            n[i * 2 + 1] += Double((ty * cos(ang) - tx * sin(ang)) / s / max(1, r.height))
+                            n[i * 2] = min(1.5, max(-1.5, n[i * 2])); n[i * 2 + 1] = min(1.5, max(-1.5, n[i * 2 + 1]))
+                            if MontageModel.quadConvex(n) { warpLive = n }        // вывернутый «бантиком» кадр не получается
+                        }
+                        .onEnded { _ in
+                            m.frameDragging = false
+                            if m.frameDragCancelled { m.frameDragCancelled = false; warpLive = nil; return }
+                            if let n = warpLive { m.setQuad(id, n) }
+                            warpLive = nil
+                        })
+                    .help(T("Тяните угол: кадр меняет форму"))
+            }
+        }
+    }
+
     private func sizeGesture(edges: Set<Edge>, base: CGRect, W: CGFloat, H: CGFloat, s: CGFloat, keep: Bool = false) -> some Gesture {
         DragGesture(minimumDistance: 1, coordinateSpace: .named(space))
             .onChanged { v in
                 if m.frameDragCancelled { return }
                 m.frameDragging = true
-                let dx = v.translation.width / s, dy = v.translation.height / s
+                let ang = m.clip(id).map { m.angleAt($0) } ?? 0
+                let move = Self.spin(CGPoint(x: v.translation.width / s, y: v.translation.height / s), .zero, -ang)
+                let dx = move.x, dy = move.y
                 var l = base.minX, r = base.maxX, t = base.minY, b = base.maxY
                 if edges.contains(.l) { l = min(l + dx, r - 20) }
                 if edges.contains(.r) { r = max(r + dx, l + 20) }
@@ -2545,7 +2622,7 @@ struct MFrameEditor: View {
                         rect = CGRect(x: base.midX - w / 2, y: y, width: w, height: h)
                     }
                 }
-                live = rect
+                live = Self.turned(rect, from: base, ang)
             }
             .onEnded { _ in
                 m.frameDragging = false
@@ -2570,17 +2647,19 @@ struct MFrameEditor: View {
                 m.frameDragging = true
                 let k = m.cropAt(c) ?? MCrop()
                 let wf = CGFloat(1 - k.l - k.r), hf = CGFloat(1 - k.t - k.b)
-                let dx = v.translation.width / s, dy = v.translation.height / s
+                let ang = m.angleAt(c)
+                let move = Self.spin(CGPoint(x: v.translation.width / s, y: v.translation.height / s), .zero, -ang)
+                let dx = move.x, dy = move.y
                 var nl = k.l, nr = k.r, nt = k.t, nb = k.b
                 if edges.contains(.l) { nl = min(max(0, k.l + Double(dx / base.width * wf)), 0.9 - k.r) }
                 if edges.contains(.r) { nr = min(max(0, k.r - Double(dx / base.width * wf)), 0.9 - nl) }
                 if edges.contains(.t) { nt = min(max(0, k.t + Double(dy / base.height * hf)), 0.9 - k.b) }
                 if edges.contains(.b) { nb = min(max(0, k.b - Double(dy / base.height * hf)), 0.9 - nt) }
                 pendingCrop = MCrop(l: nl, r: nr, t: nt, b: nb)
-                live = CGRect(x: base.minX + CGFloat(nl - k.l) / wf * base.width,
-                              y: base.minY + CGFloat(nt - k.t) / hf * base.height,
-                              width: base.width * CGFloat(1 - nl - nr) / wf,
-                              height: base.height * CGFloat(1 - nt - nb) / hf)
+                live = Self.turned(CGRect(x: base.minX + CGFloat(nl - k.l) / wf * base.width,
+                                          y: base.minY + CGFloat(nt - k.t) / hf * base.height,
+                                          width: base.width * CGFloat(1 - nl - nr) / wf,
+                                          height: base.height * CGFloat(1 - nt - nb) / hf), from: base, ang)
             }
             .onEnded { _ in
                 m.frameDragging = false
@@ -4296,6 +4375,7 @@ func mKeyBadges(_ c: MClip, _ k: MKey) -> [(symbol: String, name: String)] {
         r.append(("arrow.up.left.and.arrow.down.right", T("Размер и место")))
         if k.ang != nil { r.append(("rotate.right", T("Поворот"))) }
         if k.crop != nil { r.append(("crop", T("Обрезка"))) }
+        if k.quad != nil { r.append(("skew", T("Геометрия"))) }
         if k.opa != nil { r.append(("circle.lefthalf.filled", T("Прозрачность"))) }
         if k.bri != nil || k.con != nil || k.sat != nil || k.gam != nil || k.hue != nil || k.warm != nil || k.sharp != nil || k.blur != nil
             || k.exp != nil || k.blk != nil || k.wht != nil || k.tnt != nil {
@@ -4564,4 +4644,40 @@ func mConfirmClear(_ title: String, _ info: String, _ action: () -> Void) {
     al.addButton(withTitle: T("Удалить"))
     al.addButton(withTitle: T("Отмена"))
     if al.runModal() == .alertFirstButtonReturn { action() }
+}
+
+extension MontageModel {
+    /// Четырёхугольник выпуклый и не вывернут (порядок углов: левый верхний, правый верхний, левый нижний, правый нижний)
+    static func quadConvex(_ q: [Double]) -> Bool {
+        let p = [(q[0], q[1]), (1 + q[2], q[3]), (1 + q[6], 1 + q[7]), (q[4], 1 + q[5])]
+        return (0..<4).allSatisfy { i in
+            let a = p[i], b = p[(i + 1) % 4], c = p[(i + 2) % 4]
+            return (b.0 - a.0) * (c.1 - b.1) - (b.1 - a.1) * (c.0 - b.0) > 0.02
+        }
+    }
+
+    /// Новые углы: у клипа без ключей — на весь клип, с ключами — в ключ на маркере
+    func setQuad(_ id: UUID, _ q: [Double]) {
+        checkpoint()
+        edit(id) { c in
+            let zero = q.allSatisfy { abs($0) < 0.002 }
+            guard var ks = c.keys, !ks.isEmpty else { c.quad = zero ? nil : q; return }
+            let local = keyLocal(c)
+            // ключи без своих углов получают прежние, чтобы правка одного ключа не меняла остальные
+            let old = c.quad ?? [Double](repeating: 0, count: 8)
+            var snap = snapshotKey(c, at: local)
+            for i in ks.indices where ks[i].quad == nil { ks[i].quad = old }
+            if let i = ks.firstIndex(where: { abs($0.t - local) < 0.04 }) { ks[i].quad = q }
+            else { snap.quad = q; ks.append(snap); ks.sort { $0.t < $1.t } }
+            c.keys = ks
+        }
+    }
+
+    func resetQuad(_ id: UUID) {
+        checkpoint()
+        edit(id) { c in
+            c.quad = nil
+            if var ks = c.keys { for i in ks.indices { ks[i].quad = nil }; c.keys = ks }
+        }
+    }
 }

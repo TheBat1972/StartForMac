@@ -180,12 +180,17 @@ enum MEngineFx {
         return im
     }
 
+    /// Кадр маски в момент srcT исходника: готовый файл, а у ручной маски — фигуры рисуются на лету
+    private static func maskAt(_ am: MAutoMask, _ srcT: Double) -> CIImage? {
+        if let shapes = am.hand, !shapes.isEmpty { return grayImage(MHand.raster(shapes, srcT, am.w, am.h, base: MHand.autoFrame(am, srcT)), w: am.w, h: am.h) }
+        return maskFrame(am.dir, Int(((srcT - am.from) * Double(am.fps)).rounded(.down)))
+    }
+
     /// Маска «Человек и предмет» для «Панели эффектов»: на «родном» кадре клипа, край и мягкость — как у маски, без инверсии
-    static func autoMaskRaw(_ im0: CIImage, _ c: MClip, local: Double) -> CIImage? {
-        guard let am = c.activeMask else { return nil }
+    static func autoMaskRaw(_ im0: CIImage, _ c: MClip, local: Double, mask am: MAutoMask) -> CIImage? {
         let ext = im0.extent
         let srcT = c.inPoint + local * c.speed
-        guard var m = maskFrame(am.dir, Int(((srcT - am.from) * Double(am.fps)).rounded(.down))) else { return nil }
+        guard var m = maskAt(am, srcT) else { return nil }
         m = m.transformed(by: CGAffineTransform(scaleX: ext.width / max(1, m.extent.width), y: ext.height / max(1, m.extent.height)))
             .transformed(by: CGAffineTransform(translationX: ext.minX, y: ext.minY))
         let toSrc = ext.width / CGFloat(max(1, am.w))
@@ -203,7 +208,7 @@ enum MEngineFx {
         guard let am = c.activeMask, am.mode != 5 else { return im0 }       // 5 — маска только для «Панели эффектов»
         let ext = im0.extent
         let srcT = c.inPoint + local * c.speed
-        guard var m = maskFrame(am.dir, Int(((srcT - am.from) * Double(am.fps)).rounded(.down))) else { return im0 }
+        guard var m = maskAt(am, srcT) else { return im0 }
         m = m.transformed(by: CGAffineTransform(scaleX: ext.width / max(1, m.extent.width), y: ext.height / max(1, m.extent.height)))
             .transformed(by: CGAffineTransform(translationX: ext.minX, y: ext.minY))
         let toSrc = ext.width / CGFloat(max(1, am.w))       // точки маски → точки кадра клипа

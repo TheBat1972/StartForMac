@@ -88,6 +88,7 @@ struct MontageInspector: View {
                         }
                         if c.kind != .title { keyProps(c, k) }
                     }
+                    .mKeyMark(abs(k.t - m.keyLocal(c)) < 0.04)
                 }
                 Button(T("Убрать анимацию")) { m.clearKeys(c.id) }
                 Text(c.kind == .title
@@ -704,44 +705,58 @@ struct MontageInspector: View {
         m.editSelected { if var a = $0.amask { f(&a); $0.amask = a } }
     }
 
+    /// Настройки, общие для автоматической и ручной маски
+    @ViewBuilder
+    private func maskSettings(_ am: MAutoMask) -> some View {
+        row(T("Фон")) {
+            Picker("", selection: Binding<Int>(get: { am.mode }, set: { v in maskSet { $0.mode = v } })) {
+                ForEach(0..<MAutoMask.names.count, id: \.self) { Text(T(MAutoMask.names[$0])).tag($0) }
+            }.labelsHidden().fixedSize()
+        }
+        if am.mode == 4 {
+            fxSliderT(T("Экспозиция"), am.cExp, -2...2, String(format: "%+.1f", am.cExp), reset: 0) { v in maskSet { $0.cExp = v } }
+            fxSliderT(T("Цветность"), am.cSat, 0...2, "\(Int((am.cSat * 100).rounded()))%", reset: 1) { v in maskSet { $0.cSat = v } }
+            fxSliderT(T("Теплота"), am.cWarm, -1...1, "\(Int((am.cWarm * 100).rounded()))%", reset: 0) { v in maskSet { $0.cWarm = v } }
+        } else if am.mode != 0 && am.mode != 5 {
+            fxSliderT(T("Сила"), am.amount, 0...1, "\(Int((am.amount * 100).rounded()))%", reset: 0.7) { v in maskSet { $0.amount = v } }
+        }
+        fxSliderT(T("Край"), Double(am.grow), -6...6, am.grow == 0 ? T("как есть") : (am.grow > 0 ? "+\(am.grow)" : "\(am.grow)"), reset: 0) { v in maskSet { $0.grow = Int(v.rounded()) } }
+            .help(T("Сжать (минус) или расширить (плюс) границу маски: убирает ореол по контуру или возвращает срезанные волосы."))
+        fxSliderT(T("Мягкость края"), am.feather, 0...1, "\(Int((am.feather * 100).rounded()))%", reset: 0.3) { v in maskSet { $0.feather = v } }
+        row("") {
+            Toggle(T("Инвертировать (эффект на самом объекте)"), isOn: Binding(get: { am.invert }, set: { v in maskSet { $0.invert = v } })).toggleStyle(.checkbox)
+                .help(T("Эффект действует на человека или предмет, а фон остаётся как есть: например, размыть лицо или номер."))
+        }
+    }
+
+    @ViewBuilder
+    private func handMaskSection(_ c: MClip) -> some View {
+        if c.kind == .video && c.freeze != true {
+            collapsible("handmask", T("Ручная маска")) { MHandMaskPanel(m: m, id: c.id, settings: { am in AnyView(VStack(alignment: .leading, spacing: 10) { maskSettings(am) }) }) }
+        }
+    }
+
     @ViewBuilder
     private func autoMaskSection(_ c: MClip) -> some View {
         if c.kind == .video && c.freeze != true {
             Divider()
-            collapsible("automask", T("Маска по человеку и предмету")) {
+            collapsible("automask", T("Автоматическая маска")) {
                 let cur = m.clip(c.id) ?? c
-                if let am = cur.amask {
-                    if cur.maskStale {
+                if let am = cur.amask, !am.dir.isEmpty {
+                    if cur.activeMask?.dir.isEmpty != false {
                         Text(T("Клип длиннее обработанного куска, развёрнут, или кадры маски удалены: маска не действует.")).font(.caption).foregroundColor(.orange)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    row(T("Фон")) {
-                        Picker("", selection: Binding<Int>(get: { am.mode }, set: { v in maskSet { $0.mode = v } })) {
-                            ForEach(0..<MAutoMask.names.count, id: \.self) { Text(T(MAutoMask.names[$0])).tag($0) }
-                        }.labelsHidden().fixedSize()
-                    }
-                    if am.mode == 4 {
-                        fxSliderT(T("Экспозиция"), am.cExp, -2...2, String(format: "%+.1f", am.cExp), reset: 0) { v in maskSet { $0.cExp = v } }
-                        fxSliderT(T("Цветность"), am.cSat, 0...2, "\(Int((am.cSat * 100).rounded()))%", reset: 1) { v in maskSet { $0.cSat = v } }
-                        fxSliderT(T("Теплота"), am.cWarm, -1...1, "\(Int((am.cWarm * 100).rounded()))%", reset: 0) { v in maskSet { $0.cWarm = v } }
-                    } else if am.mode != 0 && am.mode != 5 {
-                        fxSliderT(T("Сила"), am.amount, 0...1, "\(Int((am.amount * 100).rounded()))%", reset: 0.7) { v in maskSet { $0.amount = v } }
-                    }
-                    fxSliderT(T("Край"), Double(am.grow), -6...6, am.grow == 0 ? T("как есть") : (am.grow > 0 ? "+\(am.grow)" : "\(am.grow)"), reset: 0) { v in maskSet { $0.grow = Int(v.rounded()) } }
-                        .help(T("Сжать (минус) или расширить (плюс) границу маски: убирает ореол по контуру или возвращает срезанные волосы."))
-                    fxSliderT(T("Мягкость края"), am.feather, 0...1, "\(Int((am.feather * 100).rounded()))%", reset: 0.3) { v in maskSet { $0.feather = v } }
-                    row("") {
-                        Toggle(T("Инвертировать (эффект на самом объекте)"), isOn: Binding(get: { am.invert }, set: { v in maskSet { $0.invert = v } })).toggleStyle(.checkbox)
-                            .help(T("Эффект действует на человека или предмет, а фон остаётся как есть: например, размыть лицо или номер."))
-                    }
+                    maskSettings(am)
                     Text(String(format: T("Найдено: %@%@%@"), am.people ? T("только люди") : T("люди и предметы"), am.picked ? ", " + T("один объект") : "", am.area ? ", " + T("в рамке") : ""))
                         .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
+                let hasAuto = cur.amask?.dir.isEmpty == false
                 HStack(spacing: 8) {
-                    Button { m.openAutoMaskPanel() } label: { Label(cur.amask == nil ? T("Сделать маску…") : T("Объект и область…"), systemImage: "person.crop.rectangle") }
+                    Button { m.openAutoMaskPanel() } label: { Label(hasAuto ? T("Объект и фигура…") : T("Сделать маску…"), systemImage: "person.crop.rectangle") }
                         .buttonStyle(MButtonStyle()).disabled(!m.canAutoMask || m.busyText != nil)
-                        .help(T("Покажет кадр клипа: щёлкните по нужному человеку или предмету, протяните рамку, чтобы ограничить область. Программа найдёт их в кадрах клипа (до 3 минут). Фон потом можно убрать, размыть, сделать чёрно-белым или затемнить. Кеинг и цвет остаются как были."))
-                    if cur.amask != nil {
+                        .help(T("Покажет кадр клипа: зелёной кистью отметьте нужных людей и предметы, красной — ненужных. Программа найдёт их в кадрах клипа (до 3 минут). Фон потом можно убрать, размыть, сделать чёрно-белым или затемнить. Кеинг и цвет остаются как были."))
+                    if hasAuto {
                         Button(T("Убрать маску")) { m.removeAutoMask() }
                     }
                 }
@@ -891,15 +906,17 @@ struct MontageInspector: View {
 
     /// Раскрытые разделы панели свойств запоминаются между запусками; по умолчанию все свёрнуты
     @AppStorage("montageInspectorOpen") private var openRaw = ""
+    @State private var justOpened: String?          // только что раскрытый раздел — к нему прокручивается панель
     private func isOpen(_ key: String) -> Bool { openRaw.split(separator: ",").contains(Substring(key)) }
     private func toggleSection(_ key: String) {
         var parts = openRaw.split(separator: ",").map(String.init)
         if let i = parts.firstIndex(of: key) { parts.remove(at: i) } else { parts.append(key) }
         withAnimation(.easeInOut(duration: 0.22)) { openRaw = parts.joined(separator: ",") }
+        justOpened = parts.contains(key) ? key : nil
     }
     private static let sectionSymbols: [String: String] = [
         "timing": "timer", "text": "textformat", "color": "paintpalette", "crop": "crop", "anim": "diamond",
-        "sound": "speaker.wave.2", "transition": "square.on.square", "frame": "aspectratio", "keying": "wand.and.stars", "automask": "person.crop.rectangle"]
+        "sound": "speaker.wave.2", "transition": "square.on.square", "frame": "aspectratio", "keying": "wand.and.stars", "automask": "person.crop.rectangle", "handmask": "hand.draw"]
     /// Цвета значков разделов — в стиле значков категорий главного меню; один раздел везде одного цвета
     private static let sectionColors: [String: Color] = [
         "timing": Color(red: 0.50, green: 0.55, blue: 0.62),
@@ -907,7 +924,7 @@ struct MontageInspector: View {
         "crop": Color(red: 0.96, green: 0.55, blue: 0.10), "anim": Color(red: 0.90, green: 0.25, blue: 0.25),
         "sound": Color(red: 0.25, green: 0.70, blue: 0.40), "transition": Color(red: 0.20, green: 0.65, blue: 0.85),
         "frame": Color(red: 0.04, green: 0.40, blue: 0.95), "keying": Color(red: 0.20, green: 0.72, blue: 0.55),
-        "automask": Color(red: 0.55, green: 0.40, blue: 0.85)]
+        "automask": Color(red: 0.55, green: 0.40, blue: 0.85), "handmask": Color(red: 0.16, green: 0.65, blue: 0.72)]
     private func sectionHeader(_ key: String, _ title: String) -> some View {
         let open = isOpen(key)
         let tint = Self.sectionColors[key] ?? Color.gray
@@ -933,6 +950,7 @@ struct MontageInspector: View {
         }
         .buttonStyle(MSectionHeaderStyle(open: open, tint: tint))
         .help(isOpen(key) ? T("Свернуть раздел") : T("Развернуть раздел"))
+        .id("section-" + key)          // по этой метке панель прокручивается к раскрытому разделу
     }
     @ViewBuilder
     private func collapsible<Content: View>(_ key: String, _ title: String, @ViewBuilder _ content: () -> Content) -> some View {
@@ -968,7 +986,7 @@ struct MontageInspector: View {
             c.scale = 1; c.pos = 4; c.crop = nil; c.color = nil
             c.keys = nil; c.keyEase = nil; c.animKind = nil; c.pathSpline = nil; c.linearKeys = nil; c.box = nil
             c.blendMode = nil; c.opacity = nil; c.posX = nil; c.posY = nil; c.angle = nil; c.rot = nil; c.flipH = nil; c.flipV = nil
-            c.hide = nil; c.keying = nil; c.amask = nil; c.animIn = nil; c.animOut = nil; c.animDur = nil
+            c.hide = nil; c.keying = nil; c.amask = nil; c.quad = nil; c.animIn = nil; c.animOut = nil; c.animDur = nil
         }
     }
 
@@ -994,15 +1012,25 @@ struct MontageInspector: View {
                 Divider()
             }
             .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 6)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    if let c = m.selected {
-                        clipControls(c)
-                    } else {
-                        Text(T("Выберите клип на дорожке, чтобы изменить его свойства.")).foregroundColor(.secondary)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if let c = m.selected {
+                            clipControls(c)
+                        } else {
+                            Text(T("Выберите клип на дорожке, чтобы изменить его свойства.")).foregroundColor(.secondary)
+                        }
+                    }
+                    .padding(.horizontal, 12).padding(.bottom, 12)
+                }
+                // раскрытый раздел поднимается вверх панели, чтобы его содержимое было видно; прокрутка идёт вместе с раскрытием
+                .onChange(of: justOpened) { key in
+                    guard let key = key else { return }
+                    DispatchQueue.main.async {                       // следующий проход: содержимое раздела уже в разметке
+                        withAnimation(.easeInOut(duration: 0.22)) { proxy.scrollTo("section-" + key, anchor: .top) }
+                        justOpened = nil
                     }
                 }
-                .padding(.horizontal, 12).padding(.bottom, 12)
             }
         }
     }
@@ -1156,21 +1184,24 @@ struct MontageInspector: View {
             keyframeSection(c)
         }
 
-        if !sel.allSatisfy({ $0.kind == .title }) { timingRows(c, sel) }
-        soundSection(c, sel)
-        if sel.allSatisfy({ $0.kind == .audio }) { keyframeSection(c) }
-
+        // у видео и картинок порядок: переход, время и скорость, цвет, звук, анимация, дальше остальное
         if sel.allSatisfy({ $0.kind == .video || $0.kind == .image }) {
-            frameSection(c, sel)
+            looseRows(c, sel)                               // стабилизация, появление и затухание — над блоками
             transitionSection(c, sel)
+            collapsible("timing", T("Время и скорость")) { timingRowsInner(c, sel) }
             colorSection(c, sel)
-            imageFxSection(c)
-            deformSection(c)
-            lightSection(c)
-            lookSection(c)
+            if sel.allSatisfy({ $0.kind == .video && $0.hasAudio }) { Divider() }
+            soundSection(c, sel)
             keyframeSection(c)
+            frameSection(c, sel)
+            imageFxSection(c)
             keyingSection(c)
             autoMaskSection(c)
+            handMaskSection(c)
+        } else {
+            if !sel.allSatisfy({ $0.kind == .title }) { timingRows(c, sel) }
+            soundSection(c, sel)
+            if sel.allSatisfy({ $0.kind == .audio }) { keyframeSection(c) }
         }
     }
 
@@ -1242,8 +1273,9 @@ struct MontageInspector: View {
             Divider()
             sectionHeader("frame", T("Размер и место"))
             if isOpen("frame") {
+            if c.hasQuad { Button(T("Сбросить геометрию")) { m.resetQuad(c.id) } }
             Button(T("Вернуть настройки")) { if let id = m.selection { m.resetGeometry(id) } }
-                .disabled(!(c.box != nil || c.crop != nil || c.keys?.isEmpty == false || c.rot != nil || c.flipH != nil || c.flipV != nil || c.angle != nil || c.scale < 0.999 || c.posX != nil ))
+                .disabled(!(c.quad != nil || c.box != nil || c.crop != nil || c.keys?.isEmpty == false || c.rot != nil || c.flipH != nil || c.flipV != nil || c.angle != nil || c.scale < 0.999 || c.posX != nil ))
             row(T("Наезд / отъезд")) {
                 MFrozenMenu(key: mfKey("L4563")) {
                     Button(T("Без эффекта")) { m.kenBurns(-1, amount: 0) }
@@ -1520,116 +1552,10 @@ struct MontageInspector: View {
             }
     }
 
-    /// Деформация кадра
-    @ViewBuilder
-    private func deformSection(_ c: MClip) -> some View {
-        Divider()
-        collapsible("deform", T("Деформация")) {
-            colorRow(c, T("Выпуклость"), \.bulge, -1...1, 0, pct: true)
-                .help(T("Плюс — центр кадра выпячивается, минус — сжимается (сферизация и сжатие)."))
-            colorRow(c, T("Рыбий глаз"), \.fisheye, 0...1, 0, pct: true)
-            colorRow(c, T("Закручивание"), \.twirl, -1...1, 0, pct: true)
-            colorRow(c, T("Рябь"), \.ripple, 0...1, 0, pct: true)
-                .help(T("Круги, расходящиеся от центра, как по воде. Движутся во времени."))
-            colorRow(c, T("Волна"), \.wave, 0...1, 0, pct: true)
-                .help(T("Волнистое искажение кадра, движется во времени."))
-            colorRow(c, T("Перспектива по горизонтали"), \.keyH, -1...1, 0, pct: true)
-                .help(T("Наклон кадра как трапеция: левый или правый край ближе. Привязать четыре угла по отдельности пока нельзя."))
-            colorRow(c, T("Перспектива по вертикали"), \.keyV, -1...1, 0, pct: true)
-            colorRow(c, T("Калейдоскоп"), \.kaleido, 0...1, 0, pct: true)
-                .help(T("Кадр складывается секторами: чем больше значение, тем больше секторов (от 3 до 12)."))
-            row(T("Зеркало")) {
-                Picker("", selection: Binding(get: { (m.clip(c.id)?.color ?? MColorAdj()).mirrorMode },
-                                              set: { v in m.editSelected { var k = $0.color ?? MColorAdj(); k.mirrorMode = v; $0.color = k.isActive ? k : nil } })) {
-                    Text(T("Нет")).tag(0)
-                    Text(T("Левая половина")).tag(1)
-                    Text(T("Правая половина")).tag(2)
-                    Text(T("Верхняя половина")).tag(3)
-                    Text(T("Нижняя половина")).tag(4)
-                }
-                .labelsHidden()
-            }
-            row(T("Полярные координаты")) {
-                Toggle("", isOn: Binding(get: { (m.clip(c.id)?.color ?? MColorAdj()).polar },
-                                         set: { v in m.editSelected { var k = $0.color ?? MColorAdj(); k.polar = v; $0.color = k.isActive ? k : nil } }))
-                    .labelsHidden()
-                Spacer()
-            }
-            Button(T("Сбросить деформацию")) {
-                m.editSelected { var k = $0.color ?? MColorAdj()
-                    k.bulge = 0; k.fisheye = 0; k.twirl = 0; k.ripple = 0; k.wave = 0; k.keyH = 0; k.keyV = 0; k.kaleido = 0; k.mirrorMode = 0; k.polar = false
-                    $0.color = k.isActive ? k : nil }
-            }
-            .disabled(!(c.color?.hasGeo == true))
-        }
-    }
-
-    /// Свет, блики и вспышки
-    @ViewBuilder
-    private func lightSection(_ c: MClip) -> some View {
-        Divider()
-        collapsible("light", T("Свет и вспышки")) {
-            colorRow(c, T("Рассеивание"), \.bloom, 0...1, 0, pct: true)
-                .help(T("Мягкий широкий ореол вокруг светлых мест (блум). Шире и слабее, чем «Свечение»."))
-            colorRow(c, T("Анаморфные блики"), \.anamorphic, 0...1, 0, pct: true)
-                .help(T("Голубоватые горизонтальные полосы от ярких мест, как у анаморфного объектива."))
-            colorRow(c, T("Лучи света"), \.rays, 0...1, 0, pct: true)
-                .help(T("Яркие места тянутся лучами к точке над центром кадра."))
-            colorRow(c, T("Блики объектива"), \.flare, 0...1, 0, pct: true)
-                .help(T("Источник света в левом верхнем углу и цепочка бликов через кадр."))
-            colorRow(c, T("Неон"), \.neon, 0...1, 0, pct: true)
-                .help(T("Контуры предметов светятся своим цветом."))
-            colorRow(c, T("Вспышки"), \.flash, 0...1, 0, pct: true)
-                .help(T("Короткие вспышки яркости через равные промежутки."))
-            colorRow(c, T("Интервал вспышек"), \.flashEvery, 0.2...4, 1, pct: false, unit: " " + T("с"))
-                .disabled((c.color?.flash ?? 0) <= 0.01)
-            colorRow(c, T("Стробоскоп"), \.strobe, 0...1, 0, pct: true)
-                .help(T("Кадр быстро мигает чёрным. Чем больше значение, тем чаще."))
-            Button(T("Сбросить свет")) {
-                m.editSelected { var k = $0.color ?? MColorAdj()
-                    k.bloom = 0; k.anamorphic = 0; k.rays = 0; k.flare = 0; k.neon = 0; k.flash = 0; k.flashEvery = 1; k.strobe = 0
-                    $0.color = k.isActive ? k : nil }
-            }
-            .disabled(!(c.color?.hasLight == true || c.color?.hasTiming == true))
-        }
-    }
-
-    /// Готовые стили: VHS, кинескоп, рисунок, мультфильм, приборы ночного видения и тепловизор
-    @ViewBuilder
-    private func lookSection(_ c: MClip) -> some View {
-        Divider()
-        collapsible("look", T("Стиль и помехи")) {
-            let cur = MLook(rawValue: (m.clip(c.id)?.color ?? MColorAdj()).look) ?? .none
-            row(T("Стиль")) {
-                MFrozenMenu(key: mfKey("lk\(cur.rawValue)")) {
-                    Button(MLook.none.title) { setLook(c.id, .none) }
-                    Divider()
-                    ForEach(MLook.groups, id: \.title) { g in
-                        Menu(g.title) {
-                            ForEach(g.items) { l in
-                                Button((l == cur ? "✓ " : "") + l.title) { setLook(c.id, l) }
-                            }
-                        }
-                    }
-                } label: { Text(cur.title) }
-                    .menuStyle(.borderlessButton).fixedSize()
-            }
-            Group {
-                colorRow(c, T("Сила"), \.lookAmount, 0...1, 1, pct: true)
-                    .help(T("Насколько стиль перекрывает исходный кадр: 100 % — полностью, меньше — смешивается с оригиналом."))
-            }
-            .disabled(cur == .none)
-        }
-    }
-
-    private func setLook(_ id: UUID, _ l: MLook) {
-        m.editSelected { var k = $0.color ?? MColorAdj(); k.look = l.rawValue; if l == .none { k.lookAmount = 1 }; $0.color = k.isActive ? k : nil }
-    }
-
     @ViewBuilder
     private func imageFxSection(_ c: MClip) -> some View {
         Divider()
-        collapsible("imgfx", T("Шум, плёнка и объектив")) {
+        collapsible("imgfx", T("Шум и объектив")) {
             if c.kind == .video {
                 colorRow(c, T("Шум по кадру"), \.denoiseS, 0...1, 0, pct: true)
                     .help(T("Сглаживает зернистый шум внутри кадра (тёмные сцены, высокий ISO). Сильное значение размывает мелкие детали."))
@@ -1642,18 +1568,168 @@ struct MontageInspector: View {
                 .help(T("Исправляет искажение объектива: минус — выпрямляет «бочку» широкоугольника, плюс — «подушку». Кадр при этом немного увеличивается или обрезается по краям."))
             colorRow(c, T("Края объектива"), \.lensK2, -1...1, 0, pct: true)
                 .help(T("То же искажение, но сильнее у краёв кадра: для экшн-камер и очень широких объективов."))
-            colorRow(c, T("Зерно"), \.grain, 0...1, 0, pct: true)
-                .help(T("Плёночное зерно, оно меняется от кадра к кадру."))
-            colorRow(c, T("Свечение"), \.glow, 0...1, 0, pct: true)
-                .help(T("Светлые места мягко светятся (глоу)."))
-            colorRow(c, T("Гало"), \.halation, 0...1, 0, pct: true)
-                .help(T("Красно-оранжевое свечение вокруг светов, как на киноплёнке."))
-            Button(T("Сбросить шум и плёнку")) {
+            Button(T("Сбросить шум и объектив")) {
                 m.editSelected { var k = $0.color ?? MColorAdj()
-                    k.denoiseS = 0; k.denoiseT = 0; k.deflicker = 0; k.lensK1 = 0; k.lensK2 = 0; k.grain = 0; k.glow = 0; k.halation = 0
+                    k.denoiseS = 0; k.denoiseT = 0; k.deflicker = 0; k.lensK1 = 0; k.lensK2 = 0
                     $0.color = k.isActive ? k : nil }
             }
             .disabled(!(c.color?.hasFx == true))
         }
+    }
+}
+
+/// Свойства ручной маски: фигуры, их положение, ключи и кривые движения
+struct MHandMaskPanel: View {
+    @ObservedObject var m: MontageModel
+    @ObservedObject var st = MHandState.shared
+    let id: UUID
+    let settings: (MAutoMask) -> AnyView
+
+    var body: some View {
+        if let c = m.clip(id) {
+            let hasAuto = c.amask?.dir.isEmpty == false
+            Group {
+                let shapes = c.amask?.hand ?? []
+                HStack(spacing: 8) {
+                    if st.drawing == id {
+                        Button { m.handFinishDrawing() } label: { Label(T("Готово"), systemImage: "checkmark") }.disabled(st.draft.count < 3)
+                        Button(T("Отмена")) { st.drawing = nil; st.draft = [] }
+                    } else {
+                        Menu {
+                            ForEach(0..<MShapes.names.count, id: \.self) { k in Button(T(MShapes.names[k])) { m.handAdd(id, kind: k) } }
+                            Divider()
+                            Button(T("Своя — нарисовать")) { st.draft = []; st.drawing = id }
+                        } label: { Label(T("Добавить фигуру"), systemImage: "plus") }.fixedSize()
+                    }
+                    Spacer()
+                }
+                if shapes.isEmpty {
+                    note(T("Поставьте фигуру или нарисуйте свою. Двигайте её в окне просмотра, а для движения переставьте указатель, поставьте «Ключ на маркере» и передвиньте фигуру."))
+                } else {
+                    Toggle(T("Править в окне просмотра"), isOn: $st.edit).toggleStyle(.checkbox)
+                    ForEach(Array(shapes.enumerated()), id: \.element.id) { j, s in card(c, s, j) }
+                    if hasAuto {
+                        note(T("Фигуры складываются с автоматической маской; настройки маски — в разделе «Автоматическая маска»."))
+                    } else if let am = c.amask { settings(am) }
+                    Button(T("Убрать маску")) { m.handRemoveMask(id) }
+                }
+            }
+        }
+    }
+
+    private func note(_ s: String) -> some View {
+        Text(s).font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func card(_ c: MClip, _ s: MHandShape, _ j: Int) -> some View {
+        let col = MFxStack.regionColor(j)
+        let sel = st.selected == s.id
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("\(j + 1)").font(.system(size: 11, weight: .bold)).foregroundColor(.black)
+                    .padding(.horizontal, 6).padding(.vertical, 2).background(Capsule().fill(col))
+                Text(MHand.name(s.kind)).font(.callout.weight(.semibold))
+                if s.keys.count > 1 { Image(systemName: "diamond.fill").font(.system(size: 8)).foregroundColor(.orange) }
+                Spacer()
+                Button { st.selected = s.id; m.handTrack(id, s.id) } label: { Image(systemName: "scope") }
+                    .buttonStyle(.plain).help(T("Следить за предметом от указателя до конца клипа"))
+                Button { m.handRemove(id, s.id) } label: { Image(systemName: "trash") }
+                    .buttonStyle(.plain).foregroundColor(.secondary).help(T("Удалить"))
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { st.selected = sel ? nil : s.id }
+            if j > 0 || c.amask?.dir.isEmpty == false {
+                Picker("", selection: Binding(get: { s.op }, set: { v in m.checkpoint(); m.handShapeEdit(id, s.id) { $0.op = v } })) {
+                    ForEach(0..<MHand.opNames.count, id: \.self) { Text(T(MHand.opNames[$0])).tag($0) }
+                }.labelsHidden().fixedSize()
+            }
+            if sel {
+                let k = MHand.value(s, m.handTime(c))
+                slider(s, T("По горизонтали"), k.x, -0.5...1.5, "\(Int((k.x * 100).rounded()))%") { $0.x = $1 }
+                slider(s, T("По вертикали"), k.y, -0.5...1.5, "\(Int((k.y * 100).rounded()))%") { $0.y = $1 }
+                slider(s, T("Ширина"), k.w, 0.01...2, "\(Int((k.w * 100).rounded()))%") { $0.w = $1 }
+                slider(s, T("Высота"), k.h, 0.01...2, "\(Int((k.h * 100).rounded()))%") { $0.h = $1 }
+                slider(s, T("Поворот"), k.ang, -360...360, "\(Int(k.ang.rounded()))°") { $0.ang = $1 }
+                keys(c, s)
+            }
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(col.opacity(sel ? 0.14 : 0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(col.opacity(sel ? 0.9 : 0.3), lineWidth: 1))
+    }
+
+    private func slider(_ s: MHandShape, _ title: String, _ v: Double, _ range: ClosedRange<Double>, _ text: String, _ set: @escaping (inout MHandKey, Double) -> Void) -> some View {
+        HStack(spacing: 6) {
+            Text(title).font(.caption).frame(width: 92, alignment: .leading)
+            Slider(value: Binding(get: { min(range.upperBound, max(range.lowerBound, v)) }, set: { n in m.handSet(id, s.id) { set(&$0, n) } }), in: range)
+            Text(text).font(.caption.monospacedDigit()).frame(width: 44, alignment: .trailing)
+        }
+        .controlSize(.small)
+    }
+
+    @ViewBuilder
+    private func keys(_ c: MClip, _ s: MHandShape) -> some View {
+        HStack(spacing: 8) {
+            Button { m.handAddKey(id, s.id) } label: { Label(T("Ключ на маркере"), systemImage: "diamond") }
+            if s.keys.count > 1 {
+                Menu(T("Все отрезки")) {
+                    ForEach(MEase.names, id: \.0) { e in
+                        Button(T(e.1)) {
+                            m.checkpoint()
+                            m.handShapeEdit(id, s.id) { sh in
+                                for i in sh.keys.indices { sh.keys[i].ease = e.0; if e.0 == 5 && sh.keys[i].bz == nil { sh.keys[i].bz = MEase.defaultBezier } }
+                            }
+                        }
+                    }
+                }.menuStyle(.borderlessButton).fixedSize()
+                Button(T("Убрать движение")) { m.handClearKeys(id, s.id) }
+            }
+        }
+        .controlSize(.small)
+        if s.keys.count > 1 {
+            ForEach(Array(s.keys.enumerated()), id: \.offset) { i, k in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "diamond.fill").foregroundColor(.orange).font(.caption)
+                        Button(mtTime(max(0, (k.t - c.inPoint) / c.speed))) { m.playhead = c.start + min(c.duration, max(0, (k.t - c.inPoint) / c.speed)) }
+                            .buttonStyle(.link).help(T("Перейти к этому ключу"))
+                        Spacer()
+                        if i < s.keys.count - 1 {
+                            Picker("", selection: Binding(get: { k.ease ?? 1 }, set: { v in
+                                m.checkpoint()
+                                m.handShapeEdit(id, s.id) { sh in
+                                    guard i < sh.keys.count else { return }
+                                    sh.keys[i].ease = v; if v == 5 && sh.keys[i].bz == nil { sh.keys[i].bz = MEase.defaultBezier }
+                                }
+                            })) {
+                                ForEach(MEase.names, id: \.0) { e in Text(T(e.1)).tag(e.0) }
+                            }.labelsHidden().fixedSize()
+                        } else {
+                            Text(T("конец")).font(.caption).foregroundColor(.secondary)
+                        }
+                        Button {
+                            m.checkpoint()
+                            m.handShapeEdit(id, s.id) { sh in if i < sh.keys.count, sh.keys.count > 1 { sh.keys.remove(at: i) } }
+                        } label: { Image(systemName: "xmark.circle") }
+                            .buttonStyle(.plain).foregroundColor(.secondary).help(T("Убрать ключ"))
+                    }
+                    if i < s.keys.count - 1, k.ease == 5 {
+                        MBezierEditor(points: Binding(get: { k.bz ?? MEase.defaultBezier },
+                                                      set: { v in m.handShapeEdit(id, s.id) { sh in if i < sh.keys.count { sh.keys[i].bz = v } } }),
+                                      begin: { m.checkpoint() })
+                    }
+                }
+                .mKeyMark(abs(k.t - m.handTime(c)) < 0.04 * c.speed)
+            }
+        }
+    }
+}
+
+extension View {
+    /// Строка ключа, на котором стоит указатель: цветная плашка и полоска слева
+    func mKeyMark(_ on: Bool) -> some View {
+        padding(.horizontal, 6).padding(.vertical, 3)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(on ? Color.orange.opacity(0.22) : Color.clear))
+            .overlay(alignment: .leading) { if on { RoundedRectangle(cornerRadius: 1.5).fill(Color.orange).frame(width: 3).padding(.vertical, 3) } }
     }
 }

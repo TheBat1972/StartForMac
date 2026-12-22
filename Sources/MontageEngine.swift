@@ -828,9 +828,14 @@ enum MEngineGeometry {
         var im = norm(src)
         if !baked {
             // маска «Человек и предмет» для «Панели эффектов»: проходит те же отражение, поворот и обрезку, что и кадр
-            var fxm: CIImage? = (!noColor && MFxStack.maskUsers(c) > 0) ? MEngineFx.autoMaskRaw(im, c, local: local) : nil
+            var fxm: [UUID: CIImage] = [:]
+            if !noColor {
+                for it in MFxStack.active(c) {
+                    if let am = MFxStack.maskFor(it, c), let mi = MEngineFx.autoMaskRaw(im, c, local: local, mask: am) { fxm[it.id] = mi }
+                }
+            }
             if c.activeMask != nil { im = MEngineFx.autoMask(im, c, local: local) }        // маска по объекту — на «родном» кадре, до отражения и обрезки
-            func both(_ f: (CIImage) -> CIImage) { im = f(im); fxm = fxm.map(f) }
+            func both(_ f: (CIImage) -> CIImage) { im = f(im); fxm = fxm.mapValues(f) }
             if c.flipH == true { both { norm($0.transformed(by: CGAffineTransform(scaleX: -1, y: 1))) } }
             if c.flipV == true { both { norm($0.transformed(by: CGAffineTransform(scaleX: 1, y: -1))) } }
             switch (c.rot ?? 0) % 4 {          // по часовой стрелке (у Core Image положительный угол — против)
@@ -905,8 +910,19 @@ extension MEngineGeometry {
         }
         let w = max(1, im0.extent.width), h = max(1, im0.extent.height)
         let dw = max(1, rw * RW), dh = max(1, rh * RH)
-        var im = im0.transformed(by: CGAffineTransform(scaleX: dw / w, y: dh / h))
-            .transformed(by: CGAffineTransform(translationX: rx * RW, y: RH - ry * RH - dh))
+        var im: CIImage
+        if c.hasQuad {
+            let q = c.quadAt(ks, local)
+            let x0 = rx * RW, yTop = ry * RH
+            // углы: левый верхний, правый верхний, левый нижний, правый нижний (у Core Image ось Y вверх)
+            func pt(_ i: Int) -> CIVector {
+                CIVector(x: x0 + (CGFloat(i % 2) + CGFloat(q[i * 2])) * dw, y: RH - (yTop + (CGFloat(i / 2) + CGFloat(q[i * 2 + 1])) * dh))
+            }
+            im = im0.applyingFilter("CIPerspectiveTransform", parameters: ["inputTopLeft": pt(0), "inputTopRight": pt(1), "inputBottomLeft": pt(2), "inputBottomRight": pt(3)])
+        } else {
+            im = im0.transformed(by: CGAffineTransform(scaleX: dw / w, y: dh / h))
+                .transformed(by: CGAffineTransform(translationX: rx * RW, y: RH - ry * RH - dh))
+        }
         if c.animCrop {
             im = im.cropped(to: CGRect(x: vx * RW, y: RH - (vy + vh) * RH, width: vw * RW, height: vh * RH))
         }

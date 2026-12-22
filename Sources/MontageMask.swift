@@ -30,10 +30,12 @@ struct MAutoMask: Codable, Equatable {
     var shapeKind: Int? = nil          // фигура-вырез (овал, звезда …): вместо контура объекта; повторяет его движение
     var shapeRect: [Double]? = nil     // где поставили фигуру: x, y, ширина, высота (доли кадра)
     var shapeTime: Double? = nil       // время исходника кадра, где фигуру поставили
+    var shapePts: [Double]? = nil      // своя фигура: пары x, y в её прямоугольнике (−1…1)
+    var hand: [MHandShape]? = nil      // ручная маска: фигуры с ключами (кадры не считаются заранее, dir пустой)
     static let names = ["Убрать фон", "Размыть фон", "Фон чёрно-белый", "Затемнить фон", "Поправить цвет фона", "Только для панели эффектов"]
 
     init() {}
-    enum CodingKeys: String, CodingKey { case dir, from, to, fps, w, h, mode, amount, grow, feather, invert, people, picked, area, cExp, cSat, cWarm, strokes, savedTime, pickPt, areaRect, shapeKind, shapeRect, shapeTime }
+    enum CodingKeys: String, CodingKey { case dir, from, to, fps, w, h, mode, amount, grow, feather, invert, people, picked, area, cExp, cSat, cWarm, strokes, savedTime, pickPt, areaRect, shapeKind, shapeRect, shapeTime, shapePts, hand }
     /// Проекты, сохранённые раньше, читаются без ошибок: чего нет — берётся по умолчанию
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -61,16 +63,18 @@ struct MAutoMask: Codable, Equatable {
         shapeKind = try c.decodeIfPresent(Int.self, forKey: .shapeKind)
         shapeRect = try c.decodeIfPresent([Double].self, forKey: .shapeRect)
         shapeTime = try c.decodeIfPresent(Double.self, forKey: .shapeTime)
+        shapePts = try c.decodeIfPresent([Double].self, forKey: .shapePts)
+        hand = try c.decodeIfPresent([MHandShape].self, forKey: .hand)
     }
 }
 
 extension MClip {
     /// Маска, которая сейчас действует: кадры на месте и клип не вышел за пределы обработанного куска
     var activeMask: MAutoMask? {
-        guard kind == .video, let m = amask, freeze != true, !isRev, !m.dir.isEmpty, m.w > 0, m.h > 0,
-              inPoint >= m.from - 0.02, outPoint <= m.to + 0.02,
-              FileManager.default.fileExists(atPath: m.dir + "/m00000.png") else { return nil }
-        return m
+        guard kind == .video, var m = amask, freeze != true, !isRev, m.w > 0, m.h > 0 else { return nil }
+        // автоматическая годится, пока клип внутри обработанного куска; ручные фигуры действуют и без неё
+        if !(!m.dir.isEmpty && inPoint >= m.from - 0.02 && outPoint <= m.to + 0.02 && FileManager.default.fileExists(atPath: m.dir + "/m00000.png")) { m.dir = "" }
+        return m.dir.isEmpty && (m.hand ?? []).isEmpty ? nil : m
     }
     /// Маска есть, но не действует: клип растянули за обработанный кусок, клип развернули или файлы удалены
     var maskStale: Bool { amask != nil && activeMask == nil }
@@ -87,10 +91,18 @@ struct MStroke: Codable, Equatable {
 /// Готовые фигуры-вырезы
 enum MShapes {
     static let names = ["Овал", "Прямоугольник", "Скруглённый прямоугольник", "Звезда", "Сердце", "Треугольник", "Ромб", "Шестиугольник"]
-    /// Контур фигуры в прямоугольнике r (ось Y вниз)
-    static func path(_ kind: Int, _ r: CGRect) -> CGPath {
+    /// Номер своей (нарисованной) фигуры — следующий после готовых
+    static var custom: Int { names.count }
+    /// Контур фигуры в прямоугольнике r (ось Y вниз); pts — точки своей фигуры в квадрате −1…1
+    static func path(_ kind: Int, _ r: CGRect, pts: [Double]? = nil) -> CGPath {
         let u = CGMutablePath()
-        switch kind {
+        if kind == custom, let p = pts, p.count >= 6 {
+            for i in stride(from: 0, to: p.count - 1, by: 2) {
+                let q = CGPoint(x: (p[i] + 1) / 2, y: (p[i + 1] + 1) / 2)
+                if i == 0 { u.move(to: q) } else { u.addLine(to: q) }
+            }
+            u.closeSubpath()
+        } else { switch kind {
         case 0: u.addEllipse(in: CGRect(x: 0, y: 0, width: 1, height: 1))
         case 1: u.addRect(CGRect(x: 0, y: 0, width: 1, height: 1))
         case 2: u.addRoundedRect(in: CGRect(x: 0, y: 0, width: 1, height: 1), cornerWidth: 0.2, cornerHeight: 0.2)
@@ -117,7 +129,7 @@ enum MShapes {
                 if k == 0 { u.move(to: pt) } else { u.addLine(to: pt) }
             }
             u.closeSubpath()
-        }
+        } }
         var t = CGAffineTransform(translationX: r.minX, y: r.minY).scaledBy(x: r.width, y: r.height)
         return u.copy(using: &t) ?? u
     }
@@ -136,6 +148,7 @@ struct MMaskRequest {
     var shapeKind: Int? = nil                           // фигура-вырез вместо контура объекта
     var shapeRect: CGRect? = nil                        // где она стоит (доли кадра, Y вниз) на кадре shapeTime
     var shapeTime = 0.0
+    var shapePts: [Double]? = nil                       // точки своей фигуры
 }
 
 enum MAutoMaskMaker {
@@ -160,14 +173,14 @@ enum MAutoMaskMaker {
         if let q = r.area { s += String(format: "|a%.3f,%.3f,%.3f,%.3f", q.minX, q.minY, q.width, q.height) }
         for st in r.strokes { s += (st.erase ? "|e" : (st.plus ? "|+" : "|-")) + String(format: "%.3f", st.r) + st.pts.map { String(format: "%.3f,%.3f", $0.x, $0.y) }.joined(separator: ";") }
         if !r.strokes.isEmpty { s += String(format: "|t%.3f", r.strokeTime) }
-        if let k = r.shapeKind, let q = r.shapeRect { s += String(format: "|S%d,%.3f,%.3f,%.3f,%.3f,%.3f", k, q.minX, q.minY, q.width, q.height, r.shapeTime) }
+        if let k = r.shapeKind, let q = r.shapeRect { s += String(format: "|S%d,%.3f,%.3f,%.3f,%.3f,%.3f", k, q.minX, q.minY, q.width, q.height, r.shapeTime) + (r.shapePts.map { "|P" + $0.map { String(format: "%.3f", $0) }.joined(separator: ",") } ?? "") }
         var h: UInt64 = 0xcbf29ce484222325
         for b in s.utf8 { h = (h ^ UInt64(b)) &* 0x100000001b3 }
         return String(h, radix: 16)
     }
 
     /// Размер кадра файла так, как его покажет ffmpeg (с учётом поворота съёмки)
-    private static func nativeSize(_ t: FFTools, _ path: String, at: Double) -> (Int, Int)? {
+    static func nativeSize(_ t: FFTools, _ path: String, at: Double) -> (Int, Int)? {
         let p = Process()
         p.executableURL = t.ffmpeg
         p.arguments = ["-hide_banner", "-loglevel", "error", "-ss", String(format: "%.3f", max(0, at)), "-i", path, "-an", "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1"]
@@ -427,7 +440,7 @@ enum MAutoMaskMaker {
     }
 
     /// Кадры маски заменяются фигурой, которая повторяет движение объекта
-    private static func applyShape(kind: Int, rect: CGRect, time: Double, req: MMaskRequest, n: Int, cents: [Int: (Double, Double, Double)], size: (Int, Int), masks: URL) {
+    private static func applyShape(kind: Int, pts: [Double]?, rect: CGRect, time: Double, req: MMaskRequest, n: Int, cents: [Int: (Double, Double, Double)], size: (Int, Int), masks: URL) {
         let keys = cents.keys.sorted()
         func near(_ idx: Int) -> (Double, Double, Double)? {
             let win = (max(0, idx - 2)...min(n - 1, idx + 2)).compactMap { cents[$0] }
@@ -451,7 +464,7 @@ enum MAutoMaskMaker {
             ctx.setFillColor(gray: 0, alpha: 1); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
             ctx.translateBy(x: 0, y: CGFloat(h)); ctx.scaleBy(x: 1, y: -1)
             let rr = CGRect(x: rect2.minX * Double(w), y: rect2.minY * Double(h), width: rect2.width * Double(w), height: rect2.height * Double(h))
-            ctx.addPath(MShapes.path(kind, rr)); ctx.setFillColor(gray: 1, alpha: 1); ctx.fillPath()
+            ctx.addPath(MShapes.path(kind, rr, pts: pts)); ctx.setFillColor(gray: 1, alpha: 1); ctx.fillPath()
             if let img = ctx.makeImage(), let png = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) {
                 try? png.write(to: masks.appendingPathComponent(String(format: "m%05d.png", idx)))
             }
@@ -527,7 +540,7 @@ enum MAutoMaskMaker {
         if state.miss { return (nil, T("Кисть не задела ни одного найденного объекта. Apple Vision не видит этот предмет (тонкие и мелкие предметы часто не находит). Закрасьте крупнее или выберите другой объект.")) }
         guard fm.fileExists(atPath: masks.appendingPathComponent("m00000.png").path) else { return (nil, T("Маска не получилась")) }
         if let sk = req.shapeKind, let sr = req.shapeRect, msize.0 > 0 {
-            applyShape(kind: sk, rect: sr, time: req.shapeTime, req: req, n: n, cents: cents, size: msize, masks: masks)
+            applyShape(kind: sk, pts: req.shapePts, rect: sr, time: req.shapeTime, req: req, n: n, cents: cents, size: msize, masks: masks)
         }
         try? fm.removeItem(at: out)
         guard (try? fm.moveItem(at: masks, to: out)) != nil else { return (nil, T("Маска не получилась")) }
@@ -542,14 +555,35 @@ enum MAutoMaskMaker {
 final class MMaskPickView: NSView {
     let image: NSImage
     var point: CGPoint?            // доли кадра, от левого верхнего угла
-    var rect: CGRect?
-    var tool = 0 { didSet { guard tool != oldValue else { return }; window?.invalidateCursorRects(for: self); needsDisplay = true } }   // 0 — щелчок и рамка, 1 — зелёная кисть, 2 — красная, 3 — стереть, 4 — ластик мазков
+    var tool = 1 { didSet { guard tool != oldValue else { return }; window?.invalidateCursorRects(for: self); needsDisplay = true } }   // 1 — зелёная кисть, 2 — красная, 4 — ластик мазков, 5 — фигура (выбрана в списке)
     private var hover: NSPoint?
     var brushR = 0.035             // радиус кисти, доля ширины кадра
     var strokes: [MStroke] = []
     var shapeKind: Int?            // фигура-вырез и её прямоугольник (доли кадра, Y вниз)
     var shapeRect: CGRect?
     var shapeChanged = false
+    var shapePts: [Double]?                     // своя фигура: точки в её прямоугольнике (−1…1)
+    var draft: [CGPoint] = []                   // нарисованное, пока контур не замкнут (доли кадра)
+    private var freehand: [CGPoint] = []
+    private var drawingShape: Bool { tool == 5 && shapeKind == MShapes.custom && shapeRect == nil }
+    /// Замыкает нарисованный контур: прямоугольник — по его краям, точки — внутри него
+    func finishDraft() {
+        let d = draft + freehand
+        draft = []; freehand = []
+        needsDisplay = true
+        guard d.count >= 3 else { return }
+        let x0 = d.map { $0.x }.min()!, x1 = d.map { $0.x }.max()!, y0 = d.map { $0.y }.min()!, y1 = d.map { $0.y }.max()!
+        let w = x1 - x0, h = y1 - y0
+        guard w > 0.02, h > 0.02 else { return }
+        let step = max(1, (d.count + 199) / 200)
+        var pts: [Double] = []
+        for i in stride(from: 0, to: d.count, by: step) {
+            pts.append(Double((d[i].x - x0) / w * 2 - 1))
+            pts.append(Double((d[i].y - y0) / h * 2 - 1))
+        }
+        guard pts.count >= 6 else { return }
+        shapePts = pts; shapeRect = CGRect(x: x0, y: y0, width: w, height: h); shapeChanged = true
+    }
     private var shapeMode = 0, shapeGrab = CGPoint.zero, shapeFixed = CGPoint.zero      // 1 — двигаем, 2 — тянем за угол
     private var start: CGPoint?
     private var dragged = false
@@ -606,9 +640,9 @@ final class MMaskPickView: NSView {
         for a in trackingAreas { removeTrackingArea(a) }
         addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
     }
-    override func mouseMoved(with e: NSEvent) { hover = convert(e.locationInWindow, from: nil); if tool != 0 { needsDisplay = true } }
+    override func mouseMoved(with e: NSEvent) { hover = convert(e.locationInWindow, from: nil); needsDisplay = true }
     override func mouseExited(with e: NSEvent) { hover = nil; needsDisplay = true }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: (tool == 0 || tool == 5) ? .arrow : .crosshair) }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: tool == 5 ? .arrow : .crosshair) }
     override func magnify(with e: NSEvent) { setZoom(zoom * (1 + e.magnification), at: convert(e.locationInWindow, from: nil)) }
     override func smartMagnify(with e: NSEvent) { setZoom(zoom > 1.01 ? 1 : 3, at: convert(e.locationInWindow, from: nil)) }
     override func scrollWheel(with e: NSEvent) {
@@ -625,12 +659,6 @@ final class MMaskPickView: NSView {
         let tf = NSAffineTransform(); tf.translateX(by: ox, yBy: oy); tf.scale(by: zoom); tf.concat()
         let z = zoom
         image.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
-        if let r = rect {
-            let rr = NSRect(x: r.minX * bounds.width, y: r.minY * bounds.height, width: r.width * bounds.width, height: r.height * bounds.height)
-            NSColor.systemYellow.withAlphaComponent(0.12).setFill(); rr.fill()
-            let p = NSBezierPath(rect: rr); p.lineWidth = 2 / z; p.setLineDash([6 / z, 4 / z], count: 2, phase: 0)
-            NSColor.systemYellow.setStroke(); p.stroke()
-        }
         for st in strokes where !st.pts.isEmpty {
             let path = NSBezierPath()
             path.lineWidth = max(3 / z, CGFloat(st.r) * bounds.width * 2)
@@ -638,14 +666,14 @@ final class MMaskPickView: NSView {
             let pts = st.pts.map { NSPoint(x: $0.x * bounds.width, y: $0.y * bounds.height) }
             path.move(to: pts[0])
             if pts.count == 1 { path.line(to: pts[0]) } else { for q in pts.dropFirst() { path.line(to: q) } }
-            (st.erase ? NSColor.systemOrange : (st.plus ? NSColor.systemGreen : NSColor.systemRed)).withAlphaComponent(0.5).setStroke()
+            (st.plus ? NSColor.systemGreen : NSColor.systemRed).withAlphaComponent(0.5).setStroke()
             path.stroke()
         }
         if let k = shapeKind, let sr = shapeRect {
             let rr = CGRect(x: sr.minX * bounds.width, y: sr.minY * bounds.height, width: sr.width * bounds.width, height: sr.height * bounds.height)
             let cg = NSGraphicsContext.current!.cgContext
-            cg.addPath(MShapes.path(k, rr)); cg.setFillColor(NSColor.systemCyan.withAlphaComponent(0.22).cgColor); cg.fillPath()
-            cg.addPath(MShapes.path(k, rr)); cg.setStrokeColor(NSColor.systemCyan.cgColor); cg.setLineWidth(2 / z); cg.strokePath()
+            cg.addPath(MShapes.path(k, rr, pts: shapePts)); cg.setFillColor(NSColor.systemCyan.withAlphaComponent(0.22).cgColor); cg.fillPath()
+            cg.addPath(MShapes.path(k, rr, pts: shapePts)); cg.setStrokeColor(NSColor.systemCyan.cgColor); cg.setLineWidth(2 / z); cg.strokePath()
             if tool == 5 {
                 for c in [CGPoint(x: rr.minX, y: rr.minY), CGPoint(x: rr.maxX, y: rr.minY), CGPoint(x: rr.minX, y: rr.maxY), CGPoint(x: rr.maxX, y: rr.maxY)] {
                     let h = CGRect(x: c.x - 5 / z, y: c.y - 5 / z, width: 10 / z, height: 10 / z)
@@ -653,22 +681,35 @@ final class MMaskPickView: NSView {
                 }
             }
         }
-        if let pt = point, tool == 0 {
+        if drawingShape {
+            let pts = (draft + freehand).map { NSPoint(x: $0.x * bounds.width, y: $0.y * bounds.height) }
+            if let first = pts.first {
+                let p = NSBezierPath(); p.lineWidth = 2.5 / z; p.lineJoinStyle = .round
+                p.move(to: first); for q in pts.dropFirst() { p.line(to: q) }
+                NSColor.systemCyan.setStroke(); p.stroke()
+                NSColor.systemCyan.setFill(); NSBezierPath(ovalIn: NSRect(x: first.x - 6 / z, y: first.y - 6 / z, width: 12 / z, height: 12 / z)).fill()
+            }
+            let tip = (" " + T("Обведите фигуру мышкой или щёлкайте по углам; замкнуть — щелчок по первой точке") + " ") as NSString
+            tip.draw(at: NSPoint(x: (6 - ox) / z, y: (6 - oy) / z), withAttributes: [.font: NSFont.systemFont(ofSize: 11 / z), .foregroundColor: NSColor.white,
+                                                                                     .backgroundColor: NSColor.black.withAlphaComponent(0.65)])
+        }
+        if let pt = point {                                   // точка объекта из закладки или прежней маски
             let c = NSPoint(x: pt.x * bounds.width, y: pt.y * bounds.height)
             let o = NSBezierPath(ovalIn: NSRect(x: c.x - 9 / z, y: c.y - 9 / z, width: 18 / z, height: 18 / z)); o.lineWidth = 3 / z
             NSColor.white.setStroke(); o.stroke()
             let i = NSBezierPath(ovalIn: NSRect(x: c.x - 9 / z, y: c.y - 9 / z, width: 18 / z, height: 18 / z)); i.lineWidth = 1.2 / z
             NSColor.systemGreen.setStroke(); i.stroke()
         }
-        if tool != 0, tool != 5, let hp = hover {                                  // кружок кисти под курсором: видно, что кисть включена и какого она размера
+        if tool != 5, let hp = hover {                                  // кружок кисти под курсором: видно, что кисть включена и какого она размера
             let c = NSPoint(x: (hp.x - ox) / z, y: (hp.y - oy) / z), r = CGFloat(brushR) * bounds.width / z
             let o = NSBezierPath(ovalIn: NSRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)); o.lineWidth = 1.5 / z
-            (tool == 1 ? NSColor.systemGreen : (tool == 3 ? NSColor.systemOrange : (tool == 4 ? NSColor.labelColor : NSColor.systemRed))).setStroke(); o.stroke()
+            (tool == 1 ? NSColor.systemGreen : (tool == 4 ? NSColor.labelColor : NSColor.systemRed)).setStroke(); o.stroke()
         }
     }
 
     override func mouseDown(with e: NSEvent) {
         start = convert(e.locationInWindow, from: nil); dragged = false; hover = start
+        if drawingShape { freehand = []; return }
         if tool == 5 {
             let q = norm(start!)
             shapeMode = 0
@@ -683,10 +724,17 @@ final class MMaskPickView: NSView {
             if shapeMode == 0, shapeKind != nil { shapeMode = 2; shapeFixed = q; shapeRect = CGRect(x: q.x, y: q.y, width: 0.001, height: 0.001) }
         }
         else if tool == 4 { removeStrokes(at: norm(start!)); needsDisplay = true }
-        else if tool != 0 { strokes.append(MStroke(pts: [norm(start!)], r: brushR / Double(zoom), plus: tool == 1, erase: tool == 3)); needsDisplay = true }
+        else { strokes.append(MStroke(pts: [norm(start!)], r: brushR / Double(zoom), plus: tool == 1)); needsDisplay = true }
     }
     override func mouseDragged(with e: NSEvent) {
         guard let s = start else { return }
+        if drawingShape {
+            let p = convert(e.locationInWindow, from: nil)
+            if !dragged, hypot(p.x - s.x, p.y - s.y) < 4 { return }
+            if !dragged { dragged = true; freehand = [norm(s)] }
+            if let l = freehand.last, hypot((norm(p).x - l.x) * bounds.width, (norm(p).y - l.y) * bounds.height) * zoom >= 5 { freehand.append(norm(p)); needsDisplay = true }
+            return
+        }
         if tool == 5 {
             let q = norm(convert(e.locationInWindow, from: nil))
             if shapeMode == 1, let sr = shapeRect {
@@ -699,29 +747,28 @@ final class MMaskPickView: NSView {
             needsDisplay = true
             return
         }
-        if tool != 0 {
-            hover = convert(e.locationInWindow, from: nil); needsDisplay = true
-            let q = norm(hover!)
-            if tool == 4 { removeStrokes(at: q); return }
-            if var last = strokes.last, let lp = last.pts.last, hypot(q.x - lp.x, q.y - lp.y) > 0.004 / zoom {
-                last.pts.append(q); strokes[strokes.count - 1] = last; needsDisplay = true
-            }
-            return
-        }
-        let p = convert(e.locationInWindow, from: nil)
-        if hypot(p.x - s.x, p.y - s.y) > 5 { dragged = true }
-        if dragged {
-            let a = norm(s), b = norm(p)
-            rect = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
-            needsDisplay = true
+        hover = convert(e.locationInWindow, from: nil); needsDisplay = true
+        let q = norm(hover!)
+        if tool == 4 { removeStrokes(at: q); return }
+        if var last = strokes.last, let lp = last.pts.last, hypot(q.x - lp.x, q.y - lp.y) > 0.004 / zoom {
+            last.pts.append(q); strokes[strokes.count - 1] = last
         }
     }
     override func mouseUp(with e: NSEvent) {
-        if tool != 0 { start = nil; shapeMode = 0; return }
-        if !dragged { point = norm(convert(e.locationInWindow, from: nil)) }
-        else if let r = rect, r.width < 0.03 || r.height < 0.03 { rect = nil }
-        start = nil
-        needsDisplay = true
+        if drawingShape {
+            let q = norm(convert(e.locationInWindow, from: nil))
+            if dragged {
+                // одна линия от руки замыкается сама; начатый щелчками контур — продолжается
+                if draft.isEmpty { finishDraft() } else { draft += freehand; freehand = [] }
+            } else if draft.count >= 3, let f = draft.first, e.clickCount > 1 || hypot((q.x - f.x) * bounds.width, (q.y - f.y) * bounds.height) * zoom < 10 {
+                finishDraft()
+            } else {
+                draft.append(q)
+            }
+            start = nil; needsDisplay = true
+            return
+        }
+        start = nil; shapeMode = 0
     }
 }
 
@@ -790,7 +837,7 @@ extension MontageModel {
     /// Правая кнопка по голубой закладке найденного объекта: клип выбирается, маркер встаёт на закладку, окно маски открывается с этим объектом
     func maskFromMark(_ clip: MClip, _ mk: MMark) {
         guard let pt = mk.pt, pt.count == 2 else { return }
-        guard clip.amask == nil else { message = T("У клипа уже есть маска: удалите её, чтобы выбрать другой объект"); return }
+        guard clip.amask?.dir.isEmpty != false else { message = T("У клипа уже есть маска: удалите её, чтобы выбрать другой объект"); return }
         selection = clip.id
         playhead = clip.start + (clip.isRev ? (clip.outPoint - mk.time) : (mk.time - clip.inPoint)) / clip.speed
         openAutoMaskPanel(preset: (x: pt[0], y: pt[1], people: mk.obj == "people" || mk.obj == "faces"))
@@ -804,28 +851,31 @@ extension MontageModel {
         if c.outPoint - c.inPoint > 180 { message = T("Маска делается для клипов до 3 минут — разрежьте клип"); return }
         let t = playhead
         let u = (t > c.start && t < c.end) ? t - c.start : c.duration / 2
-        // маска уже есть: окно открывается на кадре под маркером, объект и кисти остаются как были, дочищать можно «Стереть»
+        // маска уже есть: окно открывается на том кадре, где рисовали, с теми же мазками (если кадр отрезали — на текущем, без них)
         let editing = c.amask?.savedTime != nil
-        let oldAnchor = c.amask?.savedTime ?? 0
-        let carriedBrush = editing ? (c.amask?.strokes.filter { !$0.erase } ?? []) : []
-        let carriedPick = editing ? c.amask?.pickPt : nil
-        let src = c.srcTime(at: u)
-        guard let img = Self.rawFrame(c, at: c.start + u, ffmpeg: tools.ffmpeg, width: 720) else { message = T("Не удалось прочитать кадры клипа"); return }
+        var u0 = u, sameFrame = false
+        if editing, let a = c.amask?.savedTime, a >= c.inPoint - 0.05, a <= c.outPoint + 0.05 {
+            u0 = min(c.duration, max(0, (a - c.inPoint) / c.speed)); sameFrame = true
+        }
+        let src = c.srcTime(at: u0)
+        guard let img = Self.rawFrame(c, at: c.start + u0, ffmpeg: tools.ffmpeg, width: 720) else { message = T("Не удалось прочитать кадры клипа"); return }
         let asp = max(0.2, img.size.width / max(1, img.size.height))
         let vw = min(560, 340 * asp), vh = vw / asp
         let pickView = MMaskPickView(image: img, size: NSSize(width: vw, height: vh))
         if let am = c.amask, editing {
-            pickView.strokes = am.strokes.filter { $0.erase }
-            if let a = am.areaRect, a.count == 4 { pickView.rect = CGRect(x: a[0], y: a[1], width: a[2], height: a[3]) }
-            pickView.tool = 3
+            if sameFrame {
+                pickView.strokes = am.strokes.filter { !$0.erase }
+                if let p = am.pickPt, p.count == 2 { pickView.point = CGPoint(x: p[0], y: p[1]) }
+            }
             pickView.shapeKind = am.shapeKind
+            pickView.shapePts = am.shapePts
             if let a = am.shapeRect, a.count == 4 { pickView.shapeRect = CGRect(x: a[0], y: a[1], width: a[2], height: a[3]) }
         }
         pickView.toolTip = T("Щипок — масштаб, прокрутка двумя пальцами — сдвиг, двойное касание — приблизить")
         pickView.autoresizingMask = []
         let ctlH: CGFloat = 240, topY: CGFloat = ctlH + 16
         let cw: CGFloat = 720, ch = topY + 14 + vh
-        let hint = NSTextField(wrappingLabelWithString: editing ? T("Маска уже построена: объект и кисти сохранены. Здесь её можно дочистить руками. «Стереть» вырезает закрашенное из маски на всём клипе, людей в этой зоне не трогает (камера должна стоять) — найдите кадр под маркером, где видно лишнее. «Ластик» убирает мазки. Чтобы выбрать объект заново, удалите маску и создайте её снова. Приблизить кадр — щипок. «Фигура» — вырез по овалу, звезде и другим формам: он повторяет движение маски, даже если стоит в стороне; в кадре остаётся только то, что внутри фигуры (инверсия — наоборот).") : T("Щёлкните по человеку или предмету, который нужно выделить. Или возьмите кисть: зелёной закрасьте тех, кто нужен (можно нескольких), красной — тех, кто не нужен. Протяните рамку, чтобы ограничить область. Ничего не выбрано — маска по всем найденным. Для точности приблизьте кадр щипком (⌥ + прокрутка на мыши), сдвиг — двумя пальцами; кисть при этом становится тоньше. «Стереть» вырезает закрашенное из маски на всём клипе, людей в этой зоне не трогает: так убирают лишнее внутри объекта, например экран рядом с человеком (камера должна стоять). «Фигура»: овал, звезда, сердце и другие — вырез повторяет движение маски, даже если фигура стоит в стороне; в кадре остаётся только то, что внутри фигуры (инверсия — наоборот)."))
+        let hint = NSTextField(wrappingLabelWithString: T("Зелёной кистью закрасьте тех, кто нужен (можно нескольких), красной — тех, кто не нужен. Ничего не закрашено — маска по всем найденным. «Ластик» убирает мазки. Щипок (⌥ + прокрутка на мыши) приближает кадр, два пальца сдвигают; чем крупнее кадр, тем тоньше кисть. «Фигура»: овал, звезда, сердце или своя — она становится маской вместо контура и движется вместе с объектом. Фигуру тянут мышкой, за углы меняют размер; чтобы вернуться к кистям, нажмите кисть, а чтобы снова подвинуть — выберите ту же фигуру в списке."))
         hint.font = .systemFont(ofSize: 11); hint.textColor = .secondaryLabelColor
         hint.frame = NSRect(x: 0, y: 108, width: 680, height: 88)
         let l = NSTextField(labelWithString: T("Искать"))
@@ -834,54 +884,51 @@ extension MontageModel {
         pop.addItems(withTitles: [T("Люди и предметы"), T("Только люди")])
         pop.selectItem(at: (c.amask?.people ?? preset?.people ?? false) ? 1 : 0)
         if let p = preset, !editing { pickView.point = CGPoint(x: p.x, y: p.y) }
-        let b1 = NSButton(title: T("Сбросить объект"), target: nil, action: nil)
-        b1.frame = NSRect(x: 262, y: 6, width: 140, height: 26); b1.bezelStyle = .rounded
-        let b2 = NSButton(title: T("Сбросить область"), target: nil, action: nil)
-        b2.frame = NSRect(x: 408, y: 6, width: 150, height: 26); b2.bezelStyle = .rounded
-        let segTools = editing ? [3, 4, 5] : [0, 1, 2, 3, 4, 5]
-        let segLabels = editing ? [T("Стереть"), T("Ластик"), T("Фигура")] : [T("Щелчок и рамка"), T("Кисть +"), T("Кисть −"), T("Стереть"), T("Ластик"), T("Фигура")]
-        let seg = NSSegmentedControl(labels: segLabels, trackingMode: .selectOne, target: nil, action: nil)
+        let segTools = [1, 2, 4]
+        let seg = NSSegmentedControl(labels: [T("Кисть +"), T("Кисть −"), T("Ластик")], trackingMode: .selectOne, target: nil, action: nil)
         seg.selectedSegment = 0
         seg.selectedSegmentBezelColor = .controlAccentColor        // выбранный инструмент хорошо виден
-        seg.frame = NSRect(x: 0, y: 42, width: editing ? 230 : 400, height: 24)
+        seg.frame = NSRect(x: 0, y: 42, width: 280, height: 24)
         seg.toolTip = T("Ластик убирает отдельные мазки: проведите по ним")
         let sl = NSTextField(labelWithString: T("Размер"))
         sl.frame = NSRect(x: 0, y: 78, width: 46, height: 20)
         let slider = MBrushSlider(frame: NSRect(x: 48, y: 77, width: 110, height: 22))
         let b3 = NSButton(title: T("Сбросить мазки"), target: nil, action: nil)
         b3.frame = NSRect(x: 166, y: 74, width: 130, height: 26); b3.bezelStyle = .rounded
-        let r3 = Reset { pickView.strokes = []; pickView.needsDisplay = true }
+        let r3 = Reset { pickView.strokes = []; pickView.point = nil; pickView.needsDisplay = true }
         let shapePop = NSPopUpButton(frame: NSRect(x: seg.frame.maxX + 6, y: 41, width: 130, height: 26), pullsDown: false)
-        shapePop.addItems(withTitles: [T("Без фигуры")] + MShapes.names.map { T($0) })
+        shapePop.addItems(withTitles: [T("Без фигуры")] + MShapes.names.map { T($0) } + [T("Своя — нарисовать")])
         shapePop.selectItem(at: (pickView.shapeKind ?? -1) + 1)
         let setShape: (Int) -> Void = { k in
             pickView.shapeKind = k
-            if pickView.shapeRect == nil { pickView.shapeRect = CGRect(x: 0.3, y: 0.25, width: 0.4, height: 0.5) }
+            pickView.draft = []
+            if k == MShapes.custom { pickView.shapeRect = nil; pickView.shapePts = nil }          // рисуется на кадре заново
+            else if pickView.shapeRect == nil { pickView.shapeRect = CGRect(x: 0.3, y: 0.25, width: 0.4, height: 0.5) }
             pickView.shapeChanged = true
             shapePop.selectItem(at: k + 1)
             pickView.needsDisplay = true
         }
         let rPop = Reset {
             let i = shapePop.indexOfSelectedItem
-            if i <= 0 { pickView.shapeKind = nil; pickView.shapeRect = nil; pickView.shapeChanged = true; pickView.needsDisplay = true }
-            else { setShape(i - 1); seg.selectedSegment = segTools.count - 1; pickView.tool = 5 }
+            if i <= 0 {
+                pickView.shapeKind = nil; pickView.shapeRect = nil; pickView.draft = []; pickView.shapeChanged = true; pickView.needsDisplay = true
+                if pickView.tool == 5 { seg.selectedSegment = 0; pickView.tool = 1 }
+            }
+            else {
+                // тот же пункт снова — вернуться к перемещению фигуры, не сбрасывая её
+                if pickView.shapeKind != i - 1 || pickView.shapeRect == nil || pickView.tool == 5 { setShape(i - 1) }
+                seg.selectedSegment = -1; pickView.tool = 5
+            }
         }
         shapePop.target = rPop; shapePop.action = #selector(Reset.go)
-        let rSeg = Reset {
-            pickView.tool = segTools[max(0, seg.selectedSegment)]
-            if pickView.tool == 5, pickView.shapeKind == nil { setShape(0) }
-        }
+        let rSeg = Reset { pickView.tool = segTools[max(0, seg.selectedSegment)] }
         seg.target = rSeg; seg.action = #selector(Reset.go)
         slider.onChange = { v in pickView.brushR = v; pickView.needsDisplay = true }
         b3.target = r3; b3.action = #selector(Reset.go)
-        let r1 = Reset { pickView.point = nil; pickView.needsDisplay = true }
-        let r2 = Reset { pickView.rect = nil; pickView.needsDisplay = true }
-        b1.target = r1; b1.action = #selector(Reset.go)
-        b2.target = r2; b2.action = #selector(Reset.go)
         // блок кнопок и ползунков фиксированного размера, внизу по центру; при растягивании окна растёт только кадр
         let ctl = NSView(frame: NSRect(x: (cw - 680) / 2, y: 8, width: 680, height: ctlH))
         ctl.autoresizingMask = [.minXMargin, .maxXMargin]
-        let ctlItems: [NSView] = (editing ? [hint, seg, sl, slider, b3, l, pop, b2] : [hint, seg, sl, slider, b3, l, pop, b1, b2]) + [shapePop]
+        let ctlItems: [NSView] = [hint, seg, sl, slider, b3, l, pop, shapePop]
         ctlItems.forEach { $0.frame.origin.y += 40; ctl.addSubview($0) }
         var ok = false
         let okR = Reset { ok = true; NSApp.stopModal() }
@@ -917,22 +964,22 @@ extension MontageModel {
         UserDefaults.standard.set(NSStringFromRect(win.frame), forKey: frameKey)
         win.delegate = nil
         win.orderOut(nil)
-        withExtendedLifetime([r1, r2, r3, rSeg, rPop, okR, cancelR, del]) {}
+        withExtendedLifetime([r3, rSeg, rPop, okR, cancelR, del]) {}
         guard ok else { return }
+        pickView.finishDraft()                                  // незамкнутый контур замыкается сам
         let people = pop.indexOfSelectedItem == 1
-        let allStrokes = carriedBrush + pickView.strokes
+        let allStrokes = pickView.strokes
         let shapeT = (editing && !pickView.shapeChanged) ? (c.amask?.shapeTime ?? src) : src
-        let anchor = editing ? oldAnchor : src
+        let anchor = src
         let hasPlus = allStrokes.contains { !$0.erase }        // красные без зелёных = все найденные, кроме задетых
         let req = MMaskRequest(path: c.path, from: c.inPoint, to: c.outPoint, fps: min(30, max(12, project.fps)), people: people,
-                               pick: hasPlus ? nil : (editing ? carriedPick.flatMap { $0.count == 2 ? (x: $0[0], y: $0[1], time: anchor) : nil } : pickView.point.map { (x: Double($0.x), y: Double($0.y), time: anchor) }), area: pickView.rect,
+                               pick: hasPlus ? nil : pickView.point.map { (x: Double($0.x), y: Double($0.y), time: anchor) }, area: nil,
                                longSide: min(1920, max(960, max(project.width, project.height))),
                                strokes: allStrokes, strokeTime: anchor,
                                shapeKind: pickView.shapeRect == nil ? nil : pickView.shapeKind, shapeRect: pickView.shapeKind == nil ? nil : pickView.shapeRect,
-                               shapeTime: shapeT)
+                               shapeTime: shapeT, shapePts: pickView.shapeKind == MShapes.custom ? pickView.shapePts : nil)
         let id = c.id, old = c.amask
-        let keepStrokes = allStrokes, keepPt = editing ? carriedPick : pickView.point.map { [Double($0.x), Double($0.y)] }
-        let keepRect = pickView.rect.map { [Double($0.minX), Double($0.minY), Double($0.width), Double($0.height)] }
+        let keepStrokes = allStrokes, keepPt = pickView.point.map { [Double($0.x), Double($0.y)] }
         // в фоне: окно не закрывается, ход и отмена — слева внизу; можно работать дальше
         let task = startBg(Tf("Маска: %@", c.name), clip: id)
         task.progress = 0
@@ -943,16 +990,22 @@ extension MontageModel {
                 self.finishBg(task)
                 if task.cancelled { return }
                 guard var m = r.mask else { self.message = r.error ?? T("Маска не получилась"); return }
-                m.strokes = keepStrokes; if let sk = req.shapeKind, let sr = req.shapeRect { m.shapeKind = sk; m.shapeRect = [Double(sr.minX), Double(sr.minY), Double(sr.width), Double(sr.height)]; m.shapeTime = req.shapeTime }
-                m.savedTime = anchor; m.pickPt = keepPt; m.areaRect = keepRect
+                m.strokes = keepStrokes; if let sk = req.shapeKind, let sr = req.shapeRect { m.shapeKind = sk; m.shapeRect = [Double(sr.minX), Double(sr.minY), Double(sr.width), Double(sr.height)]; m.shapeTime = req.shapeTime; m.shapePts = req.shapePts }
+                m.savedTime = anchor; m.pickPt = keepPt; m.areaRect = nil
                 if let o = old { m.mode = o.mode; m.amount = o.amount; m.grow = o.grow; m.feather = o.feather; m.invert = o.invert; m.cExp = o.cExp; m.cSat = o.cSat; m.cWarm = o.cWarm }
-                self.editClip(id) { $0.amask = m }
+                self.editClip(id) { c in m.hand = c.amask?.hand; c.amask = m }
             }
         }
     }
 
     func removeAutoMask() {
         guard let c = selected else { return }
-        editClip(c.id) { $0.amask = nil }
+        editClip(c.id) { c in
+            guard var a = c.amask, !(a.hand ?? []).isEmpty else { c.amask = nil; return }
+            // ручные фигуры остаются
+            a.dir = ""; a.from = 0; a.to = 0; a.strokes = []; a.savedTime = nil; a.pickPt = nil
+            a.shapeKind = nil; a.shapeRect = nil; a.shapeTime = nil; a.shapePts = nil; a.picked = false; a.people = false
+            c.amask = a
+        }
     }
 }
