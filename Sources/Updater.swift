@@ -192,7 +192,7 @@ final class AppUpdater: ObservableObject {
 
     /// Просит закрыться запущенные отдельные приложения (из «Программ» и из «Пуска»); кто не закрылся за 20 с — завершается принудительно
     static func closeCompanions() {
-        let ids = [MontageLauncher.bundleID, DrawingLauncher.bundleID, ConvertLauncher.bundleID]
+        let ids = [MontageLauncher.bundleID, DrawingLauncher.bundleID, ConvertLauncher.bundleID, FilesLauncher.bundleID]
         func running() -> [NSRunningApplication] {
             ids.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }.filter { !$0.isTerminated }
         }

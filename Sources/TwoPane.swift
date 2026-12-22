@@ -42,6 +42,16 @@ struct TPItem: Identifiable {
     var isStorage = false           // хранилище телефона («Внутренняя память», карта)
     var remotePath = ""             // полный путь на сервере (FTP, SFTP, HTTP)
     var remoteLink = false          // ссылка на сервере: внутрь неё при удалении не заходим
+    var created: Date?              // только для файлов на этом Mac
+    var added: Date?                // когда файл появился в этой папке
+    /// Дата для столбца и сортировки; где её нет (телефон, сервер) — дата изменения
+    func date(_ k: TPPane.SortKey) -> Date? {
+        switch k {
+        case .created: return created ?? modified
+        case .added: return added ?? modified
+        default: return modified
+        }
+    }
     var id: String { isParent ? ".." : url.path }
 }
 
@@ -79,7 +89,20 @@ struct MTPLoc {
 }
 
 final class TPPane: ObservableObject {
-    enum SortKey: String { case name, size, date }
+    enum SortKey: String {
+        case name, type, size, date, created, added
+        var isDate: Bool { self == .date || self == .created || self == .added }
+        var title: String {
+            switch self {
+            case .name: return T("Имя")
+            case .type: return T("Тип")
+            case .size: return T("Размер")
+            case .date: return T("Изменён")
+            case .created: return T("Создан")
+            case .added: return T("Добавлен")
+            }
+        }
+    }
 
     let key: String
     @Published var dir: URL
@@ -103,6 +126,7 @@ final class TPPane: ObservableObject {
     var rangeBase: Set<String> = []
     var rangeUnmark = false
     var gen = 0
+    var pendingMarks: Set<String>?    // отметить после чтения папки (запрос из «Сравнения папок»)
 
     init(key: String, fallback: URL) {
         self.key = key
@@ -198,7 +222,8 @@ final class TPPane: ObservableObject {
         let g = gen
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let fm = FileManager.default
-            let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .fileSizeKey, .contentModificationDateKey]
+            let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .fileSizeKey, .contentModificationDateKey,
+                                          .creationDateKey, .addedToDirectoryDateKey]
             var opts: FileManager.DirectoryEnumerationOptions = []
             if !hidden { opts.insert(.skipsHiddenFiles) }
             var urls: [URL] = []
@@ -210,29 +235,10 @@ final class TPPane: ObservableObject {
                 let pkg = v?.isPackage ?? false
                 let isDir = (v?.isDirectory ?? false) && !pkg
                 return TPItem(url: u, name: u.lastPathComponent, isDir: isDir, isPackage: pkg,
-                              size: Int64(v?.fileSize ?? 0), modified: v?.contentModificationDate)
+                              size: Int64(v?.fileSize ?? 0), modified: v?.contentModificationDate,
+                              created: v?.creationDate, added: v?.addedToDirectoryDate)
             }
-            func cmp(_ a: TPItem, _ b: TPItem) -> Int {
-                switch sk {
-                case .name:
-                    switch a.name.localizedStandardCompare(b.name) {
-                    case .orderedAscending: return -1
-                    case .orderedDescending: return 1
-                    default: return 0
-                    }
-                case .size:
-                    return a.size == b.size ? 0 : (a.size < b.size ? -1 : 1)
-                case .date:
-                    let x = a.modified ?? .distantPast, y = b.modified ?? .distantPast
-                    return x == y ? 0 : (x < y ? -1 : 1)
-                }
-            }
-            arr.sort { a, b in
-                if a.isDir != b.isDir { return a.isDir }
-                let c = cmp(a, b)
-                if c == 0 { return a.name.localizedStandardCompare(b.name) == .orderedAscending }
-                return asc ? c < 0 : c > 0
-            }
+            TPPane.sortItems(&arr, sk, asc)
             if d.path != "/" {
                 arr.insert(TPItem(url: d.deletingLastPathComponent(), name: "..", isDir: true, isPackage: false,
                                   size: 0, modified: nil, isParent: true), at: 0)
@@ -251,6 +257,10 @@ final class TPPane: ObservableObject {
                 self.error = err
                 let ids = Set(arr.map { $0.id })
                 self.marked = self.marked.intersection(ids)
+                if let m = self.pendingMarks {
+                    self.marked = Set(arr.filter { !$0.isParent && m.contains($0.name) }.map { $0.id })
+                    self.pendingMarks = nil
+                }
                 if let k = keep, let i = arr.firstIndex(where: { $0.name == k }) {
                     self.cursor = i
                 } else {
@@ -313,9 +323,16 @@ final class TPPane: ObservableObject {
                 case .orderedDescending: return 1
                 default: return 0
                 }
+            case .type:
+                let x = a.isDir ? "" : (a.name as NSString).pathExtension, y = b.isDir ? "" : (b.name as NSString).pathExtension
+                switch x.localizedStandardCompare(y) {
+                case .orderedAscending: return -1
+                case .orderedDescending: return 1
+                default: return 0
+                }
             case .size: return a.size == b.size ? 0 : (a.size < b.size ? -1 : 1)
-            case .date:
-                let x = a.modified ?? .distantPast, y = b.modified ?? .distantPast
+            case .date, .created, .added:
+                let x = a.date(sk) ?? .distantPast, y = b.date(sk) ?? .distantPast
                 return x == y ? 0 : (x < y ? -1 : 1)
             }
         }
@@ -625,8 +642,9 @@ final class TPState: ObservableObject {
 
     let panes: [TPPane]
     @Published var active = 0
-    @Published var status = ""
+    @Published var status = "" { didSet { progress = nil } }
     @Published var busy = false
+    @Published var progress: Double?        // доля готового у текущего файла (nil — неизвестно); задаётся после status
     weak var window: NSWindow?
     var qlProc: Process?
     @Published var mtpDevices: [MTPDeviceInfo] = []
@@ -634,6 +652,7 @@ final class TPState: ObservableObject {
     private var bag = Set<AnyCancellable>()
 
     init() {
+        IOSDevices.shared.start()          // iPhone и iPad по кабелю
         let fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser
         let dl = fm.urls(for: .downloadsDirectory, in: .userDomainMask).first ?? home
@@ -1033,14 +1052,22 @@ final class TPState: ObservableObject {
         let devStart = menu.items.count
         var shown: [UInt64]? = nil
         var hintShown = false
+        var shownIOS: [String] = []
         func fillDevices() {
+            let ios = IOSDevices.shared.list()
+            let iosKey = ios.map { $0.udid + " " + $0.name }
             let devs = MTPScanner.scan()
             let hint = devs.isEmpty && MTPScanner.switchWithoutMTP
-            if shown == devs.map({ $0.id }), hint == hintShown { return }
+            if shown == devs.map({ $0.id }), hint == hintShown, iosKey == shownIOS { return }
+            shownIOS = iosKey
             shown = devs.map { $0.id }
             hintShown = hint
             if devs.map({ $0.id }) != mtpDevices.map({ $0.id }) { mtpDevices = devs }
             while menu.items.count > devStart { menu.removeItem(at: devStart) }
+            for d in ios { add("📱 " + d.name) { [weak self] in self?.connectIOS(pane, udid: d.udid, name: d.name, index: index) } }
+            if devs.isEmpty && ios.isEmpty {
+                menu.addItem(NSMenuItem(title: T("iPhone и iPad: подключите кабелем, разблокируйте и нажмите «Доверять»"), action: nil, keyEquivalent: ""))
+            }
             if devs.isEmpty {
                 menu.addItem(NSMenuItem(title: T("Android: не найден (на телефоне выберите «Передача файлов»)"), action: nil, keyEquivalent: ""))
                 if hint {
@@ -1065,6 +1092,14 @@ final class TPState: ObservableObject {
     }
 
     func refreshDevices() {
+        let attached = IOSDevices.shared.udids
+        let unplugged = panes.filter { p in p.remote.map { $0.server.proto == .ios && !attached.contains($0.server.host) } ?? false }
+        if !unplugged.isEmpty {
+            let dl = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+                ?? FileManager.default.homeDirectoryForCurrentUser
+            for p in unplugged { p.navigate(to: dl) }
+            status = T("Устройство отключено")
+        }
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let list = MTPScanner.scan()
             DispatchQueue.main.async {
@@ -1468,6 +1503,7 @@ struct TPRow: View {
     let isCursor: Bool
     let isMarked: Bool
     let isActive: Bool
+    var dateKey: TPPane.SortKey = .date
 
     var body: some View {
         let hi = isCursor && isActive
@@ -1480,7 +1516,7 @@ struct TPRow: View {
             Text(item.isParent ? "" : (item.isDir ? T("<папка>") : tpBytes(item.size)))
                 .font(.system(size: 12).monospacedDigit())
                 .frame(width: 78, alignment: .trailing)
-            Text(item.modified.map { tpDateFormatter.string(from: $0) } ?? "")
+            Text(item.isParent ? "" : item.date(dateKey).map { tpDateFormatter.string(from: $0) } ?? "")
                 .font(.system(size: 12))
                 .frame(width: 112, alignment: .trailing)
         }
@@ -1516,11 +1552,45 @@ struct TPPaneView: View {
         pane.navigate(to: u)
     }
 
+    /// Повторный выбор меняет направление; даты и размер сначала идут от новых и больших
+    private func sortBy(_ key: TPPane.SortKey) {
+        if pane.sortKey == key { pane.ascending.toggle() } else { pane.sortKey = key; pane.ascending = key == .name || key == .type }
+        pane.saveSettings()
+        pane.reload()
+    }
+
+    /// Одна плашка: показывает, по чему отсортирован список, и открывает все варианты
+    private var sortMenu: some View {
+        let keys: [TPPane.SortKey] = pane.offDisk ? [.name, .type, .size, .date] : [.name, .type, .size, .date, .created, .added]
+        let shown = keys.contains(pane.sortKey) ? pane.sortKey : .date
+        return Menu {
+            ForEach(keys, id: \.self) { k in
+                Button((shown == k ? "✓ " : "    ") + k.title) { sortBy(k) }
+            }
+            Divider()
+            Button((pane.ascending ? "✓ " : "    ") + T("По возрастанию")) { setAscending(true) }
+            Button((pane.ascending ? "    " : "✓ ") + T("По убыванию")) { setAscending(false) }
+        } label: {
+            Text("⇅ " + T("Сортировка") + ": " + shown.title + (pane.ascending ? " ▲" : " ▼")).font(.caption)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .padding(.horizontal, 8).padding(.vertical, 2)
+        .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+        .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.45), lineWidth: 1))
+        .help(T("Выбрать порядок списка"))
+    }
+
+    private func setAscending(_ up: Bool) {
+        pane.ascending = up
+        pane.saveSettings()
+        pane.reload()
+    }
+
     private func sortButton(_ key: TPPane.SortKey, _ title: String, width: CGFloat? = nil) -> some View {
         Button {
-            if pane.sortKey == key { pane.ascending.toggle() } else { pane.sortKey = key; pane.ascending = true }
-            pane.saveSettings()
-            pane.reload()
+            sortBy(key)
         } label: {
             Text(title + (pane.sortKey == key ? (pane.ascending ? " ▲" : " ▼") : ""))
                 .font(.caption).foregroundColor(.secondary)
@@ -1528,6 +1598,8 @@ struct TPPaneView: View {
         }
         .buttonStyle(.plain)
     }
+
+    private var dateColumn: TPPane.SortKey { pane.sortKey.isDate && !pane.offDisk ? pane.sortKey : .date }
 
     private var searching: Bool { !pane.offDisk && query.trimmingCharacters(in: .whitespaces).count >= 2 }
 
@@ -1690,11 +1762,12 @@ struct TPPaneView: View {
             HStack(spacing: 6) {
                 Color.clear.frame(width: 16, height: 1)
                 sortButton(.name, T("Имя"))
+                sortMenu.padding(.leading, 14)
                 Spacer(minLength: 4)
                 sortButton(.size, T("Размер"), width: 78)
-                sortButton(.date, T("Изменён"), width: 112)
+                sortButton(dateColumn, dateColumn.title, width: 112)
             }
-            .padding(.horizontal, 8).frame(height: 20)
+            .padding(.horizontal, 8).frame(height: 24)
             .background(Color.primary.opacity(0.04))
             Divider()
 
@@ -1702,7 +1775,7 @@ struct TPPaneView: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(Array(pane.items.enumerated()), id: \.element.id) { i, it in
-                            TPRow(item: it, isCursor: pane.cursor == i, isMarked: pane.marked.contains(it.id), isActive: isActive)
+                            TPRow(item: it, isCursor: pane.cursor == i, isMarked: pane.marked.contains(it.id), isActive: isActive, dateKey: dateColumn)
                                 .id(it.id)
                                 .onTapGesture(count: 2) { st.active = index; st.open(pane, it) }
                                 .onTapGesture { st.click(pane: pane, index: index, row: i) }
@@ -1771,12 +1844,7 @@ struct TPRootView: View {
                 paneCard(1)
             }
             VStack(spacing: 6) {
-                HStack(spacing: 6) {
-                    if st.busy { ProgressView().scaleEffect(0.5).frame(width: 16, height: 16) }
-                    Text(st.status).font(.caption).foregroundColor(.secondary).lineLimit(1)
-                    Spacer()
-                }
-                .frame(height: 16)
+                statusLine
                 HStack(spacing: 6) {
                     button("F2", T("Переименовать")) { st.renameSelected() }
                     button("F3", T("Просмотр")) { st.quickLook() }.disabled(st.src.mtp != nil)
@@ -1792,6 +1860,31 @@ struct TPRootView: View {
             .mZone()
         }
         .padding(10)
+    }
+
+    /// Строка состояния. Пока что-то копируется или выполняется, она выделена цветом; если известны проценты, заливка показывает их
+    private var statusLine: some View {
+        HStack(spacing: 8) {
+            if st.busy { ProgressView().controlSize(.small) }
+            Text(st.status)
+                .font(.system(size: st.busy ? 13 : 11, weight: st.busy ? .semibold : .regular))
+                .foregroundColor(st.busy ? .primary : .secondary)
+                .lineLimit(1).truncationMode(.middle)
+            Spacer()
+            if st.busy && st.progress == nil { ProgressView().progressViewStyle(.linear).frame(width: 180) }
+        }
+        .padding(.horizontal, st.busy ? 10 : 0)
+        .frame(height: 28)          // высота не меняется, чтобы кнопки и панели не прыгали
+        .background(GeometryReader { g in
+            if st.busy {
+                ZStack(alignment: .leading) {
+                    Color.accentColor.opacity(0.2)
+                    if let p = st.progress { Color.accentColor.opacity(0.4).frame(width: g.size.width * CGFloat(p)) }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 7))
+                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.accentColor, lineWidth: 1.5))
+            }
+        })
     }
 }
 
@@ -1833,6 +1926,13 @@ final class TPWindowController: NSObject, NSWindowDelegate {
 
     @objc private func languageChanged() {
         window?.title = T("Файл менеджер")
+    }
+
+    /// В отдельном приложении крестик — это выход: пока идёт копирование, сначала спрашиваем
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard FilesLauncher.isStandalone, TPState.shared.busy else { return true }
+        NSApp.terminate(nil)
+        return false
     }
 
     func windowWillClose(_ notification: Notification) {

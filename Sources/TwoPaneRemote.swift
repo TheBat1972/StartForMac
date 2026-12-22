@@ -30,6 +30,7 @@ extension TPPane {
 
     func remoteDisplay(_ l: RemoteLoc) -> String {
         let s = l.server
+        if s.proto == .ios { return "📱 " + s.name + l.path }
         let port = s.port == s.proto.defaultPort ? "" : ":\(s.port)"
         return s.proto.rawValue + "://" + s.host + port + l.path
     }
@@ -156,9 +157,23 @@ extension TPState {
     /// Строка в поле пути: адрес сервера (ftp://, ftps://, sftp://, http://, https://) или путь на уже открытом сервере
     func handleAddress(_ text: String, pane: TPPane, index: Int) -> Bool {
         let t = text.trimmingCharacters(in: .whitespaces)
+        if let l = pane.remote, l.server.proto == .ios, !t.contains("://") {
+            if t.hasPrefix("/") || t.hasPrefix("~") { return false }          // путь на этом Mac
+            let head = "📱 " + l.server.name
+            if t.hasPrefix(head + "/") {
+                var n = l
+                n.path = RemoteClient.dirPath(String(t.dropFirst(head.count)))
+                if n.path != l.path {
+                    pane.remote = n
+                    pane.updatePath()
+                    pane.reload(select: nil, keepCurrent: false)
+                }
+            }
+            return true
+        }
         if let r = t.range(of: "://") {
             let scheme = t[..<r.lowerBound].lowercased()
-            guard let proto = RemoteProto(rawValue: scheme), let c = URLComponents(string: t),
+            guard let proto = RemoteProto(rawValue: scheme), proto != .ios, let c = URLComponents(string: t),
                   let host = c.host, !host.isEmpty else { return false }
             let port = c.port ?? proto.defaultPort
             let path = RemoteClient.dirPath(c.path.isEmpty ? "/" : c.path)
@@ -190,6 +205,31 @@ extension TPState {
         return false
     }
 
+    /// iPhone или iPad по кабелю: в панели — программы с общим доступом к файлам и фото
+    func connectIOS(_ pane: TPPane, udid: String, name: String, index: Int) {
+        active = index
+        busy = true
+        status = T("Подключение к устройству…")
+        var s = RemoteServer()
+        s.id = "ios-" + udid
+        s.name = name
+        s.proto = .ios
+        s.host = udid
+        s.port = 0
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var err: Error?
+            do { _ = try IOSDevices.shared.list(udid, "/") } catch { err = error }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.busy = false
+                self.status = ""
+                if let e = err { TPState.showErrors([e.localizedDescription]); return }
+                pane.enterRemote(s, password: "")
+                self.remoteNote()
+            }
+        }
+    }
+
     func showRemoteManager(pane: TPPane, index: Int) {
         guard let parent = window else { return }
         let model = RemoteManagerModel()
@@ -204,10 +244,16 @@ extension TPState {
     }
 
     func remoteNote() {
-        status = T("С сервером доступны просмотр, копирование, переименование, удаление и новая папка")
+        status = panes.contains(where: { $0.remote?.server.proto == .ios })
+            ? T("iPhone и iPad: папки программ и фото; копирование, переименование, удаление и новая папка")
+            : T("С сервером доступны просмотр, копирование, переименование, удаление и новая папка")
     }
 
     private func needWritable(_ loc: RemoteLoc) -> Bool {
+        if loc.server.proto == .ios, let why = IOSDevices.shared.writeBlock(loc.path) {
+            TPState.showErrors([why])
+            return false
+        }
         if loc.server.proto.writable { return true }
         TPState.showErrors([T("HTTP-серверы доступны только для чтения")])
         return false
@@ -368,7 +414,8 @@ extension TPState {
         guard let loc = p.remote, needWritable(loc) else { return }
         let a = NSAlert()
         a.alertStyle = .warning
-        a.messageText = Tf("Удалить с сервера навсегда: %@?", summary(t))
+        a.messageText = loc.server.proto == .ios ? Tf("Удалить с iPhone или iPad навсегда: %@?", summary(t))
+                                                 : Tf("Удалить с сервера навсегда: %@?", summary(t))
         a.informativeText = T("Файлы не попадут в Корзину.")
         a.addButton(withTitle: T("Удалить"))
         a.addButton(withTitle: T("Отмена"))

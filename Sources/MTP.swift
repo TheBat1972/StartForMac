@@ -215,7 +215,8 @@ enum MTPScanner {
                 || (cls == 255 && prod.uppercased().contains("MTP"))
                 || (cls == 255 && sub == 255 && pro == 0)
             if nintendo, !isMTP { switchSeen = true }
-            if isMTP {
+            // iPhone и iPad тоже отдают фото по PTP (6/1/1), но это не MTP-телефон: для них свой пункт (IOSDevices.swift)
+            if isMTP, searchInt(svc, "idVendor") != 0x05AC {
                 var rid: UInt64 = 0
                 if IORegistryEntryGetRegistryEntryID(svc, &rid) == KERN_SUCCESS {
                     let product = searchString(svc, "USB Product Name") ?? searchString(svc, "kUSBProductString") ?? "Android"

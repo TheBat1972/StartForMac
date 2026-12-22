@@ -9,6 +9,8 @@ import Security
 
 enum RemoteProto: String, Codable, CaseIterable, Identifiable {
     case ftp, ftps, sftp, http, https
+    case ios                       // iPhone и iPad по кабелю (IOSDevices.swift); в окне «Серверы» не показывается
+    static var allCases: [RemoteProto] { [.ftp, .ftps, .sftp, .http, .https] }
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -17,6 +19,7 @@ enum RemoteProto: String, Codable, CaseIterable, Identifiable {
         case .sftp: return "SFTP"
         case .http: return "HTTP"
         case .https: return "HTTPS"
+        case .ios: return "iPhone"
         }
     }
     var defaultPort: Int {
@@ -25,6 +28,7 @@ enum RemoteProto: String, Codable, CaseIterable, Identifiable {
         case .sftp: return 22
         case .http: return 80
         case .https: return 443
+        case .ios: return 0
         }
     }
     var isHTTP: Bool { self == .http || self == .https }
@@ -132,6 +136,7 @@ final class RemoteClient {
         case .sftp: return "sftp"
         case .http: return "http"
         case .https: return "https"
+        case .ios: return "ios"
         }
     }
 
@@ -170,6 +175,7 @@ final class RemoteClient {
         case .http, .https:
             a += ["-L", "--max-redirs", "5", "-A", NetSpeed.userAgent]
             if !server.user.isEmpty || !password.isEmpty { a.append("--anyauth") }
+        case .ios: break
         }
         if server.insecure { a.append("-k") }
         return a
@@ -225,6 +231,7 @@ final class RemoteClient {
     // MARK: список
 
     func list(_ path: String) throws -> [RemoteEntry] {
+        if server.proto == .ios { return try IOSDevices.shared.list(server.host, path) }
         let dir = RemoteClient.dirPath(path)
         let r = run([], url: url(dir))
         guard r.0 == 0 else { throw fail(r) }
@@ -409,6 +416,7 @@ final class RemoteClient {
     }
 
     func download(_ path: String, to dest: URL) throws {
+        if server.proto == .ios { try IOSDevices.shared.download(server.host, path, to: dest); return }
         let part = dest.deletingLastPathComponent().appendingPathComponent(dest.lastPathComponent + ".part")
         try? FileManager.default.removeItem(at: part)
         let r = run(["-f"], url: url(path), output: part)
@@ -421,6 +429,7 @@ final class RemoteClient {
     }
 
     func upload(_ file: URL, toDir dir: String, name: String) throws {
+        if server.proto == .ios { try IOSDevices.shared.upload(server.host, file, toDir: RemoteClient.dirPath(dir), name: name); return }
         guard server.proto.writable else { throw RemoteError(code: 25, stderr: T("HTTP-серверы доступны только для чтения"), proto: server.proto) }
         let r = run(server.proto.isHTTP ? ["-f"] : [], url: url(RemoteClient.dirPath(dir) + name), input: file)
         guard r.0 == 0 else { throw fail(r) }
@@ -435,18 +444,21 @@ final class RemoteClient {
     }
 
     func mkdir(_ path: String) throws {
+        if server.proto == .ios { try IOSDevices.shared.mkdir(server.host, path); return }
         if server.proto.isHTTP { try httpOp("MKCOL", RemoteClient.dirPath(path)); return }
         let q = quotePath(path)
         try quote([server.proto == .sftp ? "mkdir " + q : "MKD " + q])
     }
 
     func removeFile(_ path: String) throws {
+        if server.proto == .ios { try IOSDevices.shared.remove(server.host, path); return }
         if server.proto.isHTTP { try httpOp("DELETE", path); return }
         let q = quotePath(path)
         try quote([server.proto == .sftp ? "rm " + q : "DELE " + q])
     }
 
     func removeDir(_ path: String) throws {
+        if server.proto == .ios { try IOSDevices.shared.remove(server.host, path); return }
         if server.proto.isHTTP { try httpOp("DELETE", RemoteClient.dirPath(path)); return }
         let q = quotePath(path)
         try quote([server.proto == .sftp ? "rmdir " + q : "RMD " + q])
@@ -454,6 +466,7 @@ final class RemoteClient {
 
     /// Папка со всем содержимым; ссылки удаляются как файлы и по ним внутрь не заходим
     func removeTree(_ dirPath: String) throws {
+        if server.proto == .ios { try IOSDevices.shared.removeTree(server.host, dirPath); return }
         let d = RemoteClient.dirPath(dirPath)
         if server.proto.isHTTP { try httpOp("DELETE", d); return }
         for e in try list(d) {
@@ -463,6 +476,7 @@ final class RemoteClient {
     }
 
     func rename(_ from: String, to: String) throws {
+        if server.proto == .ios { try IOSDevices.shared.rename(server.host, from, to: to); return }
         if server.proto.isHTTP { try httpOp("MOVE", from, headers: ["Destination: " + url(to)]); return }
         let a = quotePath(from), b = quotePath(to)
         if server.proto == .sftp { try quote(["rename " + a + " " + b]) }

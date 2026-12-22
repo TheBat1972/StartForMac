@@ -23,6 +23,8 @@ struct MFxItem: Codable, Identifiable, Equatable {
     var feather: Double = 0.2          // мягкость края областей, 0…1
     var keys: [MFxVKey]? = nil         // сила во времени (nil — постоянная amount)
     var useMask: Bool? = nil           // только по маске «Человек и предмет» клипа (с «наоборот» — по фону)
+    var mix: Double? = nil             // смешивание с исходным кадром, 0…1 (nil — 1, эффект целиком)
+    var blend: String? = nil           // режим наложения эффекта на исходный кадр (MBlend; nil — обычный)
 }
 
 /// Значение эффекта в момент t от начала клипа, секунды
@@ -58,6 +60,7 @@ struct MFxRegion: Codable, Identifiable, Equatable {
     var id = UUID()
     var ellipse: Bool = false
     var keys: [MFxRKey] = [MFxRKey()]  // один ключ — область стоит на месте
+    var op: Int? = nil                 // как складывается с областями выше: nil/0 добавить, 1 вычесть, 2 пересечь, 3 кроме общего
 }
 
 /// Положение области в момент t от начала клипа, секунды
@@ -236,6 +239,23 @@ extension MFxItem {
     }
 }
 
+/// Наборы эффектов: стопка под именем, хранится в настройках программы
+enum MFxPresets {
+    struct Preset: Codable, Identifiable {
+        var id = UUID()
+        var name: String
+        var items: [MFxItem]
+    }
+    private static let key = "montage.fxPresets"
+    static func load() -> [Preset] {
+        guard let d = UserDefaults.standard.data(forKey: key) else { return [] }
+        return (try? JSONDecoder().decode([Preset].self, from: d)) ?? []
+    }
+    static func save(_ p: [Preset]) {
+        if let d = try? JSONEncoder().encode(p) { UserDefaults.standard.set(d, forKey: key) }
+    }
+}
+
 enum MFxStack {
     /// Буфер «Скопировать эффекты»
     static var clipboard: [MFxItem] = []
@@ -294,7 +314,14 @@ enum MFxStack {
             return "clip((1-\(d))/\(soft),0,1)"
         }
         var u = parts[0]
-        for p in parts.dropFirst() { u = "max(\(u),\(p))" }
+        for (p, r) in zip(parts.dropFirst(), it.regions.dropFirst()) {
+            switch r.op ?? 0 {
+            case 1: u = "(\(u))*(1-\(p))"                 // вычесть
+            case 2: u = "min(\(u),\(p))"                  // пересечь
+            case 3: u = "abs((\(u))-(\(p)))"              // кроме общего
+            default: u = "max(\(u),\(p))"                 // добавить
+            }
+        }
         return u
     }
 
@@ -325,7 +352,9 @@ enum MFxStack {
             let useM = amIn != nil && it.useMask == true && c.adj != true && !amLabels.isEmpty
             let amL = useM ? amLabels.removeFirst() : nil
             let reg = regionsExpr(it, loc: loc, n: n)
-            let fk = it.factorKeys.map { lerp($0, loc, n: n) { $0.x } }
+            var fk = it.factorKeys.map { lerp($0, loc, n: n) { $0.x } }
+            if let mx = it.mix, mx < 0.999 { fk = fk.map { "(\($0))*\(n(max(0, mx)))" } ?? n(max(0, mx)) }
+            let bm = it.blend.flatMap { MBlend(rawValue: $0) }
             // формула маски, которую считаем по кадру: области (с «наоборот», если маски нет) и доля силы
             var geqE: String?
             var postF: String?            // доля силы, когда «наоборот» применяется к маске уже после умножения
@@ -339,7 +368,7 @@ enum MFxStack {
                 geqE = e
             }
             let needMask = geqE != nil || useM
-            out.append("[\(cur)]format=gbrap,split=\(geqE == nil ? 2 : 3)[\(t)a][\(t)b]" + (geqE == nil ? "" : "[\(t)m]"))
+            out.append("[\(cur)]format=gbrap,split=\((geqE == nil ? 2 : 3) + (bm == nil ? 0 : 1))[\(t)a][\(t)b]" + (geqE == nil ? "" : "[\(t)m]") + (bm == nil ? "" : "[\(t)o]"))
             var ie = it
             ie.amount = it.buildValue
             if let li = MFxKind.lookIndex(it.kind) {
@@ -356,7 +385,14 @@ enum MFxStack {
                 out.append("[\(t)b]\(fl.isEmpty ? "null" : fl.joined(separator: ","))[\(t)e0]")
             }
             // размер после эффекта (мозаика) приводится к исходному
-            out.append("[\(t)e0][\(t)a]scale2ref=flags=neighbor[\(t)e1][\(t)a1]")
+            out.append("[\(t)e0][\(t)a]scale2ref=flags=neighbor[\(t)e1x][\(t)a1]")
+            if let b = bm {
+                // эффект накладывается на исходный кадр выбранным режимом (как «Наложение» у клипа)
+                out.append("[\(t)e1x]format=gbrap[\(t)e1y]")
+                out.append("[\(t)e1y][\(t)o]blend=all_mode=\(b.rawValue):shortest=1:c3_expr=B[\(t)e1]")
+            } else {
+                out.append("[\(t)e1x]null[\(t)e1]")
+            }
             var ref = "\(t)a1"
             var mask: String?
             if let me = geqE {
@@ -566,7 +602,7 @@ enum MFxStack {
 
     /// Маска эффекта на кадр ext; nil — весь кадр во всю силу. am — маска «Человек и предмет», уже приведённая к кадру
     static func maskCI(_ it: MFxItem, local: Double, ext: CGRect, am: CIImage?) -> CIImage? {
-        let f = it.factor(at: local)
+        let f = it.factor(at: local) * max(0, min(1, it.mix ?? 1))
         if it.regions.isEmpty && am == nil && f >= 0.999 && !it.animated { return nil }
         let full = CGRect(origin: .zero, size: ext.size)
         var m: CIImage
@@ -575,9 +611,9 @@ enum MFxStack {
         } else {
             let mw = max(16, Int(ext.width) / 4), mh = max(16, Int(ext.height) / 4)
             let soft = 0.01 + max(0, min(1, it.feather)) * 0.5
-            let rs = it.regions.map { r -> (Bool, Double, Double, Double, Double) in
+            let rs = it.regions.map { r -> (Bool, Double, Double, Double, Double, Int) in
                 let q = rect(r, local)
-                return (r.ellipse, q.x, q.y, max(0.01, q.w) / 2, max(0.01, q.h) / 2)
+                return (r.ellipse, q.x, q.y, max(0.01, q.w) / 2, max(0.01, q.h) / 2, r.op ?? 0)
             }
             var px = [UInt8](repeating: 0, count: mw * mh)
             for y in 0..<mh {
@@ -585,10 +621,17 @@ enum MFxStack {
                 for x in 0..<mw {
                     let fx = (Double(x) + 0.5) / Double(mw)
                     var u = 0.0
-                    for r in rs {
+                    for (k, r) in rs.enumerated() {
                         let dx = (fx - r.1) / r.3, dy = (fy - r.2) / r.4
                         let d = r.0 ? (dx * dx + dy * dy).squareRoot() : max(abs(dx), abs(dy))
-                        u = max(u, min(1, max(0, (1 - d) / soft)))
+                        let v = min(1, max(0, (1 - d) / soft))
+                        if k == 0 { u = v; continue }
+                        switch r.5 {
+                        case 1: u = u * (1 - v)
+                        case 2: u = min(u, v)
+                        case 3: u = abs(u - v)
+                        default: u = max(u, v)
+                        }
                     }
                     px[y * mw + x] = UInt8(u * 255)
                 }
@@ -622,7 +665,10 @@ enum MFxStack {
                 // «Показать маску»: белое — эффект действует, чёрное — нет
                 return (mk ?? CIImage(color: CIColor(red: 1, green: 1, blue: 1))).cropped(to: ext)
             }
-            let e = effect(ie, out).cropped(to: ext)
+            var e = effect(ie, out).cropped(to: ext)
+            if let b = it.blend.flatMap({ MBlend(rawValue: $0) }) {
+                e = e.applyingFilter(blendFilter(b), parameters: [kCIInputBackgroundImageKey: out]).cropped(to: ext)
+            }
             if let m = mk {
                 out = e.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: out, kCIInputMaskImageKey: m]).cropped(to: ext)
             } else {
@@ -630,6 +676,23 @@ enum MFxStack {
             }
         }
         return out
+    }
+
+    static func blendFilter(_ b: MBlend) -> String {
+        switch b {
+        case .multiply: return "CIMultiplyBlendMode"
+        case .screen: return "CIScreenBlendMode"
+        case .overlay: return "CIOverlayBlendMode"
+        case .softlight: return "CISoftLightBlendMode"
+        case .hardlight: return "CIHardLightBlendMode"
+        case .lighten: return "CILightenBlendMode"
+        case .darken: return "CIDarkenBlendMode"
+        case .difference: return "CIDifferenceBlendMode"
+        case .exclusion: return "CIExclusionBlendMode"
+        case .addition: return "CIAdditionCompositing"
+        case .dodge: return "CIColorDodgeBlendMode"
+        case .burn: return "CIColorBurnBlendMode"
+        }
     }
 
     /// Эффект у клипа (кадр клипа, до размера и места)
@@ -828,6 +891,32 @@ extension MontageModel {
         fxRegionEdit(id, item, region) { r in
             if let i = r.keys.firstIndex(where: { abs($0.t - t0) < 0.0005 }) { r.keys[i].ease = e }
         }
+    }
+
+    func fxSetRegionOp(_ id: UUID, _ item: UUID, _ region: UUID, _ op: Int) {
+        checkpoint()
+        fxRegionEdit(id, item, region) { $0.op = op == 0 ? nil : op }
+    }
+
+    // MARK: наборы эффектов (сохраняются на этом Mac, общие для всех проектов)
+
+    func fxSavePreset(_ id: UUID) {
+        guard let c = clip(id), let s = c.fxStack, !s.isEmpty else { return }
+        guard let name = askMontageName(T("Название набора эффектов"), initial: s.map { MFxKind.title($0.kind) }.joined(separator: " + ")),
+              !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        var all = MFxPresets.load()
+        all.removeAll { $0.name == name }
+        all.append(MFxPresets.Preset(name: name, items: s))
+        MFxPresets.save(all)
+        message = Tf("Набор «%@» сохранён", name)
+    }
+
+    /// Набор — в конец стопки всех выбранных клипов (как «Вставить эффекты»)
+    func fxApplyPreset(_ p: MFxPresets.Preset) {
+        let keep = MFxStack.clipboard
+        MFxStack.clipboard = p.items
+        fxPaste()
+        MFxStack.clipboard = keep
     }
 
     // MARK: по ритму музыки
@@ -1129,6 +1218,16 @@ enum MFxTracker {
 
 // MARK: окно
 
+extension MFxStack {
+    /// Цвет области по номеру: один и тот же в панели и на кадре
+    static func regionColor(_ j: Int) -> Color {
+        let all: [(Double, Double, Double)] = [(1.0, 0.82, 0.10), (0.20, 0.82, 0.95), (1.0, 0.45, 0.70),
+                                               (0.45, 0.88, 0.40), (1.0, 0.60, 0.25), (0.70, 0.62, 1.0)]
+        let c = all[j % all.count]
+        return Color(red: c.0, green: c.1, blue: c.2)
+    }
+}
+
 final class MFxPanelState: ObservableObject {
     static let shared = MFxPanelState()
     @Published var open = false
@@ -1146,11 +1245,11 @@ final class MFxPanelWindow: NSObject, NSWindowDelegate {
         MFxPanelState.shared.open = true
         if let w = window { w.makeKeyAndOrderFront(nil); return }
         let maxH = (NSScreen.main?.visibleFrame.height ?? 900) - 60
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: min(680, maxH)),
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: min(680, maxH)),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         w.title = T("Панель эффектов")
         w.contentView = NSHostingView(rootView: MFxPanelView(m: m, st: MFxPanelState.shared))
-        w.minSize = NSSize(width: 360, height: 360)
+        w.minSize = NSSize(width: 430, height: 360)
         w.isReleasedWhenClosed = false
         w.level = .floating
         w.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
@@ -1185,6 +1284,7 @@ struct MFxPanelView: View {
                     Button { m.fxPaste() } label: { Image(systemName: "doc.on.clipboard") }
                         .buttonStyle(.plain).disabled(MFxStack.clipboard.isEmpty)
                         .help(T("Вставить скопированные эффекты во все выбранные клипы (добавятся в конец списка)"))
+                    presetMenu(c)
                     addMenu(c)
                 }
                 Text(c.adj == true ? T("Корректирующий слой: эффекты действуют на всё, что лежит под ним.")
@@ -1198,7 +1298,7 @@ struct MFxPanelView: View {
                     Spacer()
                 } else {
                     ScrollView {
-                        VStack(spacing: 6) {
+                        VStack(spacing: 8) {
                             ForEach(Array(items.enumerated()), id: \.element.id) { i, it in
                                 card(c, it, index: i, count: items.count)
                             }
@@ -1234,6 +1334,35 @@ struct MFxPanelView: View {
         }
     }
 
+    /// Наборы: сохранить стопку клипа под именем, применить, удалить
+    private func presetMenu(_ c: MClip) -> some View {
+        let all = MFxPresets.load()
+        return Menu {
+            Button(T("Сохранить эффекты клипа как набор…")) { m.fxSavePreset(c.id) }
+                .disabled((c.fxStack ?? []).isEmpty)
+            if !all.isEmpty {
+                Divider()
+                ForEach(all) { p in
+                    Button(p.name) { m.fxApplyPreset(p) }
+                }
+                Divider()
+                Menu(T("Удалить набор")) {
+                    ForEach(all) { p in
+                        Button(p.name) {
+                            mConfirmClear(Tf("Удалить набор «%@»?", p.name),
+                                          T("Набор будет удалён из списка наборов на этом Mac — для всех проектов. Эффекты, уже добавленные в клипы, останутся.")) {
+                                MFxPresets.save(MFxPresets.load().filter { $0.id != p.id })
+                                m.objectWillChange.send()
+                            }
+                        }
+                    }
+                }
+            }
+        } label: { Image(systemName: "star.square.on.square") }
+            .menuStyle(.borderlessButton).fixedSize()
+            .help(T("Наборы эффектов: сохранить эффекты клипа под именем и добавлять их другим клипам одним щелчком"))
+    }
+
     private func addMenu(_ c: MClip) -> some View {
         Menu {
             kindItems(c) { k in m.fxAdd(c.id, kind: k) }
@@ -1243,57 +1372,102 @@ struct MFxPanelView: View {
         .menuStyle(.borderlessButton).fixedSize()
     }
 
+    // MARK: карточка эффекта
+
+    /// Цвет группы эффекта: размытие — синий, цвет — оранжевый, стили — фиолетовый, готовые стили — розовый
+    private func groupColor(_ kind: String) -> Color {
+        if MFxKind.lookIndex(kind) != nil { return .pink }
+        if MFxKind.blurGroup.contains(kind) { return .blue }
+        if MFxKind.colorGroup.contains(kind) { return .orange }
+        return .purple
+    }
+
+    /// Свёрнутая карточка: что настроено, одной строкой
+    private func summary(_ it: MFxItem) -> String {
+        var parts = [MFxKind.info(it.kind).fmt(it.value(at: 0))]
+        if !it.regions.isEmpty { parts.append(Tf("областей: %@", "\(it.regions.count)")) }
+        else if it.useMask == true { parts.append(T("по маске")) }
+        else { parts.append(T("весь кадр")) }
+        if it.animated { parts.append("◆") }
+        return parts.joined(separator: " · ")
+    }
+
     @ViewBuilder
     private func card(_ c: MClip, _ it: MFxItem, index: Int, count: Int) -> some View {
         let open = st.item == it.id
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Toggle("", isOn: Binding(get: { it.on }, set: { v in m.fxItemEdit(c.id, it.id) { $0.on = v } }))
-                    .toggleStyle(.checkbox).labelsHidden().help(T("Включить или выключить эффект"))
+        let col = groupColor(it.kind)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
                 Button {
                     st.item = open ? nil : it.id
                     st.region = nil
                 } label: {
-                    Image(systemName: open ? "chevron.down" : "chevron.right").frame(width: 12).contentShape(Rectangle())
+                    Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 11, weight: .bold))
+                        .frame(width: 14, height: 22).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                Image(systemName: MFxKind.icon(it.kind))
-                // название — это и выбор вида: эффект можно заменить другим, области и маска останутся
-                Menu {
-                    kindItems(c) { k in m.fxChangeKind(c.id, it.id, kind: k) }
-                } label: {
-                    Text(MFxKind.title(it.kind)).lineLimit(1)
-                }
-                .menuStyle(.borderlessButton).fixedSize()
-                .help(T("Заменить эффект другим: области, маска и мягкость края останутся"))
-                if !it.regions.isEmpty || it.useMask == true || it.animated {
-                    HStack(spacing: 3) {
-                        if !it.regions.isEmpty { Image(systemName: "square.dashed"); Text("\(it.regions.count)") }
-                        if it.useMask == true { Image(systemName: "person.crop.rectangle") }
-                        if it.animated { Image(systemName: "diamond.fill").font(.system(size: 8)) }
+                .buttonStyle(.plain).foregroundColor(.secondary)
+                Image(systemName: MFxKind.icon(it.kind)).font(.system(size: 13, weight: .semibold)).foregroundColor(.white)
+                    .frame(width: 24, height: 24)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(col))
+                VStack(alignment: .leading, spacing: 1) {
+                    // название — это и выбор вида: эффект можно заменить другим, области и маска останутся
+                    Menu {
+                        kindItems(c) { k in m.fxChangeKind(c.id, it.id, kind: k) }
+                    } label: {
+                        Text(MFxKind.title(it.kind)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                     }
-                    .font(.caption).foregroundColor(.secondary)
+                    .menuStyle(.borderlessButton).fixedSize()
+                    .help(T("Заменить эффект другим: области, маска и мягкость края останутся"))
+                    if !open { Text(summary(it)).font(.caption).foregroundColor(.secondary).lineLimit(1) }
                 }
                 Spacer(minLength: 4)
-                Button { m.fxMove(c.id, it.id, by: -1) } label: { Image(systemName: "arrow.up") }
-                    .buttonStyle(.plain).disabled(index == 0).help(T("Выше (раньше в цепочке)"))
-                Button { m.fxMove(c.id, it.id, by: 1) } label: { Image(systemName: "arrow.down") }
-                    .buttonStyle(.plain).disabled(index == count - 1).help(T("Ниже (позже в цепочке)"))
-                Button { m.fxDuplicate(c.id, it.id) } label: { Image(systemName: "plus.square.on.square") }
-                    .buttonStyle(.plain).help(T("Копия эффекта"))
-                Button {
-                    mConfirmClear(Tf("Удалить эффект «%@»?", MFxKind.title(it.kind)),
-                                  T("Эффект и его области будут удалены только у этого клипа. Вернуть можно сочетанием ⌘Z.")) {
-                        m.fxRemove(c.id, it.id)
+                Toggle("", isOn: Binding(get: { it.on }, set: { v in m.fxItemEdit(c.id, it.id) { $0.on = v } }))
+                    .toggleStyle(.switch).labelsHidden().controlSize(.mini).help(T("Включить или выключить эффект"))
+                Menu {
+                    Button(T("Выше (раньше в цепочке)")) { m.fxMove(c.id, it.id, by: -1) }.disabled(index == 0)
+                    Button(T("Ниже (позже в цепочке)")) { m.fxMove(c.id, it.id, by: 1) }.disabled(index == count - 1)
+                    Button(T("Копия эффекта")) { m.fxDuplicate(c.id, it.id) }
+                    Divider()
+                    Button(T("Удалить эффект")) {
+                        mConfirmClear(Tf("Удалить эффект «%@»?", MFxKind.title(it.kind)),
+                                      T("Эффект и его области будут удалены только у этого клипа. Вернуть можно сочетанием ⌘Z.")) {
+                            m.fxRemove(c.id, it.id)
+                        }
                     }
-                } label: { Image(systemName: "trash") }
-                    .buttonStyle(.plain).foregroundColor(.secondary).help(T("Удалить эффект"))
+                } label: { Image(systemName: "ellipsis.circle") }
+                    .menuStyle(.borderlessButton).fixedSize()
+                    .help(T("Порядок, копия, удаление"))
             }
-            if open { details(c, it) }
+            .padding(.horizontal, 8).padding(.vertical, 7)
+            .background(col.opacity(open ? 0.16 : 0.07))
+            .contentShape(Rectangle())
+            .onTapGesture { st.item = open ? nil : it.id; st.region = nil }
+            if open {
+                VStack(alignment: .leading, spacing: 10) { details(c, it) }
+                    .padding(8)
+            }
         }
-        .padding(8)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(open ? 0.08 : 0.04)))
-        .opacity(it.on ? 1 : 0.6)
+        .background(Color.primary.opacity(0.03))
+        .clipShape(RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(open ? col.opacity(0.7) : Color.primary.opacity(0.12), lineWidth: open ? 1.5 : 1))
+        .opacity(it.on ? 1 : 0.55)
+    }
+
+    /// Блок настроек с заголовком
+    private func block<V: View, A: View>(_ title: String, _ icon: String, @ViewBuilder accessory: () -> A, @ViewBuilder content: () -> V) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 11))
+                Text(title.uppercased()).font(.system(size: 10.5, weight: .bold)).kerning(0.6)
+                Spacer()
+                accessory()
+            }
+            .foregroundColor(.secondary)
+            content()
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
     }
 
     /// Кнопки ключей: к предыдущему, поставить/убрать на указателе, к следующему
@@ -1313,15 +1487,46 @@ struct MFxPanelView: View {
 
     @ViewBuilder
     private func details(_ c: MClip, _ it: MFxItem) -> some View {
+        let local = m.keyLocal(c)
+        block(T("Эффект"), "slider.horizontal.3", accessory: { EmptyView() }) {
+            strength(c, it, local: local)
+            mixing(c, it)
+        }
+        block(T("Где действует"), "viewfinder", accessory: {
+            Toggle(T("Показать маску"), isOn: Binding(get: { st.maskShown == it.id }, set: { v in
+                st.maskShown = v ? it.id : nil
+                MFxStack.showMaskID = st.maskShown
+                m.requestFrame(delay: 0)
+            }))
+            .toggleStyle(.checkbox).font(.caption)
+            .help(T("Только в окне просмотра: белое — эффект действует, чёрное — нет, серое — частично. На вывод не влияет."))
+        }) {
+            place(c, it, local: local)
+        }
+    }
+
+    /// Сила эффекта и её ключи
+    @ViewBuilder
+    private func strength(_ c: MClip, _ it: MFxItem, local: Double) -> some View {
         let inf = MFxKind.info(it.kind)
         let isLook = MFxKind.lookIndex(it.kind) != nil
-        let local = m.keyLocal(c)
         let cur = it.value(at: local)
         let vTimes = it.sortedKeys.map { $0.t }
         HStack(spacing: 6) {
             slider(isLook || MFxKind.mixKinds.contains(it.kind) ? T("Сила") : (it.kind == "isolate" ? T("Цвет") : T("Значение")),
                    cur, inf.range, inf.fmt(cur), def: inf.def) { v in m.fxSetAmount(c.id, it.id, v) }
-            if it.kind != "isolate" {
+        }
+        if it.kind == "isolate" {
+            HStack(spacing: 6) {
+                Text("").frame(width: 84)
+                LinearGradient(colors: stride(from: 0.0, through: 360.0, by: 30).map { h in let q = MFxStack.hueRGB(h); return Color(red: q.r, green: q.g, blue: q.b) },
+                               startPoint: .leading, endPoint: .trailing)
+                    .frame(height: 6).clipShape(Capsule())
+                Text("").frame(width: 66)
+            }
+        } else {
+            HStack(spacing: 8) {
+                Text(T("Во времени")).font(.caption).frame(width: 84, alignment: .leading).lineLimit(1).minimumScaleFactor(0.8)
                 keyButtons(c, times: vTimes, onKey: vTimes.contains { abs($0 - local) < 0.05 }) { m.fxToggleAmountKey(c.id, it.id) }
                 Menu {
                     ForEach([1, 2, 4], id: \.self) { e in
@@ -1338,15 +1543,7 @@ struct MFxPanelView: View {
                 } label: { Image(systemName: "metronome") }
                     .menuStyle(.borderlessButton).fixedSize()
                     .help(T("По ритму музыки: на каждом бите эффект вспыхивает во всю силу и быстро спадает (ключи ставятся сами; музыка — звуковой клип под этим клипом)"))
-            }
-        }
-        if it.kind == "isolate" {
-            HStack(spacing: 6) {
-                Text("").frame(width: 84)
-                LinearGradient(colors: stride(from: 0.0, through: 360.0, by: 30).map { h in let q = MFxStack.hueRGB(h); return Color(red: q.r, green: q.g, blue: q.b) },
-                               startPoint: .leading, endPoint: .trailing)
-                    .frame(height: 6).clipShape(Capsule())
-                Text("").frame(width: 66)
+                Spacer()
             }
         }
         if it.animated {
@@ -1391,27 +1588,58 @@ struct MFxPanelView: View {
                 }
             }
         }
-        Divider()
-        HStack {
-            Text(T("Где действует")).font(.caption).foregroundColor(.secondary)
-            Spacer()
-            Toggle(T("Показать маску"), isOn: Binding(get: { st.maskShown == it.id }, set: { v in
-                st.maskShown = v ? it.id : nil
-                MFxStack.showMaskID = st.maskShown
-                m.requestFrame(delay: 0)
-            }))
-            .toggleStyle(.checkbox).font(.caption)
-            .help(T("Только в окне просмотра: белое — эффект действует, чёрное — нет, серое — частично. На вывод не влияет."))
+    }
+
+    /// Смешивание и наложение — под раскрывающейся строкой; если что-то изменено, это видно в ней самой
+    @ViewBuilder
+    private func mixing(_ c: MClip, _ it: MFxItem) -> some View {
+        let key = "m" + it.id.uuidString
+        let open = openKeys.contains(key)
+        let pct = "\(Int(((it.mix ?? 1) * 100).rounded()))%"
+        Button {
+            if open { openKeys.remove(key) } else { openKeys.insert(key) }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: open ? "chevron.down" : "chevron.right").frame(width: 10)
+                Text(T("Смешивание и наложение"))
+                if !open && (it.mix != nil || it.blend != nil) {
+                    Text(pct + " · " + (MBlend(rawValue: it.blend ?? "")?.title ?? T("Обычное"))).foregroundColor(.accentColor)
+                }
+                Spacer()
+            }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain).font(.caption).foregroundColor(.secondary)
+        if open {
+            slider(T("Смешивание"), it.mix ?? 1, 0...1, pct, def: 1) { v in
+                m.fxItemEdit(c.id, it.id) { $0.mix = v >= 0.999 ? nil : v }
+            }
+            .help(T("Сколько эффекта подмешивается к исходному кадру: 100% — эффект целиком, 50% — наполовину"))
+            HStack(spacing: 6) {
+                Text(T("Наложение")).font(.caption).frame(width: 84, alignment: .leading).lineLimit(1).minimumScaleFactor(0.8)
+                Picker("", selection: Binding<String>(get: { it.blend ?? "" }, set: { v in m.fxItemEdit(c.id, it.id) { $0.blend = v.isEmpty ? nil : v } })) {
+                    Text(T("Обычное")).tag("")
+                    Divider()
+                    ForEach(MBlend.allCases) { Text($0.title).tag($0.rawValue) }
+                }
+                .labelsHidden().fixedSize()
+                .help((MBlend(rawValue: it.blend ?? "")?.help) ?? T("Как результат эффекта ложится на исходный кадр: обычно (заменяет) или смешиванием цветов — экран, умножение, перекрытие и другие"))
+                Spacer()
+            }
+        }
+    }
+
+    /// Где действует: маска человека, области, край
+    @ViewBuilder
+    private func place(_ c: MClip, _ it: MFxItem, local: Double) -> some View {
         if c.kind == .video {
             Toggle(T("По маске «Человек и предмет»"), isOn: Binding(get: { it.useMask == true }, set: { v in m.fxItemEdit(c.id, it.id) { $0.useMask = v ? true : nil } }))
                 .toggleStyle(.checkbox)
                 .disabled(c.amask == nil)
-                .help(T("Эффект действует только на найденного человека или предмет; с «Наоборот» — только на фон. Вместе с областями — на человека внутри областей."))
-            if c.amask == nil {
-                Text(T("Сначала сделайте маску в настройках клипа: раздел «Маска по человеку и предмету». Чтобы маска сама ничего не делала с кадром, выберите там «Только для панели эффектов»."))
-                    .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
-            } else if it.useMask == true, c.activeMask == nil {
+                .help(c.amask == nil
+                      ? T("Сначала сделайте маску в настройках клипа: раздел «Маска по человеку и предмету». Чтобы маска сама ничего не делала с кадром, выберите там «Только для панели эффектов».")
+                      : T("Эффект действует только на найденного человека или предмет; с «Наоборот» — только на фон. Вместе с областями — на человека внутри областей."))
+            if it.useMask == true, c.amask != nil, c.activeMask == nil {
                 Text(T("Маска сейчас не действует: клип длиннее обработанного куска, развёрнут, или кадры маски удалены.")).font(.caption).foregroundColor(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1424,105 +1652,123 @@ struct MFxPanelView: View {
             regionRow(c, it, r, j, local: local)
         }
         HStack(spacing: 8) {
+            Text(T("Новая область:")).font(.caption).foregroundColor(.secondary)
             Button { m.fxAddRegion(c.id, it.id, ellipse: false) } label: { Label(T("Прямоугольник"), systemImage: "plus.rectangle") }
             Button { m.fxAddRegion(c.id, it.id, ellipse: true) } label: { Label(T("Овал"), systemImage: "plus.circle") }
-        }
-        .controlSize(.small)
-        if !it.regions.isEmpty {
-            slider(T("Мягкость края"), it.feather, 0...1, "\(Int((it.feather * 100).rounded()))%", def: 0.2) { v in
-                m.fxItemEdit(c.id, it.id) { $0.feather = v }
+            Spacer()
+            if !it.regions.isEmpty {
+                Image(systemName: "questionmark.circle").foregroundColor(.secondary)
+                    .help(T("Области тянутся мышкой в окне просмотра, квадратик в углу меняет размер. «Ромбик» ставит ключ: между ключами область плавно движется."))
             }
         }
+        .controlSize(.small)
         if !it.regions.isEmpty || it.useMask == true {
+            Divider()
+            if !it.regions.isEmpty {
+                slider(T("Мягкость края"), it.feather, 0...1, "\(Int((it.feather * 100).rounded()))%", def: 0.2) { v in
+                    m.fxItemEdit(c.id, it.id) { $0.feather = v }
+                }
+            }
             Toggle(it.useMask == true && it.regions.isEmpty ? T("Наоборот: по фону") : T("Наоборот: везде, кроме областей"),
                    isOn: Binding(get: { it.invert }, set: { v in m.fxItemEdit(c.id, it.id) { $0.invert = v } }))
                 .toggleStyle(.checkbox)
         }
-        if !it.regions.isEmpty {
-            Text(T("Области тянутся мышкой в окне просмотра, квадратик в углу меняет размер. «Ромбик» ставит ключ: между ключами область плавно движется."))
-                .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
-        }
     }
 
+    /// Карточка области: номер и цвет те же, что у рамки в окне просмотра
     @ViewBuilder
     private func regionRow(_ c: MClip, _ it: MFxItem, _ r: MFxRegion, _ j: Int, local: Double) -> some View {
         let times = r.keys.count > 1 ? MFxStack.sorted(r).map { $0.t } : []
         let kOpen = openKeys.contains("r" + r.id.uuidString)
-        HStack(spacing: 6) {
-            Button {
-                let k = "r" + r.id.uuidString
-                if openKeys.contains(k) { openKeys.remove(k) } else { openKeys.insert(k) }
-            } label: { Image(systemName: kOpen ? "chevron.down" : "chevron.right").frame(width: 10).contentShape(Rectangle()) }
-                .buttonStyle(.plain).foregroundColor(.secondary).opacity(times.isEmpty ? 0 : 1).disabled(times.isEmpty)
-                .help(T("Ключи области"))
-            Button {
-                // щелчок по области выбирает её и раскрывает (или скрывает) её ключи
-                st.region = r.id
-                let k = "r" + r.id.uuidString
-                if openKeys.contains(k) { openKeys.remove(k) } else { openKeys.insert(k) }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: r.ellipse ? "circle" : "rectangle")
-                    Text(T("Область") + " \(j + 1)")
-                }
-                .contentShape(Rectangle())
+        let col = MFxStack.regionColor(j)
+        let sel = st.region == r.id
+        if j > 0 {
+            // как эта область складывается с теми, что выше, — между карточками
+            Picker("", selection: Binding(get: { r.op ?? 0 }, set: { v in m.fxSetRegionOp(c.id, it.id, r.id, v) })) {
+                Text(T("＋ Добавить")).tag(0)
+                Text(T("− Вычесть")).tag(1)
+                Text(T("∩ Пересечь")).tag(2)
+                Text(T("⊕ Кроме общего")).tag(3)
             }
-            .buttonStyle(.plain)
-            .foregroundColor(st.region == r.id ? .accentColor : .primary)
-            Spacer()
-            keyButtons(c, times: times, onKey: times.contains { abs($0 - local) < 0.05 }) { m.fxToggleRegionKey(c.id, it.id, r.id) }
-            Button { st.region = r.id; m.fxTrackRegion(c.id, it.id, r.id) } label: { Image(systemName: "scope") }
+            .pickerStyle(.segmented).labelsHidden().controlSize(.small)
+            .help(T("Как область складывается с теми, что выше: добавить, вычесть (дырка), пересечь (только общая часть) или кроме общего (обе, но без общей части)"))
+        }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Button {
+                    // щелчок по области выбирает её и раскрывает (или скрывает) её ключи
+                    st.region = r.id
+                    let k = "r" + r.id.uuidString
+                    if openKeys.contains(k) { openKeys.remove(k) } else { openKeys.insert(k) }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("\(j + 1)").font(.system(size: 11, weight: .bold)).foregroundColor(.black)
+                            .frame(width: 20, height: 20)
+                            .background(Circle().fill(col))
+                        Text(T("Область") + " \(j + 1)").font(.system(size: 12, weight: sel ? .bold : .medium))
+                        if !times.isEmpty { Image(systemName: kOpen ? "chevron.down" : "chevron.right").font(.system(size: 9)).foregroundColor(.secondary) }
+                    }
+                    .contentShape(Rectangle())
+                }
                 .buttonStyle(.plain)
-                .disabled(c.kind == .image)
-                .help(T("Следить за предметом: поставьте область на предмет — от указателя до конца клипа она пойдёт за ним сама"))
-            Picker("", selection: Binding(get: { r.ellipse }, set: { v in
-                m.fxItemEdit(c.id, it.id) { x in if let k = x.regions.firstIndex(where: { $0.id == r.id }) { x.regions[k].ellipse = v } }
-            })) {
-                Image(systemName: "rectangle").tag(false)
-                Image(systemName: "circle").tag(true)
-            }
-            .pickerStyle(.segmented).labelsHidden().frame(width: 64)
-            .help(T("Прямоугольник или овал"))
-            Menu {
-                Button(T("Убрать движение")) {
-                    mConfirmClear(Tf("Убрать движение области %@?", "\(j + 1)"), T("Ключи этой области будут удалены, она останется там, где стоит на указателе. Вернуть можно сочетанием ⌘Z.")) {
-                        m.fxClearRegionKeys(c.id, it.id, r.id)
-                    }
+                Spacer()
+                keyButtons(c, times: times, onKey: times.contains { abs($0 - local) < 0.05 }) { m.fxToggleRegionKey(c.id, it.id, r.id) }
+                Button { st.region = r.id; m.fxTrackRegion(c.id, it.id, r.id) } label: { Image(systemName: "scope") }
+                    .buttonStyle(.plain)
+                    .disabled(c.kind == .image)
+                    .help(T("Следить за предметом: поставьте область на предмет — от указателя до конца клипа она пойдёт за ним сама"))
+                Picker("", selection: Binding(get: { r.ellipse }, set: { v in
+                    m.fxItemEdit(c.id, it.id) { x in if let k = x.regions.firstIndex(where: { $0.id == r.id }) { x.regions[k].ellipse = v } }
+                })) {
+                    Image(systemName: "rectangle").tag(false)
+                    Image(systemName: "circle").tag(true)
                 }
-                .disabled(r.keys.count <= 1)
-                Button(T("Удалить область")) {
-                    mConfirmClear(Tf("Удалить область %@?", "\(j + 1)"), T("Область будет удалена только у этого эффекта. Вернуть можно сочетанием ⌘Z.")) {
-                        m.fxRemoveRegion(c.id, it.id, r.id)
-                    }
-                }
-            } label: { Image(systemName: "ellipsis.circle") }
-                .menuStyle(.borderlessButton).fixedSize()
-        }
-        if !times.isEmpty {
-            MFxKeyStrip(m: m, clipID: c.id, times: times) { t0, nt in m.fxEditRegionKey(c.id, it.id, r.id, at: t0, t: nt) }
-                .padding(.leading, 16)
-        }
-        if kOpen, !times.isEmpty {
-            ForEach(Array(MFxStack.sorted(r).enumerated()), id: \.offset) { i, k in
-                HStack(spacing: 6) {
-                    keyTime(c, k.t, local: local) { nt in m.fxEditRegionKey(c.id, it.id, r.id, at: k.t, t: nt) }
-                    Text(String(format: "x %.2f  y %.2f  %.2f×%.2f", k.x, k.y, k.w, k.h)).mNum(10).foregroundColor(.secondary).lineLimit(1)
-                    Spacer()
-                    easeMenu(k.ease, last: i == times.count - 1) { e in m.fxSetRegionKeyEase(c.id, it.id, r.id, at: k.t, e) }
-                    Button {
-                        mConfirmClear(Tf("Удалить ключ %@?", "\(i + 1)"), T("Ключ будет удалён только у этой области. Вернуть можно сочетанием ⌘Z.")) {
-                            m.fxDeleteRegionKey(c.id, it.id, r.id, at: k.t)
+                .pickerStyle(.segmented).labelsHidden().frame(width: 64).controlSize(.small)
+                .help(T("Прямоугольник или овал"))
+                Menu {
+                    Button(T("Убрать движение")) {
+                        mConfirmClear(Tf("Убрать движение области %@?", "\(j + 1)"), T("Ключи этой области будут удалены, она останется там, где стоит на указателе. Вернуть можно сочетанием ⌘Z.")) {
+                            m.fxClearRegionKeys(c.id, it.id, r.id)
                         }
-                    } label: { Image(systemName: "xmark.circle") }
-                        .buttonStyle(.plain).foregroundColor(.secondary).help(T("Удалить ключ"))
-                }
-                .padding(.leading, 24)
-                .contentShape(Rectangle())
-                .onTapGesture { st.region = r.id; m.playhead = c.start + k.t }
+                    }
+                    .disabled(r.keys.count <= 1)
+                    Button(T("Удалить область")) {
+                        mConfirmClear(Tf("Удалить область %@?", "\(j + 1)"), T("Область будет удалена только у этого эффекта. Вернуть можно сочетанием ⌘Z.")) {
+                            m.fxRemoveRegion(c.id, it.id, r.id)
+                        }
+                    }
+                } label: { Image(systemName: "ellipsis.circle") }
+                    .menuStyle(.borderlessButton).fixedSize()
             }
-            Text(T("Чтобы поменять положение ключа, перейдите к нему и тяните область в окне просмотра."))
-                .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true).padding(.leading, 24)
+            if !times.isEmpty {
+                MFxKeyStrip(m: m, clipID: c.id, times: times) { t0, nt in m.fxEditRegionKey(c.id, it.id, r.id, at: t0, t: nt) }
+            }
+            if kOpen, !times.isEmpty {
+                ForEach(Array(MFxStack.sorted(r).enumerated()), id: \.offset) { i, k in
+                    HStack(spacing: 6) {
+                        keyTime(c, k.t, local: local) { nt in m.fxEditRegionKey(c.id, it.id, r.id, at: k.t, t: nt) }
+                        Text(String(format: "x %.2f  y %.2f  %.2f×%.2f", k.x, k.y, k.w, k.h)).mNum(10).foregroundColor(.secondary).lineLimit(1)
+                        Spacer()
+                        easeMenu(k.ease, last: i == times.count - 1) { e in m.fxSetRegionKeyEase(c.id, it.id, r.id, at: k.t, e) }
+                        Button {
+                            mConfirmClear(Tf("Удалить ключ %@?", "\(i + 1)"), T("Ключ будет удалён только у этой области. Вернуть можно сочетанием ⌘Z.")) {
+                                m.fxDeleteRegionKey(c.id, it.id, r.id, at: k.t)
+                            }
+                        } label: { Image(systemName: "xmark.circle") }
+                            .buttonStyle(.plain).foregroundColor(.secondary).help(T("Удалить ключ"))
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { st.region = r.id; m.playhead = c.start + k.t }
+                }
+                Text(T("Чтобы поменять положение ключа, перейдите к нему и тяните область в окне просмотра."))
+                    .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
         }
+        .padding(.vertical, 6).padding(.trailing, 8).padding(.leading, 13)
+        .background(col.opacity(sel ? 0.18 : 0.08))
+        .overlay(Rectangle().fill(col).frame(width: 5), alignment: .leading)
+        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(sel ? col : Color.clear, lineWidth: 1.5))
     }
 
     /// Как значение идёт от ключа к следующему
@@ -1664,8 +1910,8 @@ struct MFxRegionLayer: View {
                 let ax = ox + area.minX * s, ay = oy + area.minY * s, aw = max(1, area.width * s), ah = max(1, area.height * s)
                 let local = m.keyLocal(c)
                 ZStack(alignment: .topLeading) {
-                    ForEach(it.regions) { r in
-                        regionView(c.id, it.id, r, local: local, ax: ax, ay: ay, aw: aw, ah: ah)
+                    ForEach(Array(it.regions.enumerated()), id: \.element.id) { j, r in
+                        regionView(c.id, it.id, r, j, local: local, ax: ax, ay: ay, aw: aw, ah: ah)
                     }
                 }
                 .coordinateSpace(name: space)
@@ -1674,14 +1920,15 @@ struct MFxRegionLayer: View {
         }
     }
 
-    private func regionView(_ cid: UUID, _ iid: UUID, _ r: MFxRegion, local: Double, ax: CGFloat, ay: CGFloat, aw: CGFloat, ah: CGFloat) -> some View {
+    private func regionView(_ cid: UUID, _ iid: UUID, _ r: MFxRegion, _ j: Int, local: Double, ax: CGFloat, ay: CGFloat, aw: CGFloat, ah: CGFloat) -> some View {
         let b = MFxStack.rect(r, local)
         let cur = (live?.id == r.id) ? (live!.x, live!.y, live!.w, live!.h) : (b.x, b.y, b.w, b.h)
         let rw = CGFloat(cur.2) * aw, rh = CGFloat(cur.3) * ah
         let rx = ax + CGFloat(cur.0) * aw - rw / 2, ry = ay + CGFloat(cur.1) * ah - rh / 2
         let sel = st.region == r.id
-        let style = StrokeStyle(lineWidth: sel ? 2 : 1.5, dash: sel ? [] : [6, 4])
-        let col = sel ? Color.yellow : Color.white
+        // выбранная область — толстая сплошная рамка, остальные — пунктир; цвет и номер как в панели
+        let style = StrokeStyle(lineWidth: sel ? 3 : 2, dash: sel ? [] : [7, 4])
+        let col = MFxStack.regionColor(j)
         return ZStack(alignment: .topLeading) {
             Group {
                 if r.ellipse { Ellipse().stroke(col, style: style) } else { Rectangle().stroke(col, style: style) }
@@ -1700,13 +1947,17 @@ struct MFxRegionLayer: View {
                     live = nil
                 })
             .onTapGesture { st.region = r.id }
-            if r.keys.count > 1 {
-                Image(systemName: "diamond.fill").font(.system(size: 8)).foregroundColor(col)
-                    .shadow(color: .black.opacity(0.8), radius: 1)
-                    .offset(x: rx + 3, y: ry + 3)
-                    .allowsHitTesting(false)
+            HStack(spacing: 3) {
+                Text("\(j + 1)").font(.system(size: 11, weight: .bold))
+                if r.keys.count > 1 { Image(systemName: "diamond.fill").font(.system(size: 7)) }
             }
-            Rectangle().fill(Color.white).overlay(Rectangle().stroke(Color.black, lineWidth: 1))
+            .foregroundColor(.black)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(Capsule().fill(col))
+            .shadow(color: .black.opacity(0.6), radius: 1)
+            .offset(x: rx + 3, y: ry + 3)
+            .allowsHitTesting(false)
+            Rectangle().fill(col).overlay(Rectangle().stroke(Color.black, lineWidth: 1))
                 .frame(width: 11, height: 11)
                 .offset(x: rx + rw - 5.5, y: ry + rh - 5.5)
                 .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named(space))

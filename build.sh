@@ -188,6 +188,30 @@ else
   codesign --force --entitlements Start.entitlements --sign - "$CAPP"
 fi
 
+# Вложенное приложение «Файл менеджер»: так же
+FAPP="$STAGE/Contents/Applications/Files.app"
+mkdir -p "$FAPP/Contents/MacOS" "$FAPP/Contents/Resources"
+cp "$STAGE/Contents/MacOS/StartForMac" "$FAPP/Contents/MacOS/Files"
+cp Files/Info.plist "$FAPP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VER" -c "Set :CFBundleVersion $VER" "$FAPP/Contents/Info.plist"
+# значок — Files/FilesIcon.png (1024×1024, с прозрачными углами); пока картинки нет, берётся значок «Пуска»
+if [ -f Files/FilesIcon.png ]; then
+  FSET="$TMP/FilesPNG.iconset"; rm -rf "$FSET"; mkdir -p "$FSET"
+  for S in 16 32 128 256 512; do
+    sips -z $S $S Files/FilesIcon.png --out "$FSET/icon_${S}x${S}.png" >/dev/null
+    sips -z $((S*2)) $((S*2)) Files/FilesIcon.png --out "$FSET/icon_${S}x${S}@2x.png" >/dev/null
+  done
+  iconutil -c icns "$FSET" -o "$FAPP/Contents/Resources/FilesIcon.icns"
+else
+  cp "$STAGE/Contents/Resources/AppIcon.icns" "$FAPP/Contents/Resources/FilesIcon.icns"
+fi
+for L in ru en; do mkdir -p "$FAPP/Contents/Resources/$L.lproj"; cp "Files/$L.lproj/InfoPlist.strings" "$FAPP/Contents/Resources/$L.lproj/"; done
+if [ -n "$SIGN_ID" ]; then
+  codesign --force --options runtime --timestamp --entitlements Start.entitlements --sign "$SIGN_ID" "$FAPP"
+else
+  codesign --force --entitlements Start.entitlements --sign - "$FAPP"
+fi
+
 if [ -n "$SIGN_ID" ]; then
   codesign --force --options runtime --timestamp --entitlements Start.entitlements --sign "$SIGN_ID" "$STAGE"
   codesign --verify --strict --verbose=2 "$STAGE"

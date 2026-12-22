@@ -62,7 +62,8 @@ final class HotKeyCenter {
         [1: T("Свернуть все окна"), 2: T("Открыть меню «Пуск»"), 11: T("Окно в левую половину экрана"),
          12: T("Окно в правую половину экрана"), 13: T("Окно на весь экран"), 14: T("Свернуть окно в Dock"),
          15: T("Умный буфер обмена"), 16: T("Переключить раскладку у слова"), 17: T("Добавить слово в словарь раскладки"),
-         40: T("«Создать» файл в Finder"), 41: T("Показать стикеры"), 42: T("Горячие клавиши программы")]
+         40: T("«Создать» файл в Finder"), 41: T("Показать стикеры"), 42: T("Горячие клавиши программы"),
+         43: T("Открыть «Файл менеджер»")]
     }
     private var installed = false
 
@@ -701,6 +702,7 @@ final class MinimizeController: NSObject, ObservableObject {
     @Published var finderTagsOn = FinderNew.tagsEnabled
     @Published var finderConvertOn = FinderNew.convertEnabled
     @Published var finderReviewOn = FinderNew.reviewEnabled
+    @Published var activityIconOn = ActivityIcon.enabled
     @Published var finderNewComboTitle = Combo.load(prefix: "finder.new.hk", fallback: Combo.finderNewFallback).title
     /// Переключение окон по ⌥Tab и миниатюры (по умолчанию оба выключены)
     @Published var switcherOn = WindowSwitcher.enabled
@@ -1040,6 +1042,11 @@ final class MinimizeController: NSObject, ObservableObject {
     }
 
     /// «Конвертировать в Пуске» и «Разобрать ИИ в Пуске» в правом клике по файлам — службы macOS («Службы» в контекстном меню Finder)
+    func setActivityIcon(_ on: Bool) {
+        ActivityIcon.set(on)
+        activityIconOn = on
+    }
+
     func setFinderConvert(_ on: Bool) {
         FinderNew.convertEnabled = on
         finderConvertOn = on
@@ -1111,6 +1118,8 @@ final class MinimizeController: NSObject, ObservableObject {
         }
         HotKeyCenter.shared.register(combo, id: 1) { [weak self] in self?.doToggle() }
         HotKeyCenter.shared.register(startCombo, id: 2) { [weak self] in self?.toggleStart?() }
+        // ⌃⌥F — «Файл менеджер»: запустить или поднять наверх
+        HotKeyCenter.shared.register(Combo(keyCode: 3, mods: UInt32(controlKey | optionKey), keyTitle: "F"), id: 43) { FilesLauncher.open() }
         WindowSnap.registerAll(WindowSnap.enabled)
         CleanDesktop.shared.launch()
         if FinderCut.enabled { FinderCut.shared.start() }
@@ -1120,6 +1129,7 @@ final class MinimizeController: NSObject, ObservableObject {
         FinderNew.shared.registerURLHandler()
         NSApp.servicesProvider = FinderServices.shared
         FinderServices.apply()
+        ActivityIcon.start()
         registerFinderNewHotkey()
         if FinderNew.enabled || FinderNew.sortEnabled || FinderNew.analyzeEnabled || FinderNew.tagsEnabled { FinderNew.shared.start() }
         if ClipboardHistory.enabled { ClipboardHistory.shared.start() }

@@ -76,11 +76,15 @@ enum FullDiskAccess {
         let a = NSAlert()
         a.alertStyle = .warning
         a.messageText = L("fda.title")
-        a.informativeText = L("fda.text")
+        a.informativeText = L(ConvertLauncher.isStandalone ? "fda.text.convert" : "fda.text")
         a.addButton(withTitle: L("fda.open"))
         a.addButton(withTitle: L("fda.later"))
         NSApp.activate(ignoringOtherApps: true)
-        if a.runModal() == .alertFirstButtonReturn { openSettings() }
+        if a.runModal() == .alertFirstButtonReturn {
+            // отдельному приложению нужна своя запись в списке: показываем его в Finder, чтобы перетащить
+            if ConvertLauncher.isStandalone { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }
+            openSettings()
+        }
     }
 }
 
@@ -261,6 +265,12 @@ struct DownloadView: View {
                         .textFieldStyle(MFieldStyle())
                     Button(L("yt.paste")) { d.pasteFromClipboard() }
                 }
+                OptionRow("") {
+                    // yt-dlp качает не только с YouTube
+                    HintText(L("yt.sites")).fixedSize(horizontal: false, vertical: true)
+                    Link(L("yt.sitesList"), destination: URL(string: "https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md")!)
+                        .font(.caption)
+                }
                 OptionRow(L("common.quality")) {
                     Picker("", selection: $d.quality) {
                         ForEach(YTQuality.allCases) { Text($0.title).tag($0) }
@@ -295,7 +305,11 @@ struct DownloadView: View {
                 if d.running || d.progress != nil || !d.status.isEmpty || tm.ytDlpPath == nil {
                     VStack(alignment: .leading, spacing: 6) {
                         if d.running || d.progress != nil {
-                            if let p = d.progress { ProgressView(value: p) }
+                            if !d.running && d.progress != nil {
+                                // загрузка закончена: полоса зелёная (своя — системная на macOS цвет не всегда меняет)
+                                Capsule().fill(Color.green).frame(height: 6).padding(.vertical, 7)
+                            }
+                            else if let p = d.progress { ProgressView(value: p) }
                             else { ProgressView().progressViewStyle(.linear) }
                         }
                         if tm.ytDlpPath == nil && !d.running {

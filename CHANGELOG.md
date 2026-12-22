@@ -1,5 +1,49 @@
 # Что нового / What's new
 
+### Версия 27.3
+
+**Добавлено**
+
+- Настройки → «Finder и рабочий стол»: «Убрать «Эфир активности» из строки меню» (macOS 27.3 и новее) — прячет синюю плашку и белую иконку «Обхода защиты системы и приложений» (плашка пропадает после выхода из системы и повторного входа).
+- «Файл менеджер» стал отдельным приложением со своим значком в Dock; настройка «Значок «Файл менеджер» в «Программах»».
+- «Файл менеджер»: вызывается сочетанием ⌃⌥F из любой программы; сортировка по типу, дате создания и дате добавления (кнопка «Сортировка» в заголовке списка).
+- «Файл менеджер»: iPhone и iPad по кабелю — папки программ с общим доступом к файлам (копирование в обе стороны, переименование, удаление, новая папка), фото и видео (копирование на Mac).
+- «Монтаж» → «Проект» → «Справка по «Монтажу»…»: оглавление, описание функций и поиск по тексту.
+- «Монтаж» → «Панель эффектов»: области можно вычитать, пересекать и складывать без общей части, эффекты клипа сохраняются наборами под именем, у каждого эффекта — смешивание с исходным кадром и режим наложения.
+**Изменено**
+
+- «Загрузка и конвертация»: под ссылкой подсказка, что скачивать можно не только с YouTube, и список сайтов.
+- «Загрузка и конвертация»: после окончания скачивания полоса становится зелёной.
+- «Файл менеджер»: пока идёт копирование или другая операция, строка состояния выделена цветом.
+- «Монтаж» → «Панель эффектов»: новое оформление — настройки разделены на блоки, у каждой области свой цвет и номер, те же, что у рамки на кадре.
+
+**Исправлено**
+
+- «Загрузка и конвертация»: окно о полном доступе к диску называет нужное приложение.
+- «Файл менеджер»: iPhone и iPad больше не показываются как телефон Android.
+
+### Version 27.3
+
+**Added**
+
+- Settings → “Finder and desktop”: “Remove Live Activity from the menu bar” (macOS 27.3 and later) — hides the System & App Protection Override blue pill and white icon (the pill goes away after you log out and back in).
+- File Manager is now a separate app with its own Dock icon; new setting “File Manager” icon in Applications.
+- File manager: ⌃⌥F opens it from any app; sorting by type, date created and date added (the “Sorting” button in the list header).
+- File manager: iPhone and iPad over a cable — folders of apps with file sharing (copy both ways, rename, delete, new folder), photos and videos (copy to the Mac).
+- Video Editor → “Project” → “Video Editor Help…”: contents, feature descriptions and full-text search.
+- Video Editor → Effects Panel: regions can be subtracted, intersected and combined without their overlap, a clip's effects can be saved as named sets, each effect has a mix with the original frame and a blend mode.
+**Changed**
+
+- Download and Convert: a note under the link field says that other sites work too, with a list of them.
+- Download and Convert: the progress bar turns green when a download is finished.
+- File manager: the status line is highlighted while copying or another operation is running.
+- Video Editor → Effects Panel: new look — settings are split into blocks, each region has its own colour and number, matching its frame in the viewer.
+
+**Fixed**
+
+- Download and Convert: the Full Disk Access alert now names the right app.
+- File manager: iPhone and iPad no longer show up as an Android phone.
+
 ### Версия 27.2
 
 **Добавлено**

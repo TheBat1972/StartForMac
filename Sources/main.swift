@@ -15,6 +15,7 @@ import UniformTypeIdentifiers
 if MontageLauncher.isStandalone { MontageStandalone.run() }
 if DrawingLauncher.isStandalone { DrawingStandalone.run() }
 if ConvertLauncher.isStandalone { ConvertStandalone.run() }
+if FilesLauncher.isStandalone { FilesStandalone.run() }
 
 let allCategory = "Все приложения"
 /// Вкладка быстрого доступа к сайтам (служебное имя, как у категорий)
@@ -6840,6 +6841,7 @@ struct SettingsView: View {
     @State private var montageIcon = MontageInstall.isInstalled
     @State private var drawingIcon = DrawingInstall.isInstalled
     @State private var convertIcon = ConvertInstall.isInstalled
+    @State private var filesIcon = FilesInstall.isInstalled
     @ObservedObject private var updater = AppUpdater.shared
 
     private func toggleRow(_ title: String, _ on: Bool, disabled: Bool = false, _ set: @escaping (Bool) -> Void) -> some View {
@@ -7006,6 +7008,20 @@ struct SettingsView: View {
                                 }
                             }
                             Text(T("«Загрузка и конвертация» работает как отдельное приложение со своим значком: долгие загрузки и конвертации не зависят от «Пуска». Копия в «Программах» появляется в «Видео», Launchpad и поиске, обновляется вместе с «Пуском» и открывается из меню «Инструменты». Выключили — копия уходит в Корзину, а приложение по-прежнему запускается из «Пуска»."))
+                                .font(.caption).foregroundColor(.secondary)
+                            Divider().opacity(0.5)
+                            toggleRow(T("Значок «Файл менеджер» в «Программах»"), filesIcon) { on in
+                                filesIcon = on
+                                FilesInstall.setEnabled(on) { err in
+                                    filesIcon = FilesInstall.isInstalled
+                                    if let err = err {
+                                        let al = NSAlert(); al.alertStyle = .warning
+                                        al.messageText = T("Не получилось"); al.informativeText = err
+                                        al.runModal()
+                                    }
+                                }
+                            }
+                            Text(T("«Файл менеджер» работает как отдельное приложение со своим значком: долгое копирование не зависит от «Пуска». Копия в «Программах» появляется в «Утилитах», Launchpad и поиске, обновляется вместе с «Пуском» и открывается из меню «Инструменты». Выключили — копия уходит в Корзину, а приложение по-прежнему запускается из «Пуска»."))
                                 .font(.caption).foregroundColor(.secondary)
                         }
                         sep()
@@ -7304,6 +7320,12 @@ struct SettingsView: View {
     private var finderTab: some View {
         VStack(alignment: .leading, spacing: 18) {
                         section(T("Finder и рабочий стол")) {
+                            if ActivityIcon.available {
+                                toggleRow(T("Убрать «Эфир активности» из строки меню"), mc.activityIconOn) { mc.setActivityIcon($0) }
+                                Text(T("macOS 27.3 и новее показывает в строке меню синюю плашку и белую иконку для программ с разрешением «Обход защиты системы и приложений» (раньше «Универсальный доступ»), и выключить их в настройках нельзя. «Пуск» прячет обе и держит их скрытыми после перезагрузки, сна и разблокировки. Разрешения программ не меняются. При первом включении macOS может попросить доступ к папке настроек строки меню. Белая иконка пропадает и возвращается сразу, а синяя плашка — только после выхода из системы и повторного входа (и при включении, и при выключении)."))
+                                    .font(.caption).foregroundColor(.secondary)
+                                sep()
+                            }
                             toggleRow(T("Кнопка «+» — новый чистый рабочий стол"), mc.cleanDeskOn) { mc.setCleanDesk($0) }
                             Text(T("Справа от замка на верхней панели появляется «+»: он создаёт новый рабочий стол macOS и переходит на него. Новый стол совершенно чистый: на нём своё окно со своими значками (файлы лежат в папке «Рабочие столы» в домашней папке, не в iCloud), файлы основного стола не затрагиваются и ничего не перекачивается. Файлы можно перетащить на новый стол из Finder и обратно, работают ⌘C, ⌘V и (если включено) ⌘X, двойной щелчок открывает файл. Если новый стол удалить (в Mission Control), программа спросит, что сделать с его файлами: в Корзину, на основной стол или оставить папку; то же при запуске, если стола уже нет."))
                                 .font(.caption).foregroundColor(.secondary)
@@ -7720,7 +7742,7 @@ struct RootView: View {
     /// Все инструменты с описанием функций: общий поиск находит их по названию и по словам
     private var toolEntries: [ToolEntry] {
         [
-            ToolEntry(title: T("Файл менеджер"), symbol: "rectangle.split.2x1", words: "сравнить папки сравнение каталогов различия отличия синхронизировать compare folders directories diff sync двухпанельный две панели копировать переместить папки файлы sftp ftp ssh удалённый two pane file manager commander") { TPWindowController.shared.show() },
+            ToolEntry(title: T("Файл менеджер"), symbol: "rectangle.split.2x1", words: "сравнить папки сравнение каталогов различия отличия синхронизировать compare folders directories diff sync двухпанельный две панели копировать переместить папки файлы sftp ftp ssh удалённый iphone ipad айфон айпад айпед телефон android кабель usb mtp фото two pane file manager commander") { FilesLauncher.open() },
             ToolEntry(title: T("Очистка мусора"), symbol: "sparkles", words: "кэш кеш мусор остатки удалённых программ журналы корзина освободить место монтаж видео кэш просмотра clean junk cache video montage preview") { store.beginClean() },
             ToolEntry(title: T("Большие и старые файлы"), symbol: "archivebox", words: "большие старые файлы место диск найти крупные давно не открывали big old files") { store.beginBig() },
             ToolEntry(title: T("Дубликаты и похожие фото"), symbol: "square.on.square", words: "дубликаты одинаковые копии похожие фото повторы duplicates similar photos") { store.beginDups() },
@@ -8724,7 +8746,7 @@ struct RootView: View {
             toolGroup("files", T("Файлы и диск"), "folder") {
                 ToolRow(title: T("Файл менеджер"), symbol: "rectangle.split.2x1") {
                     showTools = false
-                    TPWindowController.shared.show()
+                    FilesLauncher.open()
                 }
                 ToolRow(title: T("Большие и старые файлы"), symbol: "archivebox") {
                     showTools = false
@@ -9082,6 +9104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MontageInstall.syncIfNeeded()
         DrawingInstall.syncIfNeeded()
         ConvertInstall.syncIfNeeded()
+        FilesInstall.syncIfNeeded()
         NotificationCenter.default.addObserver(forName: .languageChanged, object: nil, queue: .main) { [weak self] _ in
             self?.setupMenu()
         }

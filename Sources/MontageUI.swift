@@ -957,6 +957,8 @@ struct MontageProjectBar: View {
                         }
                     }
                 }
+                Divider()
+                Button(T("Справка по «Монтажу»…")) { MontageHelpWindow.shared.show() }
             } label: {
                 Text(T("Проект"))
             }

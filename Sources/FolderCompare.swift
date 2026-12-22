@@ -373,6 +373,11 @@ final class CmpModel: ObservableObject {
     func markInPanes() {
         let diff = rows.filter { $0.status != .same }
         let top = Set(diff.map { $0.id.split(separator: "/").first.map(String.init) ?? $0.id })
+        if FilesLauncher.isAvailable {              // «Файл менеджер» — отдельное приложение: передаём ему
+            CmpWindowController.shared.close()
+            FilesLauncher.openMarks(FilesMarkRequest(left: left.path, right: right.path, names: Array(top)))
+            return
+        }
         let st = TPState.shared
         for (i, root) in [left, right].enumerated() {
             let p = st.panes[i]
