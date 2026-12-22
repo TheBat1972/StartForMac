@@ -1,6 +1,6 @@
 # Что нового / What's new
 
-### Версия 27.3
+### Версия 28.0
 
 **Добавлено**
 
@@ -10,6 +10,7 @@
 - «Файл менеджер»: iPhone и iPad по кабелю — папки программ с общим доступом к файлам (копирование в обе стороны, переименование, удаление, новая папка), фото и видео (копирование на Mac).
 - «Монтаж» → «Проект» → «Справка по «Монтажу»…»: оглавление, описание функций и поиск по тексту.
 - «Монтаж» → «Панель эффектов»: области можно вычитать, пересекать и складывать без общей части, эффекты клипа сохраняются наборами под именем, у каждого эффекта — смешивание с исходным кадром и режим наложения.
+
 **Изменено**
 
 - «Загрузка и конвертация»: под ссылкой подсказка, что скачивать можно не только с YouTube, и список сайтов.
@@ -22,7 +23,7 @@
 - «Загрузка и конвертация»: окно о полном доступе к диску называет нужное приложение.
 - «Файл менеджер»: iPhone и iPad больше не показываются как телефон Android.
 
-### Version 27.3
+### Version 28.0
 
 **Added**
 
@@ -32,6 +33,7 @@
 - File manager: iPhone and iPad over a cable — folders of apps with file sharing (copy both ways, rename, delete, new folder), photos and videos (copy to the Mac).
 - Video Editor → “Project” → “Video Editor Help…”: contents, feature descriptions and full-text search.
 - Video Editor → Effects Panel: regions can be subtracted, intersected and combined without their overlap, a clip's effects can be saved as named sets, each effect has a mix with the original frame and a blend mode.
+
 **Changed**
 
 - Download and Convert: a note under the link field says that other sites work too, with a list of them.
