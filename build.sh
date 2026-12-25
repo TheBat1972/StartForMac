@@ -212,6 +212,18 @@ else
   codesign --force --entitlements Start.entitlements --sign - "$FAPP"
 fi
 
+# «Офис»: «Документ», «Таблица» и «Презентация» — отдельные проекты в папке Office. Каждый собирается своим build.sh (тоже пошагово)
+# и кладётся внутрь «Пуска» уже подписанным, с номером версии «Пуска»
+for P in Document Table Presentation; do
+  if [ -f "Office/$P/build.sh" ]; then
+    echo "Офис: $P"
+    OFFICE_OUT="$STAGE/Contents/Applications" OFFICE_VERSION="$VER" SIGN_ID="$SIGN_ID" NOTARY_PROFILE="" \
+      bash "Office/$P/build.sh" $([ -n "$DEV" ] && echo dev)
+  else
+    echo "ВНИМАНИЕ: нет папки Office/$P — «Пуск» соберётся без этой программы"
+  fi
+done
+
 if [ -n "$SIGN_ID" ]; then
   codesign --force --options runtime --timestamp --entitlements Start.entitlements --sign "$SIGN_ID" "$STAGE"
   codesign --verify --strict --verbose=2 "$STAGE"

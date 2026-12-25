@@ -725,6 +725,7 @@ final class MinimizeController: NSObject, ObservableObject {
     /// Автоматический переключатель раскладки, его сочетание, исключения и флаг раскладки (по умолчанию всё выключено)
     @Published var layoutOn = LayoutSwitcher.enabled
     @Published var layoutAutoOn = LayoutSwitcher.autoFix
+    @Published var dotKeyOn = KeyRemap.enabled
     @Published var layoutExcluded = LayoutSwitcher.excluded
     @Published var layoutComboTitle = LayoutSwitcher.loadCombo().title
     @Published var switchKind = LayoutKey.kind
@@ -828,6 +829,12 @@ final class MinimizeController: NSObject, ObservableObject {
     func setLayoutAuto(_ on: Bool) {
         LayoutSwitcher.autoFix = on
         layoutAutoOn = on
+    }
+
+    func setDotKey(_ on: Bool) {
+        KeyRemap.enabled = on
+        dotKeyOn = on
+        KeyRemap.shared.apply()
     }
 
     func setLayoutFlag(_ on: Bool) {
@@ -1142,6 +1149,7 @@ final class MinimizeController: NSObject, ObservableObject {
         }
         if LayoutSwitcher.enabled { LayoutSwitcher.shared.start() }
         LayoutKey.shared.apply()
+        KeyRemap.shared.apply()
         if LayoutFlag.enabled { LayoutFlag.shared.setEnabled(true) }
         if LayoutFlag.statusEnabled { LayoutFlag.shared.setStatusEnabled(true) }
         NotificationCenter.default.addObserver(forName: .layoutFlagChanged, object: nil, queue: .main) { [weak self] _ in

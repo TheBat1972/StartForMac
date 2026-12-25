@@ -250,7 +250,13 @@ final class MontageWindowController: NSObject, NSWindowDelegate {
         }
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-            guard let self = self, let w = NSApp.keyWindow, self.isMine(w), !(w.firstResponder is NSTextView) else { return e }
+            guard let self = self, let w = NSApp.keyWindow else { return e }
+            // F1 — справка: из окон «Монтажа» и из «Панели эффектов», даже когда курсор в поле ввода
+            if e.keyCode == 122, e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty, self.isMine(w) || w.title == T("Панель эффектов") {
+                MontageHelpWindow.shared.show()
+                return nil
+            }
+            guard self.isMine(w), !(w.firstResponder is NSTextView) else { return e }
             return self.handle(e) ? nil : e
         }
     }
@@ -301,9 +307,12 @@ final class MontageWindowController: NSObject, NSWindowDelegate {
         case 53: if m.cancelCurrentDrag() { return true }; if m.matchPicking { m.cancelMatchColorPick(); return true }; if m.linkingFrom != nil { m.linkingFrom = nil; return true }; return false   // Esc отменяет «Связать»
         case 51, 117:
             if m.mediaMulti.count > 1 { m.removeMedia(m.mediaMulti); return true }     // несколько файлов выбрано в библиотеке
+            if m.libraryFocus { if let one = m.mediaSel { m.removeMedia(one) }; return true }     // выбирали в библиотеке — монтаж не трогаем
             if m.selection == nil, m.extra.isEmpty, m.hasZone { m.deleteZone(); return true }                  // зона «вход»–«выход»: вырезать
             if m.mediaMulti.isEmpty, m.selection == nil, m.extra.isEmpty, let one = m.mediaSel { m.removeMedia(one); return true }   // один файл выбран в библиотеке
-            shift ? m.deleteAndClose() : m.deleteSelected(); return true   // ⌫, ⌦; с ⇧ — удалить и сдвинуть остальные
+            if shift && e.modifierFlags.contains(.control) { m.deleteSelected(ripple: false) }   // ⇧⌃ — не сдвигать, даже с прилипанием
+            else if shift { m.deleteAndClose() } else { m.deleteSelected() }
+            return true   // ⌫, ⌦; с ⇧ — удалить и сдвинуть остальные
         case 123:
             if e.modifierFlags.contains(.option) { m.nudgeSelected(frames: shift ? -10 : -1); return true }     // ⌥← — клип на кадр влево, ⇧⌥← — на 10
             m.playhead = max(0, m.playhead - (shift ? 1 : 1.0 / Double(max(1, m.project.fps)))); return true     // ← на кадр
@@ -422,9 +431,6 @@ struct MontageRootView: View {
         .sheet(isPresented: $showExport) {
             MontageExportSheet(m: m, s: exportSettings, close: { showExport = false })
         }
-        .alert(isPresented: Binding(get: { m.message != nil }, set: { if !$0 { m.message = nil } })) {
-            Alert(title: Text(m.message ?? ""), dismissButton: .default(Text("OK")))
-        }
         .overlay(MontageBusyOverlay(m: m))
     }
 }
@@ -513,7 +519,7 @@ struct MontageTimelineZone: View {
                     }
                     MToolGroup {
                     MFrozenMenu(key: mfKey("L423")) {
-                        Button(T("Разрезать на маркере") + "\tS") { m.split() }
+                        Button(T("Разрезать на маркере") + "\tS , ⌘B") { m.split() }
                         Button(T("Склеить")) { m.joinSelected() }.disabled(!m.canJoin)
                         Divider()
                         Button(T("По сменам плана…")) { m.splitByScenes() }.disabled(m.selection == nil)
@@ -526,7 +532,7 @@ struct MontageTimelineZone: View {
                             .help(T("Выделить все клипы монтажа на всех дорожках, кроме закрытых замком."))
                         Button(T("Выделить всю дорожку") + "\t⌃⌘A") { m.selectTrack() }
                             .help(T("Выделить все клипы дорожки выбранного клипа (или дорожки, выбранной щелчком), целиком и вместе со связанными."))
-                        Button(T("Копировать")) { m.copySelection() }.disabled(m.selection == nil)
+                        Button(T("Копировать") + "\t⌘C") { m.copySelection() }.disabled(m.selection == nil)
                         Divider()
                         Button(T("Выделить дорожку правее") + "\t⇧⌘A") { m.selectRight(allTracks: false) }
                             .help(T("Выделить клипы одной дорожки с указателя и правее, целиком (и те, через которые проходит указатель). Дорожка — выбранного клипа или выбранная щелчком по названию; если ничего не выбрано, то дорожка клипа на указателе."))
@@ -542,8 +548,8 @@ struct MontageTimelineZone: View {
                         Button(T("Вырезать весь монтаж правее") + "\t⌥⇧⌘X") { m.cutRight(allTracks: true) }
                             .help(T("Весь монтаж с указателя и правее уходит в буфер и убирается со стола; вставка — как обычно."))
                         Divider()
-                        Button(T("Вставить")) { m.paste() }.disabled(!m.canPaste)
-                        Button(T("Дублировать")) { m.duplicate() }.disabled(m.selection == nil)
+                        Button(T("Вставить") + "\t⌘V") { m.paste() }.disabled(!m.canPaste)
+                        Button(T("Дублировать") + "\t⌘D") { m.duplicate() }.disabled(m.selection == nil)
                         Divider()
                         Button(T("Копировать свойства клипа") + "\t⌥⌘C") { m.copyProps() }.disabled(m.selected == nil)
                         Button(T("Вставить свойства на выбранные") + "\t⌥⌘V") { m.pasteProps() }.disabled(!m.canPasteProps)
@@ -556,8 +562,9 @@ struct MontageTimelineZone: View {
                         .menuStyle(.borderlessButton).fixedSize().mMenuIcon("doc.on.doc", .blue)
                         .help(T("Копирование") + ": " + T("Копировать выделенное (⌘C), вставить на место указателя (⌘V), сделать копию сразу за выделенным (⌘D)"))
                     MFrozenMenu(key: mfKey("L459")) {
-                        Button(T("Удалить")) { m.deleteSelected() }
-                        Button(T("Удалить и сдвинуть остальные")) { m.deleteAndClose() }
+                        Button(T("Удалить") + "\t⌫") { m.deleteSelected() }
+                        Button(T("Удалить и сдвинуть остальные") + "\t⇧⌫") { m.deleteAndClose() }
+                        Button(T("Удалить, не сдвигая остальные") + "\t⇧⌃⌫") { m.deleteSelected(ripple: false) }.disabled(m.selection == nil)
                     } label: { Text("") }
                         .menuStyle(.borderlessButton).fixedSize().mMenuIcon("trash", .red)
                         .help(T("Удалить"))
@@ -786,9 +793,6 @@ struct MontageDockView: View {
                     .padding(6)
                 }
                 .fileDrop(targeted: $targeted, ignoreText: true) { m.dropFiles($0) }
-                .alert(isPresented: Binding(get: { m.message != nil }, set: { if !$0 { m.message = nil } })) {
-                    Alert(title: Text(m.message ?? ""), dismissButton: .default(Text("OK")))
-                }
                 .sheet(isPresented: $showComponents) { MontageComponentsSheet(close: { showComponents = false }) }
                 .sheet(isPresented: $showExport) { MontageExportSheet(m: m, s: exportSettings, close: { showExport = false }) }
             case .library:
@@ -800,9 +804,6 @@ struct MontageDockView: View {
                     MontagePreview(m: m).frame(maxWidth: .infinity, maxHeight: .infinity).mZone().padding(6)
                 }
                 .fileDrop(targeted: $targeted, ignoreText: true) { m.dropFiles($0) }
-                .alert(isPresented: Binding(get: { m.message != nil }, set: { if !$0 { m.message = nil } })) {
-                    Alert(title: Text(m.message ?? ""), dismissButton: .default(Text("OK")))
-                }
             case .properties:
                 VStack(spacing: 6) {
                     MontageProjectBar(m: m, showExport: $showExport, showComponents: $showComponents)
@@ -963,7 +964,7 @@ struct MontageProjectBar: View {
                     }
                 }
                 Divider()
-                Button(T("Справка по «Монтажу»…")) { MontageHelpWindow.shared.show() }
+                Button(T("Справка по «Монтажу»…") + "   F1") { MontageHelpWindow.shared.show() }
             } label: {
                 Text(T("Проект"))
             }
@@ -1115,6 +1116,48 @@ struct MediaBin: View {
     @ObservedObject var m: MontageModel
     @AppStorage("montageLibraryGrid") private var grid = false      // вид библиотеки: список или значки с превью
     @FocusState private var searchFocus: Bool
+    @State private var frames: [UUID: MLibFrame] = [:]     // где на экране файлы: для выделения рамкой
+    @State private var band: CGRect? = nil
+    @State private var bandBase: Set<UUID>? = nil          // что было выбрано до рамки (с ⇧ или ⌘ она добавляет)
+    @State private var bandSkip = false                    // тянут сам файл (на стол), а не рамку
+    @State private var bandStart = CGPoint.zero
+    @State private var scroller = MBandScroller()          // прокрутка списка, когда рамку тянут за край
+
+    /// Выделение рамкой: тянуть мышью с пустого места; с самого файла тянется он сам — на стол
+    private var bandGesture: some Gesture {
+        DragGesture(minimumDistance: 4, coordinateSpace: .named("mlib"))
+            .onChanged { v in
+                if bandSkip { return }
+                if bandBase == nil {
+                    if frames.values.contains(where: { $0.grab.contains(v.startLocation) }) { bandSkip = true; return }
+                    let f = NSEvent.modifierFlags
+                    var base = Set<UUID>()
+                    if f.contains(.shift) || f.contains(.command) {
+                        base = m.mediaMulti
+                        if base.isEmpty, let one = m.mediaSel { base.insert(one) }
+                    }
+                    bandBase = base
+                }
+                if band == nil {
+                    bandStart = v.startLocation
+                    scroller.start { p in if let p = p { stretchBand(to: p) } else { endBand() } }
+                }
+                stretchBand(to: v.location)
+            }
+            .onEnded { _ in endBand() }
+    }
+
+    private func stretchBand(to p: CGPoint) {
+        let r = CGRect(x: min(bandStart.x, p.x), y: min(bandStart.y, p.y), width: abs(p.x - bandStart.x), height: abs(p.y - bandStart.y))
+        band = r
+        m.mediaBand((bandBase ?? []).union(frames.filter { $0.value.full.intersects(r) }.map { $0.key }))
+    }
+
+    private func endBand() {
+        scroller.stop()
+        if bandBase != nil { m.mediaBandEnd() }
+        band = nil; bandBase = nil; bandSkip = false
+    }
 
     private func icon(_ x: MMedia) -> String {
         x.isImage ? "photo" : (x.hasVideo ? "film" : "waveform")
@@ -1149,28 +1192,33 @@ struct MediaBin: View {
     /// Значки с превью: плитки подстраиваются под ширину библиотеки
     private func gridBlock(_ items: [MMedia]) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 92, maximum: 170), spacing: 4, alignment: .top)], alignment: .leading, spacing: 4) {
-            ForEach(items) { MediaTile(m: m, x: $0) }
+            ForEach(items) { x in MediaTile(m: m, x: x).mLibFrame(x.id) }
         }
-        .padding(.horizontal, 4).padding(.vertical, 2)
+        .padding(.horizontal, 10).padding(.vertical, 2)
     }
 
     @ViewBuilder
     private func mediaRow(_ x: MMedia) -> some View {
         HStack(spacing: 8) {
-                                if m.missingPaths.contains(x.path) {
-                                    MIconTile("exclamationmark.triangle.fill", .red)
-                                } else {
-                                    MIconTile(icon(x), x.isImage ? .orange : (x.hasVideo ? .blue : .green))
-                                }
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(x.name).font(.system(size: 12, weight: .medium)).foregroundColor(MReportStyle.color(x.isImage ? 1 : (x.hasVideo ? 0 : 2))).lineLimit(1).truncationMode(.middle)
+                                HStack(spacing: 8) {
                                     if m.missingPaths.contains(x.path) {
-                                        Text(T("файл не найден")).font(.system(size: 10.5)).foregroundColor(.red)
+                                        MIconTile("exclamationmark.triangle.fill", .red)
                                     } else {
-                                        Text(x.isImage ? T("Картинка") : (x.probed ? mtTime(x.duration) : "…"))
-                                            .mNum(10.5).foregroundColor(.secondary)
+                                        MIconTile(icon(x), x.isImage ? .orange : (x.hasVideo ? .blue : .green))
+                                    }
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(x.name).font(.system(size: 12, weight: .medium)).foregroundColor(MReportStyle.color(x.isImage ? 1 : (x.hasVideo ? 0 : 2))).lineLimit(1).truncationMode(.middle)
+                                        if m.missingPaths.contains(x.path) {
+                                            Text(T("файл не найден")).font(.system(size: 10.5)).foregroundColor(.red)
+                                        } else {
+                                            Text(x.isImage ? T("Картинка") : (x.probed ? mtTime(x.duration) : "…"))
+                                                .mNum(10.5).foregroundColor(.secondary)
+                                        }
                                     }
                                 }
+                                .contentShape(Rectangle())
+                                .onDrag { NSItemProvider(object: x.id.uuidString as NSString) }
+                                .mLibFrame(x.id, grabOnly: true)
                                 Spacer(minLength: 0)
                                 if m.missingPaths.contains(x.path) {
                                     Button(T("Указать…")) { m.relinkAsk(x.path) }
@@ -1198,7 +1246,8 @@ struct MediaBin: View {
                             .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
                                 .strokeBorder((m.mediaSel == x.id || m.mediaMulti.contains(x.id)) ? Color.accentColor.opacity(0.85) : Color.clear, lineWidth: 1))
                             .padding(.horizontal, 4)
-                            .modifier(MediaActions(m: m, x: x))
+                            .modifier(MediaActions(m: m, x: x, draggable: false))
+                            .mLibFrame(x.id, fullOnly: true)
     }
 
     private func folderRow(_ f: MFolder) -> some View {
@@ -1286,6 +1335,7 @@ struct MediaBin: View {
                 .frame(maxWidth: .infinity)
             } else {
                 ScrollViewReader { proxy in
+                GeometryReader { area in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
                         if shown.isEmpty {
@@ -1307,9 +1357,28 @@ struct MediaBin: View {
                         }
                     }
                     .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, minHeight: area.size.height, alignment: .topLeading)
+                    .contentShape(Rectangle())
+                    .coordinateSpace(name: "mlib")
+                    .gesture(bandGesture)
+                    .onTapGesture { m.mediaMulti.removeAll(); m.closeSource() }     // щелчок по пустому месту снимает выделение
+                    .overlay(alignment: .topLeading) {
+                        if let r = band {
+                            Rectangle().fill(Color.accentColor.opacity(0.14))
+                                .overlay(Rectangle().stroke(Color.accentColor.opacity(0.7), lineWidth: 1))
+                                .frame(width: r.width, height: r.height).offset(x: r.minX, y: r.minY)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    // пока тянут рамку, уехавшие из вида файлы не забываются
+                    .onPreferenceChange(MLibFrameKey.self) { new in
+                        if bandBase == nil { frames = new } else { frames.merge(new) { _, n in n } }
+                    }
+                    .background(MBandAnchor(scroller: scroller))
                 }
                 .onChange(of: m.scrollTick) { _ in
                     if let id = m.mediaSel { withAnimation { proxy.scrollTo(id, anchor: .center) } }
+                }
                 }
                 }
                 if !(m.engineReason == nil && m.bgTasks.isEmpty) {
@@ -2020,11 +2089,11 @@ struct MontagePreview: View {
                     .padding(frameFit)
                     .offset(m.viewPan)
                 }
-                if let c = editorClip, !(m.playerURL != nil && m.isPlaying) { MFrameEditor(m: m, id: c.id).padding(frameFit).offset(m.viewPan) }
+                if let c = editorClip, !(m.playerURL != nil && m.isPlaying) { MFrameEditor(m: m, id: c.id).padding(frameFit).offset(m.viewPan).modifier(MHandleGate(m: m, hides: true)) }
                 if let c = m.selected, c.adj == true, c.hide != nil, m.sourcePath == nil, !(m.playerURL != nil && m.isPlaying) { MHideEditor(m: m, id: c.id).padding(frameFit).offset(m.viewPan) }
                 if let c = m.selected, m.sourcePath == nil, !(m.playerURL != nil && m.isPlaying) { MFxRegionLayer(m: m, id: c.id).padding(frameFit).offset(m.viewPan) }   // области «Панели эффектов»
                 if let c = m.selected, c.kind == .video, m.sourcePath == nil, !(m.playerURL != nil && m.isPlaying) { MHandMaskLayer(m: m, id: c.id).padding(frameFit).offset(m.viewPan) }   // ручная маска
-                if let c = editorClip, (c.keys?.count ?? 0) >= 2, !(m.playerURL != nil && m.isPlaying) { MPathEditor(m: m, id: c.id).padding(frameFit).offset(m.viewPan) }   // пока видео идёт, рамка не нужна
+                if let c = editorClip, (c.keys?.count ?? 0) >= 2, !(m.playerURL != nil && m.isPlaying) { MPathEditor(m: m, id: c.id).padding(frameFit).offset(m.viewPan).modifier(MHandleGate(m: m, hides: true)) }   // пока видео идёт, рамка не нужна
                 // «до и после»: линию и подписи рисует сам движок в кадре (MEngineCompositor.splitMarks); поверх — только ручка, за которую шторка тянется
                 if m.splitCompare != nil, m.engineActive, m.sourcePath == nil {
                     MSplitDrag(m: m)
@@ -2162,6 +2231,7 @@ struct MontagePreview: View {
                     }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
                     .help(T("Что делают квадратики по краям рамки") + ": " + T("Размер") + " / " + T("Обрезка") + " / " + T("Геометрия"))
+                    .modifier(MHandleGate(m: m, hides: false))
                     // пропорции — цепочка, как в графических редакторах
                     Toggle(isOn: $m.keepAspect) { Image(systemName: "link") }
                         .toggleStyle(.button).fixedSize()
@@ -3778,7 +3848,7 @@ struct MClipView: View {
     }
 
     private var linkColor: Color? {
-        clip.linkID == nil ? nil : Color.red
+        clip.linkID == nil ? nil : MTint.teal.color          // как значок меню «Связи»
     }
 
     private var titleFont: Font {
@@ -3813,13 +3883,16 @@ struct MClipView: View {
             // объём: мягкий блик сверху и лёгкое затемнение снизу, тонкий контур — клип не выглядит плоским прямоугольником
             shape.fill(LinearGradient(colors: [Color.white.opacity(0.16), .clear, Color.black.opacity(0.10)], startPoint: .top, endPoint: .bottom)).allowsHitTesting(false)
             shape.strokeBorder(Color.black.opacity(selected ? 0.2 : 0.32), lineWidth: 0.75).allowsHitTesting(false)
-            if partner { shape.stroke(Color.red, style: StrokeStyle(lineWidth: 3, dash: [6, 3])) }
-            // выделение — синяя рамка с белой каймой внутри (видна и на светлых, и на тёмных клипах), поверх красного
+            if partner {          // белая подложка: зелёный пунктир виден и на зелёных звуковых клипах
+                shape.stroke(Color.white.opacity(0.85), style: StrokeStyle(lineWidth: 5, dash: [6, 3]))
+                shape.stroke(MTint.teal.color, style: StrokeStyle(lineWidth: 3, dash: [6, 3]))
+            }
+            // выделение — синяя рамка с белой каймой внутри (видна и на светлых, и на тёмных клипах), поверх пунктира связи
             if selected {
                 shape.strokeBorder(Color(red: 0.1, green: 0.42, blue: 1.0), lineWidth: 2.5)
                 shape.strokeBorder(Color.white.opacity(0.9), lineWidth: 0.75).padding(2.5)
             }
-            // красная связь: яркая полоса сверху клипа, внутри рамки выделения; видна у выбранного клипа и его связанных
+            // связь: яркая полоса сверху клипа, внутри рамки выделения; видна у выбранного клипа и его связанных
             if let lc = linkColor, selected || partner {
                 VStack(spacing: 0) {
                     RoundedRectangle(cornerRadius: 2).fill(lc).frame(height: 6)

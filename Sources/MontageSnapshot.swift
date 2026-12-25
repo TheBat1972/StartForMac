@@ -8,6 +8,21 @@ import ImageIO
 // Либо сохраняется в PNG, либо ложится на дорожку как картинка. Файл — рядом с файлом проекта; если проекта нет, спрашиваем куда.
 
 extension MontageModel {
+    /// Цвет кадра видео (BT.709, как его показывает просмотр). Снимок хранит те же числа, что и видео, и помечен этим цветом:
+    /// в просмотре он не темнее ролика, а вывод берёт числа как есть. Без пометки картинка считается sRGB и выглядит темнее
+    static let videoSpace: CGColorSpace = CVImageBufferCreateColorSpaceFromAttachments([
+        kCVImageBufferColorPrimariesKey: kCVImageBufferColorPrimaries_ITU_R_709_2,
+        kCVImageBufferTransferFunctionKey: kCVImageBufferTransferFunction_ITU_R_709_2,
+        kCVImageBufferYCbCrMatrixKey: kCVImageBufferYCbCrMatrix_ITU_R_709_2] as CFDictionary)?.takeRetainedValue()
+        ?? CGColorSpace(name: CGColorSpace.itur_709)!
+
+    /// PNG с пометкой цвета видео (числа не пересчитываются)
+    static func writeVideoPNG(_ cg: CGImage, to url: URL) -> Bool {
+        guard let dst = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { return false }
+        CGImageDestinationAddImage(dst, cg.copy(colorSpace: videoSpace) ?? cg, nil)
+        return CGImageDestinationFinalize(dst)
+    }
+
     func snapshotFrame(toTimeline: Bool) {
         guard busyText == nil, let t = ToolsManager.shared.tools else { return }
         if let sp = sourcePath { snapshotSource(sp, toTimeline: toTimeline, tools: t); return }
@@ -47,9 +62,11 @@ extension MontageModel {
                 var ok = false
                 // кадр снимается тем же путём, что и на мониторе (выход сборки → обычный цвет), а не генератором картинок:
                 // тот переводил ролики HDR по-своему, и снимок выходил светлее и тусклее; генератор — запасной путь
-                if let cg = Self.engineStill(b, at: at) ?? (try? gen.copyCGImage(at: CMTime(seconds: at, preferredTimescale: 600), actualTime: nil)),
-                   let dst = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) {
-                    CGImageDestinationAddImage(dst, cg, nil)
+                if let cg = Self.engineStill(b, at: at) {
+                    ok = Self.writeVideoPNG(cg, to: url)
+                } else if let cg = try? gen.copyCGImage(at: CMTime(seconds: at, preferredTimescale: 600), actualTime: nil),
+                          let dst = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) {
+                    CGImageDestinationAddImage(dst, cg, nil)          // генератор отдаёт уже помеченную картинку — не перемечаем
                     ok = CGImageDestinationFinalize(dst)
                 }
                 DispatchQueue.main.async {
@@ -65,8 +82,8 @@ extension MontageModel {
             var ok = false
             if let plan = try? MontageRender.plan(proj, tools: t, from: time, to: time + 0.3, mode: .still(width: proj.width), tempDir: dir) {
                 if let img = MontageRender.runStill(t, plan), let tiff = img.tiffRepresentation,
-                   let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
-                    ok = (try? png.write(to: url)) != nil
+                   let cg = NSBitmapImageRep(data: tiff)?.cgImage {
+                    ok = Self.writeVideoPNG(cg, to: url)
                 }
                 plan.cleanup()
             }
@@ -117,6 +134,9 @@ extension MontageModel {
             p.standardError = FileHandle.nullDevice
             var ok = false
             if (try? p.run()) != nil { p.waitUntilExit(); ok = p.terminationStatus == 0 && FileManager.default.fileExists(atPath: url.path) }
+            // та же пометка цвета, что у снимка монтажа (картинка читается в память целиком и перезаписывается)
+            if ok, let data = try? Data(contentsOf: url), let src = CGImageSourceCreateWithData(data as CFData, nil),
+               let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) { ok = Self.writeVideoPNG(cg, to: url) }
             DispatchQueue.main.async {
                 self.busyText = nil
                 guard ok else { self.message = T("Снимок не получился"); return }
@@ -142,8 +162,10 @@ extension MontageModel {
         defer { r.cancelReading() }
         while let sb = out.copyNextSampleBuffer() {
             guard let pb = CMSampleBufferGetImageBuffer(sb) else { continue }
-            let ci = CIImage(cvPixelBuffer: pb)
-            return CIContext().createCGImage(ci, from: ci.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+            // числа кадра берутся как есть, без пересчёта цвета, и помечаются цветом видео
+            let ci = CIImage(cvPixelBuffer: pb, options: [.colorSpace: NSNull()])
+            let raw = CIContext(options: [.workingColorSpace: NSNull()]).createCGImage(ci, from: ci.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+            return raw.map { $0.copy(colorSpace: Self.videoSpace) ?? $0 }
         }
         return nil
     }

@@ -1,0 +1,286 @@
+# Линии|Lines
+line|Линия|Line|прямая
+arrow|Стрелка|Arrow|линия со стрелкой
+arrow2|Стрелка в обе стороны|Double Arrow Line|двойная линия
+bent|Уступ|Elbow Connector|ломаная соединение угол
+bentArrowLine|Уступ со стрелкой|Elbow Arrow Connector|ломаная соединение
+bentArrow2|Уступ с двумя стрелками|Elbow Double-Arrow Connector|ломаная соединение
+curved|Кривая|Curved Connector|изогнутая соединение дуга
+curvedArrow|Кривая со стрелкой|Curved Arrow Connector|изогнутая соединение
+curvedArrow2|Кривая с двумя стрелками|Curved Double-Arrow Connector|изогнутая соединение
+arc|Дуга|Arc|кривая
+bracketPair|Круглые скобки|Double Bracket|пара
+bracePair|Фигурные скобки|Double Brace|пара
+leftBracket|Левая скобка|Left Bracket|
+rightBracket|Правая скобка|Right Bracket|
+leftBrace|Левая фигурная скобка|Left Brace|
+rightBrace|Правая фигурная скобка|Right Brace|
+# Прямоугольники|Rectangles
+rect|Прямоугольник|Rectangle|квадрат square блок
+roundRect|Скруглённый прямоугольник|Rounded Rectangle|карточка блок
+snip1Rect|Один срезанный угол|Snip Single Corner|
+snip2SameRect|Два срезанных верхних угла|Snip Same Side Corners|
+snip2DiagRect|Срезанные углы по диагонали|Snip Diagonal Corners|
+snipRoundRect|Срезанный и скруглённый угол|Snip and Round Corner|
+round1Rect|Один скруглённый угол|Round Single Corner|
+round2SameRect|Скруглённые верхние углы|Round Same Side Corners|вкладка
+round2DiagRect|Скруглённые углы по диагонали|Round Diagonal Corners|
+# Основные фигуры|Basic Shapes
+ellipse|Овал|Oval|круг circle эллипс
+triangle|Треугольник|Triangle|
+rtTriangle|Прямоугольный треугольник|Right Triangle|
+parallelogram|Параллелограмм|Parallelogram|
+trapezoid|Трапеция|Trapezoid|
+nonIsoscelesTrapezoid|Неравная трапеция|Uneven Trapezoid|
+diamond|Ромб|Diamond|
+pentagon|Пятиугольник|Pentagon|
+hexagon|Шестиугольник|Hexagon|
+heptagon|Семиугольник|Heptagon|
+octagon|Восьмиугольник|Octagon|
+decagon|Десятиугольник|Decagon|
+dodecagon|Двенадцатиугольник|Dodecagon|
+pie|Сектор круга|Partial Circle|пирог доля
+chord|Сегмент круга|Chord|
+pieWedge|Четверть круга|Quarter Circle|
+teardrop|Капля с углом|Teardrop|
+frame|Рамка|Frame|
+halfFrame|Половина рамки|Half Frame|угол
+corner|Угол|L-Shape|уголок
+diagStripe|Диагональная полоса|Diagonal Stripe|
+plus|Крест|Cross|плюс
+plaque|Табличка|Plaque|
+can|Цилиндр|Cylinder|база данных
+cube|Куб|Cube|коробка
+bevel|Багетная рамка|Bevel|кнопка
+donut|Кольцо|Donut|круг
+noSmoking|Запрет|No Symbol|нельзя запрещено
+blockArc|Арка|Block Arc|дуга полукольцо
+foldedCorner|Загнутый угол|Folded Corner|заметка лист
+funnel|Воронка|Funnel|продажи фильтр
+gear6|Шестерёнка, 6 зубцов|Gear with 6 Teeth|настройки механизм
+gear9|Шестерёнка, 9 зубцов|Gear with 9 Teeth|настройки механизм
+# Стрелки|Arrows
+rightArrow|Стрелка вправо|Right Arrow|
+leftArrow|Стрелка влево|Left Arrow|
+upArrow|Стрелка вверх|Up Arrow|
+downArrow|Стрелка вниз|Down Arrow|
+leftRightArrow|Стрелка влево-вправо|Left-Right Arrow|двойная
+upDownArrow|Стрелка вверх-вниз|Up-Down Arrow|двойная
+quadArrow|Четыре стрелки|Four-Way Arrow|
+leftRightUpArrow|Три стрелки|Three-Way Arrow|
+bentArrow|Изогнутая стрелка|Bent Arrow|поворот
+uturnArrow|Разворот|U-Turn Arrow|назад
+leftUpArrow|Двойная стрелка влево-вверх|Left-Up Arrow|
+bentUpArrow|Стрелка углом вверх|Bent-Up Arrow|
+curvedRightArrow|Выгнутая вправо|Curved Right Arrow|
+curvedLeftArrow|Выгнутая влево|Curved Left Arrow|
+curvedUpArrow|Выгнутая вверх|Curved Up Arrow|
+curvedDownArrow|Выгнутая вниз|Curved Down Arrow|
+stripedRightArrow|Стрелка с полосками|Striped Right Arrow|
+notchedRightArrow|Стрелка с вырезом|Notched Right Arrow|
+homePlate|Пятиугольник-указатель|Pentagon Arrow|этап шаг
+chevron|Шеврон|Chevron|этап шаг процесс
+swooshArrow|Взмывающая стрелка|Swoosh Arrow|рост
+circularArrow|Круговая стрелка|Circular Arrow|
+leftCircularArrow|Круговая стрелка влево|Left Circular Arrow|
+leftRightCircularArrow|Круговая в обе стороны|Two-Way Circular Arrow|
+leftRightRibbon|Лента со стрелками|Left-Right Ribbon|
+rightArrowCallout|Блок со стрелкой вправо|Right Arrow Callout|
+downArrowCallout|Блок со стрелкой вниз|Down Arrow Callout|
+leftArrowCallout|Блок со стрелкой влево|Left Arrow Callout|
+upArrowCallout|Блок со стрелкой вверх|Up Arrow Callout|
+leftRightArrowCallout|Блок со стрелками влево-вправо|Left-Right Arrow Callout|
+upDownArrowCallout|Блок со стрелками вверх-вниз|Up-Down Arrow Callout|
+quadArrowCallout|Блок с четырьмя стрелками|Four-Way Arrow Callout|
+# Безопасность и видео|Security and Video
+own:shield|Щит|Shield|защита безопасность охрана security protection
+own:shieldCheck|Щит с галочкой|Shield with check|защита безопасность проверено security
+own:camera|Камера видеонаблюдения|Security camera|cctv видеонаблюдение безопасность
+own:dome|Купольная камера|Dome camera|cctv видеонаблюдение купол
+own:eye|Глаз|Eye|смотреть видео обзор view
+own:focus|Рамка наведения|Focus frame|распознавание лицо детектор detection
+own:plate|Рамка номера|Number plate|грз автомобиль номер license
+own:lock|Замок|Lock|безопасность доступ защита security access
+own:key|Ключ|Key|доступ пароль access
+own:bell|Колокольчик|Bell|уведомление тревога alarm notification
+own:flame|Пламя|Flame|огонь пожар fire
+# Компьютеры|Computers
+own:laptop|Ноутбук|Laptop|компьютер ноут computer notebook
+own:workstation|Рабочая станция|Workstation|компьютер пк монитор системный блок pc desktop
+own:monitor|Монитор|Monitor|экран компьютер screen computer
+own:tower|Системный блок|Desktop tower|компьютер пк pc корпус
+own:twoMonitors|Два монитора|Dual monitors|экраны рабочее место оператор screens
+own:videoWall|Видеостена|Video wall|экраны мониторы ситуационный центр диспетчер screens
+own:tablet|Планшет|Tablet|экран ipad сенсорный
+own:phone|Смартфон|Smartphone|телефон мобильный mobile
+own:watch|Умные часы|Smartwatch|браслет носимое wearable
+own:keyboard|Клавиатура|Keyboard|ввод печать клавиши keys
+own:mouse|Мышь|Computer mouse|мышка манипулятор
+own:webcam|Веб-камера|Webcam|видеозвонок конференция камера camera
+own:headset|Гарнитура|Headset|наушники микрофон поддержка оператор support
+own:printer|Принтер|Printer|печать бумага мфу print
+own:scanner|Сканер штрихкода|Barcode scanner|считыватель код склад barcode reader
+own:projector|Проектор|Projector|презентация экран показ
+own:server|Сервер|Server|данные хранение data
+own:rack|Серверная стойка|Server rack|шкаф серверы цод дата-центр data center
+own:nvr|Видеорегистратор|Video recorder|nvr dvr архив запись видеонаблюдение cctv
+own:database|База данных|Database|данные хранение архив data storage
+own:hdd|Жёсткий диск|Hard drive|винчестер накопитель архив hdd storage
+own:ssd|Накопитель SSD|SSD drive|диск m2 nvme память storage
+own:usb|Флешка|USB flash drive|накопитель юсб память
+own:chip|Процессор|Processor|чип микросхема cpu ядро нейросеть chip
+own:gpu|Видеокарта|Graphics card|gpu ускоритель нейросеть графика
+own:ram|Модуль памяти|Memory module|оперативная память озу ram
+own:router|Роутер|Router|маршрутизатор wi-fi сеть интернет network
+own:switch|Коммутатор|Network switch|свитч порты сеть ethernet network
+own:ethernet|Сетевой разъём|Ethernet port|порт lan rj45 кабель сеть
+own:wifi|Беспроводная сеть|Wi-Fi|вайфай интернет сигнал signal wireless
+own:window|Окно программы|App window|браузер сайт интерфейс browser website
+own:code|Окно с кодом|Code window|программа разработка api терминал development
+own:folder|Папка|Folder|файлы каталог архив files
+own:file|Документ с текстом|Text file|файл отчёт лист document
+own:cursor|Указатель мыши|Mouse pointer|курсор стрелка клик click
+own:power|Кнопка питания|Power button|включить выключить on off
+own:battery|Аккумулятор|Battery|ибп заряд питание ups charge
+# Бизнес и рост|Business and Growth
+own:chart|Столбики|Bar chart|график рост диаграмма growth
+own:growth|График роста|Growth|рост продажи тренд trend
+own:steps|Ступени|Steps|этапы лестница рост stairs
+own:pyramid|Пирамида из трёх уровней|Three-level pyramid|уровни иерархия levels
+own:target|Мишень|Target|цель задача goal
+own:trophy|Кубок|Trophy|победа награда win
+own:medal|Медаль|Medal|награда качество award
+own:flag|Флаг|Flag|цель финиш goal
+own:bulb|Лампочка|Light bulb|идея свет idea
+own:clock|Часы|Clock|время срок time
+own:hourglass|Песочные часы|Hourglass|время ожидание wait
+own:tag|Бирка|Tag|цена ярлык price
+own:bookmark|Закладка|Bookmark|избранное favourite
+# Циклы и связи|Cycles and Links
+own:cycle2|Обмен по кругу|Cycle of two|обновить синхронизация refresh sync
+own:cycle3|Цикл из трёх стрелок|Cycle of three|процесс повтор recycle
+own:ring3|Кольцо из трёх частей|Three-part ring|цикл процесс cycle
+own:ring4|Кольцо из четырёх частей|Four-part ring|цикл процесс cycle
+own:swap|Две стрелки навстречу|Swap arrows|обмен туда обратно exchange
+own:split|Разветвление|Split arrow|развилка выбор branch
+own:arrowRound|Стрелка со скруглением|Rounded arrow|направление next
+own:network|Сеть|Network|узлы связь интеграция nodes integration
+own:puzzle|Пазл|Puzzle piece|решение интеграция solution
+own:comb|Соты|Honeycomb|шестиугольники модули modules
+own:hexV|Шестиугольник вертикальный|Vertical hexagon|соты honeycomb
+own:semi|Полукруг|Semicircle|половина half
+own:infinity|Бесконечность|Infinity|всегда endless
+# Предметы и люди|Objects and People
+own:check|Галочка|Check mark|готово да ок verno yes done
+own:cross|Крестик|Cross mark|нет ошибка no wrong
+own:checkCircle|Галочка в круге|Check in circle|готово да ok done
+own:crossCircle|Крестик в круге|Cross in circle|нет ошибка no
+own:pin|Метка на карте|Map pin|место адрес геолокация location
+own:person|Человек|Person|пользователь сотрудник user
+own:people|Группа людей|People|команда сотрудники team users
+own:home|Дом|Home|здание главная house
+own:building|Здание|Building|офис город office
+own:factory|Завод|Factory|промышленность производство industry
+own:mail|Конверт|Envelope|почта письмо mail
+own:chat|Два облачка диалога|Chat bubbles|общение чат обсуждение talk
+own:search|Лупа|Magnifier|поиск увеличить search zoom
+own:play|Воспроизведение|Play|видео пуск video
+own:car|Автомобиль|Car|машина транспорт vehicle
+own:truck|Грузовик|Truck|доставка логистика delivery
+own:drop|Капля|Drop|вода water
+own:leaf|Лист|Leaf|природа экология nature eco
+own:cloudUp|Гладкое облачко|Smooth cloud|погода weather
+# Символы и знаки|Symbols
+mathPlus|Плюс|Plus|сложить
+mathMinus|Минус|Minus|вычесть
+mathMultiply|Умножить|Multiply|крест
+mathDivide|Разделить|Divide|деление
+mathEqual|Равно|Equal|
+mathNotEqual|Не равно|Not Equal|
+smileyFace|Улыбка|Smiley Face|смайлик лицо
+heart|Сердце|Heart|любовь
+lightningBolt|Молния|Lightning Bolt|электричество энергия
+sun|Солнце|Sun|погода
+moon|Месяц|Moon|луна ночь
+cloud|Облачко|Cloud|погода
+# Блок-схема|Flowchart
+flowChartProcess|Процесс|Process|
+flowChartAlternateProcess|Другой процесс|Alternate Process|
+flowChartDecision|Решение|Decision|ромб условие
+flowChartInputOutput|Данные|Data|ввод вывод
+flowChartPredefinedProcess|Типовой процесс|Predefined Process|
+flowChartInternalStorage|Внутренняя память|Internal Storage|
+flowChartDocument|Документ|Document|
+flowChartMultidocument|Несколько документов|Multidocument|
+flowChartTerminator|Начало и конец|Terminator|
+flowChartPreparation|Подготовка|Preparation|
+flowChartManualInput|Ручной ввод|Manual Input|
+flowChartManualOperation|Ручная операция|Manual Operation|
+flowChartConnector|Узел|Connector|круг
+flowChartOffpageConnector|Ссылка на другую страницу|Off-page Connector|
+flowChartPunchedCard|Карточка|Card|перфокарта
+flowChartPunchedTape|Перфолента|Punched Tape|
+flowChartSummingJunction|Узел суммирования|Summing Junction|
+flowChartOr|Или|Or|
+flowChartCollate|Сопоставление|Collate|
+flowChartSort|Сортировка|Sort|
+flowChartExtract|Извлечение|Extract|
+flowChartMerge|Объединение|Merge|
+flowChartOfflineStorage|Автономное хранение|Offline Storage|
+flowChartOnlineStorage|Сохранённые данные|Stored Data|
+flowChartDelay|Задержка|Delay|
+flowChartMagneticTape|Последовательный доступ|Sequential Access Storage|лента
+flowChartMagneticDisk|Диск|Magnetic Disk|база данных
+flowChartMagneticDrum|Прямой доступ|Direct Access Storage|барабан
+flowChartDisplay|Дисплей|Display|экран
+# Звёзды и ленты|Stars and Banners
+irregularSeal1|Вспышка 1|Explosion 1|взрыв
+irregularSeal2|Вспышка 2|Explosion 2|взрыв
+star4|Звезда, 4 луча|4-Point Star|
+star5|Звезда, 5 лучей|5-Point Star|
+star6|Звезда, 6 лучей|6-Point Star|
+star7|Звезда, 7 лучей|7-Point Star|
+star8|Звезда, 8 лучей|8-Point Star|
+star10|Звезда, 10 лучей|10-Point Star|
+star12|Звезда, 12 лучей|12-Point Star|
+star16|Звезда, 16 лучей|16-Point Star|печать
+star24|Звезда, 24 луча|24-Point Star|печать
+star32|Звезда, 32 луча|32-Point Star|печать
+ribbon2|Лента лицом вверх|Up Ribbon|баннер
+ribbon|Лента лицом вниз|Down Ribbon|баннер
+ellipseRibbon2|Изогнутая лента вверх|Curved Up Ribbon|баннер
+ellipseRibbon|Изогнутая лента вниз|Curved Down Ribbon|баннер
+verticalScroll|Вертикальный свиток|Vertical Scroll|
+horizontalScroll|Горизонтальный свиток|Horizontal Scroll|
+wave|Волна|Wave|флаг
+doubleWave|Двойная волна|Double Wave|флаг
+# Выноски|Callouts
+wedgeRectCallout|Прямоугольная выноска|Rectangular Callout|речь диалог
+wedgeRoundRectCallout|Скруглённая выноска|Rounded Callout|речь диалог
+wedgeEllipseCallout|Овальная выноска|Oval Callout|речь диалог
+cloudCallout|Мысль|Thought Bubble|думает облачко
+borderCallout1|Выноска с линией|Line Callout 1|
+borderCallout2|Выноска с изломом|Line Callout 2|
+borderCallout3|Выноска с двумя изломами|Line Callout 3|
+accentCallout1|С чертой, без рамки 1|Accent Callout 1|
+accentCallout2|С чертой, без рамки 2|Accent Callout 2|
+accentCallout3|С чертой, без рамки 3|Accent Callout 3|
+callout1|Без рамки 1|No Border Callout 1|
+callout2|Без рамки 2|No Border Callout 2|
+callout3|Без рамки 3|No Border Callout 3|
+accentBorderCallout1|С рамкой и чертой 1|Border and Accent Callout 1|
+accentBorderCallout2|С рамкой и чертой 2|Border and Accent Callout 2|
+accentBorderCallout3|С рамкой и чертой 3|Border and Accent Callout 3|
+# Кнопки|Action Buttons
+actionButtonBackPrevious|Кнопка «Назад»|Back Button|
+actionButtonForwardNext|Кнопка «Далее»|Forward Button|
+actionButtonBeginning|Кнопка «В начало»|Beginning Button|
+actionButtonEnd|Кнопка «В конец»|End Button|
+actionButtonHome|Кнопка «Домой»|Home Button|
+actionButtonInformation|Кнопка «Сведения»|Information Button|
+actionButtonReturn|Кнопка «Возврат»|Return Button|
+actionButtonMovie|Кнопка «Видео»|Movie Button|
+actionButtonDocument|Кнопка «Документ»|Document Button|
+actionButtonSound|Кнопка «Звук»|Sound Button|
+actionButtonHelp|Кнопка «Справка»|Help Button|
+actionButtonBlank|Пустая кнопка|Blank Button|

@@ -638,6 +638,7 @@ final class Store: ObservableObject, @unchecked Sendable {
         customCategories[i] = name
         if let st = catStyles.removeValue(forKey: old) { catStyles[name] = st; saveCatStyles() }
         for (k, v) in assignments where v == old { assignments[k] = name }
+        AppGridLayout.shared.rename(old, to: name)
         if selected == old { selected = name }
         save()
     }
@@ -646,6 +647,7 @@ final class Store: ObservableObject, @unchecked Sendable {
         customCategories.removeAll { $0 == name }
         if catStyles.removeValue(forKey: name) != nil { saveCatStyles() }
         assignments = assignments.filter { $0.value != name }
+        AppGridLayout.shared.reset(name)
         if selected == name { selected = allCategory }
         save()
     }
@@ -6842,6 +6844,7 @@ struct SettingsView: View {
     @State private var drawingIcon = DrawingInstall.isInstalled
     @State private var convertIcon = ConvertInstall.isInstalled
     @State private var filesIcon = FilesInstall.isInstalled
+    @State private var officeApart = OfficeInstall.isInstalled
     @ObservedObject private var updater = AppUpdater.shared
 
     private func toggleRow(_ title: String, _ on: Bool, disabled: Bool = false, _ set: @escaping (Bool) -> Void) -> some View {
@@ -7022,6 +7025,16 @@ struct SettingsView: View {
                                 }
                             }
                             Text(T("«Файл менеджер» работает как отдельное приложение со своим значком: долгое копирование не зависит от «Пуска». Копия в «Программах» появляется в «Утилитах», Launchpad и поиске, обновляется вместе с «Пуском» и открывается из меню «Инструменты». Выключили — копия уходит в Корзину, а приложение по-прежнему запускается из «Пуска»."))
+                                .font(.caption).foregroundColor(.secondary)
+                            Divider().opacity(0.5)
+                            toggleRow(T("Отделить офис"), officeApart) { on in
+                                officeApart = on
+                                OfficeInstall.setEnabled(on) { err in
+                                    officeApart = OfficeInstall.isInstalled
+                                    if let err = err { OfficeApp.alert(err) }
+                                }
+                            }
+                            Text(T("«Документ», «Таблица» и «Презентация» кладутся в «Программы» отдельными приложениями: они появляются в «Работе», Launchpad и поиске, а раздел «Офис» в «Инструментах» открывает уже их. Обновляются вместе с «Пуском». Выключили — копии уходят в Корзину, а программы по-прежнему запускаются из «Пуска». Документы и настройки не затрагиваются."))
                                 .font(.caption).foregroundColor(.secondary)
                         }
                         sep()
@@ -7513,6 +7526,10 @@ struct SettingsView: View {
                             toggleRow(T("Флаг раскладки на экране"), mc.layoutFlagOn) { mc.setLayoutFlag($0) }
                             Text(T("Маленький флаг поверх окон показывает текущую раскладку. Клик по флагу — следующая раскладка, перетаскивание — двигает флаг, правая кнопка — размер и возврат в угол экрана. Разрешений не требует."))
                                 .font(.caption).foregroundColor(.secondary)
+                            sep()
+                            toggleRow(T("Точка и запятая на клавише /?"), mc.dotKeyOn) { mc.setDotKey($0) }
+                            Text(T("Только в русской раскладке: клавиша «/ ?» печатает точку, а с ⇧ — запятую; косая черта набирается ⇧7, вопрос — ⇧6. Латинская раскладка не меняется. Нужен доступ «Управление устройством и доступ к данным»."))
+                                .font(.caption).foregroundColor(.secondary)
                         }
         }
     }
@@ -7758,6 +7775,9 @@ struct RootView: View {
             ToolEntry(title: T("Внешние диски"), symbol: "externaldrive", words: "флешка внешний диск форматировать стереть извлечь usb external drive format erase") { store.beginFormat() },
             ToolEntry(title: T("Загрузка и конвертация"), symbol: "arrow.down.circle", words: "скачать видео ютуб youtube mp3 аудио конвертер конвертировать формат изображения предустановки пресеты готовые настройки киндл kindle читалка fb2 epub книга обложка книги cover точный размер вписать растянуть заполнить ширина высота word docx pdf скан распознавание ocr iphone ipad apple tv youtube telegram whatsapp почта сайт gif download convert presets ffmpeg") { ConvertLauncher.open() },
             ToolEntry(title: T("Видео монтаж"), symbol: "film.stack", words: "монтаж видео редактор звёздные войны графические вставки подложка рваная бумага лента маркер плашка наклонный титр бегущая строка вдаль перспектива склеить склейка нарезка дорожки таймлайн переходы вспышка наложение растворение титры текст звук музыка громкость обрезать разрезать картинка в картинке стабилизация стоп-кадр плавная скорость замедление ускорение шумодав компрессор громкость LUFS solo mute вход выход отметки копировать свойства stabilization freeze frame speed ramp noise reduction compressor loudness дакинг приглушение музыки под голос диктор панорама баланс запись голоса озвучка микрофон ducking pan voice over record microphone предсборка просмотра прогресс сборки кеш скорость сборки аппаратное чтение preview pre-build progress build speed цветокоррекция цветокор колёса цвета тени средние света кривые lut cube таблица цвета осциллограф вектороскоп приборы вторичная коррекция выбор цвета небо кожа трава маска виньетка градиент secondary correction hsl key mask vignette gradient color grading colour wheels lift gamma gain curves waveform vectorscope scopes кеинг хромакей вырезание фона зелёный экран пипетка экспорт chroma key green screen keying свойства файла информация о файле кодек битрейт частота кадров разрешение исходник file properties media info codec bitrate frame rate окна монтажа одно два четыре окна отдельные окна панелей раздельные окна несколько мониторов второй монитор библиотека просмотр свойства монтажный стол separate windows panels multiple monitors second display dual screen detach panels video editor montage timeline tracks transitions titles cut trim merge") { MontageLauncher.open() },
+            ToolEntry(title: OfficeApp.document.title, symbol: OfficeApp.document.symbol, words: "офис документ ворд word docx doc текст письмо отчёт статья текстовый редактор процессор печать pdf рецензирование сравнить формулы диктовка office document writer") { OfficeApp.document.open() },
+            ToolEntry(title: OfficeApp.table.title, symbol: OfficeApp.table.symbol, words: "офис таблица эксель excel xlsx xls csv книга лист ячейки формулы фильтр сортировка сводная диаграмма график срез карта подбор параметра сравнить книги office table spreadsheet pivot chart") { OfficeApp.table.open() },
+            ToolEntry(title: OfficeApp.presentation.title, symbol: OfficeApp.presentation.symbol, words: "офис презентация слайды поверпоинт повер поинт powerpoint pptx показ доклад идеи дизайна анимация переходы office presentation slides slideshow") { OfficeApp.presentation.open() },
             ToolEntry(title: T("Диспетчер задач"), symbol: "chart.bar.xaxis", words: "процессы завершить программу нагрузка процессор память cpu ram task manager activity monitor") { TMWindowController.shared.show() },
             ToolEntry(title: T("Пипетка и линейка"), symbol: "eyedropper", words: "цвет пипетка линейка транспортир угол пиксели hex rgb color picker ruler protractor") { ScreenToolsController.shared.show() },
             ToolEntry(title: T("Сетевые инструменты"), symbol: "network", words: "ip адрес ping пинг трассировка порты dns hosts whois wifi вайфай wi-fi сканер сеть wake on lan соединения network tools traceroute") { NetToolsController.shared.show() },
@@ -8113,6 +8133,13 @@ struct RootView: View {
                         linksGrid
                     } else if showingRecent {
                         recentList
+                    } else if !searching {
+                    ArrangeableAppGrid(apps: visibleApps, category: store.currentSelection) { app in
+                        AppCell(app: app, icon: store.icon(for: app), onOpen: { launch(app) })
+                            .contextMenu { appMenu(app) }
+                    }
+                    .id(store.currentSelection)
+                    .padding(14)
                     } else {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 96, maximum: 120), spacing: 8)], spacing: 8) {
                         ForEach(visibleApps) { app in
@@ -8799,6 +8826,14 @@ struct RootView: View {
                     MontageLauncher.open()
                 }
             }
+            toolGroup("office", T("Офис"), "briefcase") {
+                ForEach(OfficeApp.allCases, id: \.self) { a in
+                    ToolRow(title: a.title, symbol: a.symbol) {
+                        showTools = false
+                        a.open()
+                    }
+                }
+            }
             toolGroup("system", T("Система"), "gearshape.2") {
                 ToolRow(title: T("Очистка мусора"), symbol: "sparkles") {
                     showTools = false
@@ -8928,6 +8963,9 @@ struct RootView: View {
         Button(T("Сменить иконку…")) { store.chooseIcon(for: app) }
         if store.hasCustomIcon(app) {
             Button(T("Вернуть исходную иконку")) { store.resetIcon(app) }
+        }
+        if !searching && AppGridLayout.shared.isArranged(store.currentSelection) {
+            Button(T("Расставить по алфавиту…")) { AppGridLayout.shared.askReset = store.currentSelection }
         }
         Button(T("Показать в Finder")) {
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: app.path)])
@@ -9105,6 +9143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DrawingInstall.syncIfNeeded()
         ConvertInstall.syncIfNeeded()
         FilesInstall.syncIfNeeded()
+        OfficeInstall.syncIfNeeded()
         NotificationCenter.default.addObserver(forName: .languageChanged, object: nil, queue: .main) { [weak self] _ in
             self?.setupMenu()
         }

@@ -1,0 +1,1 @@
+shapes.xml — описания стандартных фигур Office Open XML (ECMA-376), взяты из Apache POI, https://poi.apache.org, лицензия Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0

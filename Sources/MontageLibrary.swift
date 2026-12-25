@@ -1,11 +1,70 @@
 import SwiftUI
 import AppKit
 
+/// Где на экране файл библиотеки: вся строка или плитка и место, за которое он тянется на стол
+struct MLibFrame: Equatable { var full = CGRect.null; var grab = CGRect.null }
+
+struct MLibFrameKey: PreferenceKey {
+    static var defaultValue: [UUID: MLibFrame] = [:]
+    static func reduce(value: inout [UUID: MLibFrame], nextValue: () -> [UUID: MLibFrame]) {
+        value.merge(nextValue()) { a, b in MLibFrame(full: a.full.union(b.full), grab: a.grab.union(b.grab)) }
+    }
+}
+
+/// Прокрутка списка при выделении рамкой: пока кнопка мыши нажата и указатель за краем, список едет, а рамка тянется за ним
+final class MBandScroller {
+    weak var view: NSView?             // лежит под содержимым списка: его координаты — те же, что у рамки
+    private var timer: Timer?
+    private var drag: NSEvent?
+
+    /// tick получает положение указателя после прокрутки; nil — кнопку уже отпустили
+    func start(_ tick: @escaping (CGPoint?) -> Void) {
+        stop()
+        let t = Timer(timeInterval: 0.04, repeats: true) { [weak self] _ in
+            guard let self = self else { return }
+            if NSEvent.pressedMouseButtons & 1 == 0 { tick(nil); return }
+            if let e = NSApp.currentEvent, e.type == .leftMouseDragged { self.drag = e }
+            guard let v = self.view, let w = v.window, let e = self.drag, v.autoscroll(with: e) else { return }
+            tick(v.convert(w.mouseLocationOutsideOfEventStream, from: nil))
+        }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    func stop() { timer?.invalidate(); timer = nil; drag = nil }
+}
+
+struct MBandAnchor: NSViewRepresentable {
+    let scroller: MBandScroller
+    private final class Flipped: NSView { override var isFlipped: Bool { true } }
+    func makeNSView(context: Context) -> NSView { let v = Flipped(); scroller.view = v; return v }
+    func updateNSView(_ v: NSView, context: Context) { scroller.view = v }
+}
+
+extension View {
+    func mLibFrame(_ id: UUID, grabOnly: Bool = false, fullOnly: Bool = false) -> some View {
+        background(GeometryReader { g in
+            let r = g.frame(in: .named("mlib"))
+            Color.clear.preference(key: MLibFrameKey.self, value: [id: MLibFrame(full: grabOnly ? .null : r, grab: fullOnly ? .null : r)])
+        })
+    }
+}
+
 /// Действия с файлом библиотеки — одни и те же в списке и в значках: двойной щелчок кладёт на дорожку, щелчок выбирает
 /// (⇧ и ⌘ добавляют к выбору), перетаскивание на стол, меню правой кнопки
 struct MediaActions: ViewModifier {
     @ObservedObject var m: MontageModel
     let x: MMedia
+    var draggable = true        // в списке файл тянут за значок и название: остальная строка — под рамку выделения
+
+    /// Перетаскивание на стол за всю плитку
+    private struct Drag: ViewModifier {
+        let on: Bool
+        let id: UUID
+        func body(content: Content) -> some View {
+            if on { content.onDrag { NSItemProvider(object: id.uuidString as NSString) } } else { content }
+        }
+    }
 
     func body(content: Content) -> some View {
         content
@@ -16,10 +75,10 @@ struct MediaActions: ViewModifier {
                                 let f = NSEvent.modifierFlags
                                 m.mediaClick(x, additive: f.contains(.shift) || f.contains(.command))
                             }
-                            .onDrag { NSItemProvider(object: x.id.uuidString as NSString) }
+                            .modifier(Drag(on: draggable, id: x.id))
                             .contextMenu {
                               if m.mediaMulti.count > 1 && m.mediaMulti.contains(x.id) {
-                                Button(String(format: T("Убрать выбранные из библиотеки (%d)"), m.mediaMulti.count)) { m.removeMedia(m.mediaMulti) }
+                                Button(String(format: T("Убрать выбранные из библиотеки (%d)"), m.mediaMulti.count) + "\t⌫") { m.removeMedia(m.mediaMulti) }
                               } else {
                                 Button(T("Добавить на дорожку по месту указателя")) { m.addAtMarker(x) }
                                 Divider()
@@ -41,7 +100,7 @@ struct MediaActions: ViewModifier {
                                 Button(T("Свойства файла…")) { m.propsMedia = x.id }
                                 Button(T("Заметки и закладки…")) { m.notesMedia = x.id }
                                 Button(T("Найти файл…")) { m.relinkAsk(x.path) }
-                                Button(T("Убрать из библиотеки")) { m.removeMedia(x.id) }
+                                Button(T("Убрать из библиотеки") + "\t⌫") { m.removeMedia(x.id) }
                               }
                             }
     }

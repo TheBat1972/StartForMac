@@ -834,7 +834,7 @@ enum MEngineGeometry {
                     if let am = MFxStack.maskFor(it, c), let mi = MEngineFx.autoMaskRaw(im, c, local: local, mask: am) { fxm[it.id] = mi }
                 }
             }
-            if c.activeMask != nil { im = MEngineFx.autoMask(im, c, local: local) }        // маска по объекту — на «родном» кадре, до отражения и обрезки
+            if c.activeMask != nil { im = sameFrame(im) { MEngineFx.autoMask($0, c, local: local) } }        // маска по объекту — на «родном» кадре, до отражения и обрезки
             func both(_ f: (CIImage) -> CIImage) { im = f(im); fxm = fxm.mapValues(f) }
             if c.flipH == true { both { norm($0.transformed(by: CGAffineTransform(scaleX: -1, y: 1))) } }
             if c.flipV == true { both { norm($0.transformed(by: CGAffineTransform(scaleX: 1, y: -1))) } }
@@ -852,9 +852,9 @@ enum MEngineGeometry {
                 }
             }
             if !noColor { im = MEngineColor.apply(im, c, local: local, ratio: ratio) }
-            if !noColor, c.fxStack != nil { im = MFxStack.applyClipCI(im, c, local: local, ratio: ratio, am: fxm) }      // «Панель эффектов» — после цвета
+            if !noColor, c.fxStack != nil { im = sameFrame(im) { MFxStack.applyClipCI($0, c, local: local, ratio: ratio, am: fxm) } }      // «Панель эффектов» — после цвета
         }
-        if let kg = c.keying, kg.on { im = MEngineFx.key(im, kg, ratio: ratio) }      // вырезание фона — после цвета, до размера и места
+        if let kg = c.keying, kg.on { im = sameFrame(im) { MEngineFx.key($0, kg, ratio: ratio) } }      // вырезание фона — после цвета, до размера и места
         let w = max(1, im.extent.width), h = max(1, im.extent.height)
         let RW = sc.RW, RH = sc.RH
         var dw: CGFloat, dh: CGFloat, x: CGFloat, yTop: CGFloat
@@ -890,6 +890,13 @@ enum MEngineGeometry {
 }
 
 extension MEngineGeometry {
+    /// Вырезание делает часть кадра прозрачной, и Core Image может урезать кадр до того, что осталось. Обрезка, размер и
+    /// геометрия считаются по краям кадра — поэтому границы возвращаются прежними (прозрачное остаётся частью кадра)
+    static func sameFrame(_ im: CIImage, _ cut: (CIImage) -> CIImage) -> CIImage {
+        let frame = im.extent
+        return cut(im).composited(over: CIImage(color: .clear).cropped(to: frame)).cropped(to: frame)
+    }
+
     /// Клип с ключами: прямоугольник (доли кадра, от левого верхнего угла) и угол — по ключам в момент local, как у ffmpeg (perspective).
     /// При обрезке по ключам кладётся весь исходник в «полный» прямоугольник, а видна только его часть — «видимый» прямоугольник
     static func keyed(_ im0: CIImage, _ c: MClip, _ ks: [MKey], _ local: Double, _ sc: MEngineScene) -> CIImage {

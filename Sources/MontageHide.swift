@@ -118,7 +118,7 @@ extension MontageModel {
 
     // MARK: слежение
 
-    /// Рамка следит за предметом от указателя до конца слоя: кадры берутся из ролика, лежащего под слоем (он должен занимать весь кадр)
+    /// Рамка следит за предметом по всему слою (от указателя вперёд и назад): кадры берутся из ролика, лежащего под слоем (он должен занимать весь кадр)
     func trackHide(_ id: UUID) {
         guard let c = clip(id), c.hide != nil, let tools = ToolsManager.shared.tools else { return }
         let t0 = playhead
@@ -141,7 +141,7 @@ extension MontageModel {
         let toProj: ((x: Double, y: Double, w: Double, h: Double)) -> (x: Double, y: Double, w: Double, h: Double) = { r in
             (fx0 + (r.x - cr.l) / cw * fw, fy0 + (r.y - cr.t) / ch * fh, r.w / cw * fw, r.h / ch * fh)
         }
-        let span = min(c.end, v.end) - t0
+        let back = max(0, t0 - max(c.start, v.start)), ahead = min(c.end, v.end) - t0
         let srcStart = v.inPoint + (t0 - v.start) * v.speed
         let path = v.path, speed = v.speed, ffmpeg = tools.ffmpeg
         let step = 0.1
@@ -151,47 +151,16 @@ extension MontageModel {
         let task = startBg(T("Слежу за предметом…"), clip: id)
         task.progress = 0
         Task.detached { [model = self] in
-            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("montage-track-\(UUID().uuidString)")
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            defer { try? FileManager.default.removeItem(at: dir) }
-            let p = Process()
-            p.executableURL = ffmpeg
-            // кадры идут с шагом step секунд стола: в файле это step × speed
-            p.arguments = ["-v", "error", "-ss", String(format: "%.3f", srcStart), "-t", String(format: "%.3f", span * speed), "-i", path,
-                           "-vf", String(format: "fps=%.4f,scale=640:-2", 1 / (step * speed)), "-q:v", "3", dir.appendingPathComponent("%05d.jpg").path]
-            p.standardInput = FileHandle.nullDevice
-            try? p.run(); p.waitUntilExit()
-            let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasSuffix(".jpg") }.sorted()
-            var keys: [MKey] = []
-            if files.count >= 2 {
-                let handler = VNSequenceRequestHandler()
-                // рамка Vision: начало снизу слева
-                let s0 = toSrc(r0)
-                var obs = VNDetectedObjectObservation(boundingBox: CGRect(x: s0.x - s0.w / 2, y: 1 - s0.y - s0.h / 2, width: s0.w, height: s0.h))
-                keys.append(MKey(t: t0 - layerStart, x: r0.x, y: r0.y, w: r0.w, h: r0.h))
-                var found: [(Int, MFxTracker.R)] = []
-                for (i, f) in files.enumerated() where i > 0 {
-                    if task.cancelled { break }
-                    guard let src = CGImageSourceCreateWithURL(dir.appendingPathComponent(f) as CFURL, nil),
-                          let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { break }
-                    let req = VNTrackObjectRequest(detectedObjectObservation: obs)
-                    req.trackingLevel = .accurate
-                    do { try handler.perform([req], on: img) } catch { break }
-                    guard let res = req.results?.first as? VNDetectedObjectObservation, res.confidence > 0.25 else { break }
-                    obs = res
-                    let b = res.boundingBox
-                    found.append((i, (Double(b.midX), Double(1 - b.midY), Double(b.width), Double(b.height))))
-                    if i % 5 == 0 {
-                        let pr = Double(i) / Double(files.count)
-                        await MainActor.run { task.progress = pr; task.detail = String(format: T("кадр %d из %d"), i, files.count) }
-                    }
-                }
-                // рамка только движется (и растёт вместе с предметом): заданные пропорции не меняются
-                for (i, q) in MFxTracker.keepShape(found, start: (s0.x, s0.y, s0.w, s0.h)) {
-                    let o = toProj((q.x, q.y, q.w, q.h))
-                    keys.append(MKey(t: t0 - layerStart + Double(i) * step, x: o.x, y: o.y, w: o.w, h: o.h))
-                }
+            // рамка только движется (и растёт вместе с предметом): заданные пропорции не меняются
+            let s0 = toSrc(r0)
+            let found = await MFxTracker.around(ffmpeg: ffmpeg, path: path, srcMark: srcStart, back: back, ahead: ahead, speed: speed, step: step,
+                                                start: (s0.x, s0.y, s0.w, s0.h), task: task)
+            var keys: [MKey] = [MKey(t: t0 - layerStart, x: r0.x, y: r0.y, w: r0.w, h: r0.h)]
+            for (i, q) in found {
+                let o = toProj((q.x, q.y, q.w, q.h))
+                keys.append(MKey(t: t0 - layerStart + Double(i) * step, x: o.x, y: o.y, w: o.w, h: o.h))
             }
+            keys.sort { $0.t < $1.t }
             // лишние ключи (рамка и так идёт по прямой между соседями) убираем: проще проект, быстрее просмотр
             func thin(_ k: [MKey]) -> [MKey] {
                 guard k.count > 2 else { return k }
@@ -219,7 +188,7 @@ extension MontageModel {
                 }
                 guard result.count >= 2 else { model.message = T("Не удалось проследить за предметом: поставьте рамку точно на предмет и попробуйте ещё раз"); return }
                 model.edit(id) { c in
-                    let from = t0 - c.start
+                    let from = result[0].t      // ключи раньше прослеженного остаются
                     var ks = (c.keys ?? []).filter { $0.t < from - 0.001 }
                     ks.append(contentsOf: result)
                     c.keys = ks

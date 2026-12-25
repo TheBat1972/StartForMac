@@ -91,7 +91,9 @@ enum MFxKind {
     }
 
     static let blurGroup = ["blur", "mosaic", "sharpen", "motionblur"]
-    static let colorGroup = ["exposure", "brightness", "contrast", "saturation", "bw", "warmth", "hue", "isolate"]
+    static let colorGroup = ["exposure", "brightness", "contrast", "saturation", "bw", "warmth", "hue", "isolate", "opacity"]
+    /// Делают кадр прозрачным: под корректирующим слоем это был бы чёрный экран, поэтому ему недоступны
+    static let seeThrough = "opacity"
     static let styleGroup = ["glow", "vignette", "sepia", "negate", "grain", "shake"]
     /// Искажения кадра — те же, что в разделе «Деформация» свойств клипа
     static let warpGroup = ["ripple", "wave", "bulge", "fisheye", "twirl", "kaleido", "keyH", "keyV", "mirror", "polar"]
@@ -101,11 +103,11 @@ enum MFxKind {
     /// Движок просмотра сам не рисует (готовые стили, деформация, свет и вспышки): клип «запекается»; корректирующему слою недоступно
     static func isBaked(_ k: String) -> Bool { lookIndex(k) != nil || warpGroup.contains(k) || lightGroup.contains(k) }
     /// Сила — доля смеси с исходным кадром: эффект строится во всю силу
-    static let mixKinds: Set<String> = ["sepia", "negate", "polar"]
+    static let mixKinds: Set<String> = ["sepia", "negate", "polar", "opacity"]
     /// Сила меняется во времени внутри самого эффекта (не смесью с исходным кадром)
     static let selfAnimated: Set<String> = ["shake", "isolate", "mirror"]     // у «одного цвета» и «зеркала» ключей нет
     /// Новые эффекты, которые рисуются своими фильтрами (не цветом корректирующего слоя)
-    static let own: Set<String> = ["motionblur", "isolate", "glow", "vignette", "sepia", "negate", "grain", "shake"]
+    static let own: Set<String> = ["motionblur", "isolate", "glow", "vignette", "sepia", "negate", "grain", "shake", "opacity"]
 
     static func lookIndex(_ k: String) -> Int? {
         guard k.hasPrefix("look:"), let i = Int(k.dropFirst(5)), let l = MLook(rawValue: i), l != .none else { return nil }
@@ -127,6 +129,7 @@ enum MFxKind {
         case "hue": return T("Оттенок")
         case "motionblur": return T("Размытие движения")
         case "isolate": return T("Оставить один цвет")
+        case "opacity": return T("Прозрачность")
         case "glow": return T("Свечение")
         case "vignette": return T("Виньетка")
         case "sepia": return T("Сепия")
@@ -169,6 +172,7 @@ enum MFxKind {
         case "hue": return "dial.min"
         case "motionblur": return "wind"
         case "isolate": return "eyedropper"
+        case "opacity": return "square.dashed"
         case "glow": return "sun.haze"
         case "vignette": return "circle.dashed"
         case "sepia": return "photo"
@@ -213,7 +217,7 @@ enum MFxKind {
         case "isolate": return Info(range: 0...360, def: 0, fmt: { "\(Int($0.rounded()))°" })     // какой цвет оставить (оттенок)
         case "glow", "grain": return Info(range: 0...1, def: 0.5, fmt: pct)
         case "motionblur": return Info(range: 0...1, def: 0.4, fmt: pct)
-        case "vignette": return Info(range: 0...1, def: 0.5, fmt: pct)
+        case "vignette", "opacity": return Info(range: 0...1, def: 0.5, fmt: pct)
         case "shake": return Info(range: 0...1, def: 0.4, fmt: pct)
         case "bulge", "twirl", "keyH", "keyV": return Info(range: -1...1, def: 0.5, fmt: pct)
         case "mirror": return Info(range: 1...4, def: 1, fmt: { T(mirrorTitles[max(0, min(3, Int($0.rounded()) - 1))]) })
@@ -340,7 +344,7 @@ enum MFxStack {
     /// Включённые эффекты, которые действуют на этот клип (стили — только у видео и картинок)
     static func active(_ c: MClip) -> [MFxItem] {
         guard supports(c) else { return [] }
-        return (c.fxStack ?? []).filter { $0.on && (c.adj != true || !MFxKind.isBaked($0.kind)) }
+        return (c.fxStack ?? []).filter { $0.on && (c.adj != true || !(MFxKind.isBaked($0.kind) || $0.kind == MFxKind.seeThrough)) }
     }
 
     /// Маска этого эффекта: автоматическая (если выбрана) и выбранные фигуры ручной, по порядку; nil — эффект масками не ограничен
@@ -534,7 +538,15 @@ enum MFxStack {
                 if let f = postF { out.append("[\(mm)]geq=lum='lum(X,Y)*(\(f))'[\(t)p4]"); mm = "\(t)p4" }
                 mask = mm
             }
-            if needMask, let mm = mask {
+            if it.kind == MFxKind.seeThrough, needMask, let mm = mask {
+                // прозрачность по маске — прямо в альфа-канал (maskedmerge по маске берёт альфу целиком, а не по яркости)
+                out.append("[\(t)e1]nullsink")
+                out.append("[\(mm)]format=gray,negate[\(t)k0]")
+                out.append("[\(ref)]format=gbrap,split[\(t)k1][\(t)k2]")
+                out.append("[\(t)k2]alphaextract[\(t)k3]")
+                out.append("[\(t)k3][\(t)k0]blend=all_mode=multiply[\(t)k4]")
+                out.append("[\(t)k1][\(t)k4]alphamerge[\(nxt)]")
+            } else if needMask, let mm = mask {
                 out.append("[\(mm)]format=gbrap[\(t)m3]")
                 out.append("[\(t)e1]format=gbrap[\(t)e2]")
                 out.append("[\(ref)][\(t)e2][\(t)m3]maskedmerge[\(nxt)]")
@@ -590,6 +602,8 @@ enum MFxStack {
             return ["[\(inL)]colorchannelmixer=rr=\(m[0]):rg=\(m[1]):rb=\(m[2]):gr=\(m[3]):gg=\(m[4]):gb=\(m[5]):br=\(m[6]):bg=\(m[7]):bb=\(m[8])[\(outL)]"]
         case "negate":
             return ["[\(inL)]negate[\(outL)]"]
+        case "opacity":
+            return ["[\(inL)]format=gbrap,colorchannelmixer=aa=0[\(outL)]"]
         case "grain":
             return ["[\(inL)]noise=alls=\(Int((a * 50).rounded())):allf=t+u[\(outL)]"]
         case "shake":
@@ -635,6 +649,8 @@ enum MFxStack {
                                                                     "inputBVector": CIVector(x: m[6], y: m[7], z: m[8], w: 0)]).cropped(to: ext)
         case "negate":
             return src.applyingFilter("CIColorInvert").cropped(to: ext)
+        case "opacity":
+            return CIImage(color: .clear).cropped(to: ext)
         case "grain":
             // шум меняется от кадра к кадру: сдвиг случайной картинки по времени
             let off = CGFloat(Int(local * 25) % 97) * 37
@@ -1217,7 +1233,7 @@ extension MontageModel {
 
     // MARK: слежение
 
-    /// Область следит за предметом от указателя до конца клипа. У видео — по самому клипу; у корректирующего слоя — по видео под ним
+    /// Область следит за предметом по всему клипу (от указателя вперёд и назад). У видео — по самому клипу; у корректирующего слоя — по видео под ним
     func fxTrackRegion(_ id: UUID, _ item: UUID, _ region: UUID) {
         guard let c = clip(id), let it = c.fxStack?.first(where: { $0.id == item }),
               let reg = it.regions.first(where: { $0.id == region }), let tools = ToolsManager.shared.tools else { return }
@@ -1261,7 +1277,7 @@ extension MontageModel {
                 return ((x - cr.l) / cw, (y - cr.t) / ch, r.w / cw, r.h / ch)
             }
         }
-        let span = min(c.end, v.end) - t0
+        let back = max(0, t0 - max(c.start, v.start)), ahead = min(c.end, v.end) - t0
         let srcStart = v.inPoint + (t0 - v.start) * v.speed
         let path = v.path, speed = v.speed, ffmpeg = tools.ffmpeg
         let step = 0.1
@@ -1272,13 +1288,14 @@ extension MontageModel {
         let s0 = toSrc(r0)
         let conv = toOwn
         Task.detached { [model = self] in
-            let found = await MFxTracker.track(ffmpeg: ffmpeg, path: path, srcStart: srcStart, span: span, speed: speed, step: step,
-                                               start: s0, task: task)
+            let found = await MFxTracker.around(ffmpeg: ffmpeg, path: path, srcMark: srcStart, back: back, ahead: ahead, speed: speed, step: step,
+                                                start: s0, task: task)
             var keys: [MFxRKey] = [MFxRKey(t: t0 - clipStart, x: r0.x, y: r0.y, w: r0.w, h: r0.h)]
-            for (i, q) in MFxTracker.keepShape(found, start: s0) {
+            for (i, q) in found {
                 let o = conv(q)
                 keys.append(MFxRKey(t: t0 - clipStart + Double(i) * step, x: o.x, y: o.y, w: o.w, h: o.h))
             }
+            keys.sort { $0.t < $1.t }
             let result = MFxTracker.thin(keys)
             await MainActor.run {
                 model.finishBg(task)
@@ -1289,7 +1306,7 @@ extension MontageModel {
                 guard result.count >= 2 else { model.message = T("Не удалось проследить за предметом: поставьте рамку точно на предмет и попробуйте ещё раз"); return }
                 model.checkpoint()
                 model.fxRegionEdit(id, item, region) { r in
-                    let from = t0 - clipStart
+                    let from = result[0].t      // ключи раньше прослеженного (если назад предмет потерялся) остаются
                     var ks = r.keys.count <= 1 ? [] : r.keys.filter { $0.t < from - 0.001 }
                     ks.append(contentsOf: result)
                     r.keys = ks.sorted { $0.t < $1.t }
@@ -1305,7 +1322,7 @@ enum MFxTracker {
     typealias R = (x: Double, y: Double, w: Double, h: Double)
 
     static func track(ffmpeg: URL, path: String, srcStart: Double, span: Double, speed: Double, step: Double,
-                      start: R, task: MBgTask) async -> [(Int, R)] {
+                      start: R, task: MBgTask, backFrames: Int? = nil, part: (Double, Double) = (0, 1)) async -> [(Int, R)] {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("montage-fxtrack-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1315,7 +1332,8 @@ enum MFxTracker {
                        "-vf", String(format: "fps=%.4f,scale=640:-2", 1 / (step * speed)), "-q:v", "3", dir.appendingPathComponent("%05d.jpg").path]
         p.standardInput = FileHandle.nullDevice
         try? p.run(); p.waitUntilExit()
-        let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasSuffix(".jpg") }.sorted()
+        let all = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasSuffix(".jpg") }.sorted()
+        let files = backFrames.map { Array(all.prefix($0 + 1).reversed()) } ?? all     // назад: первым идёт кадр под указателем
         var out: [(Int, R)] = []
         guard files.count >= 2 else { return out }
         let handler = VNSequenceRequestHandler()
@@ -1332,11 +1350,30 @@ enum MFxTracker {
             let b = res.boundingBox
             out.append((i, (Double(b.midX), Double(1 - b.midY), Double(b.width), Double(b.height))))
             if i % 5 == 0 {
-                let pr = Double(i) / Double(files.count)
+                let pr = part.0 + (part.1 - part.0) * Double(i) / Double(files.count)
                 await MainActor.run { task.progress = pr; task.detail = String(format: T("кадр %d из %d"), i, files.count) }
             }
         }
         return out
+    }
+
+    /// Слежение по всему клипу: от кадра под указателем вперёд до конца и назад до начала.
+    /// back и ahead — секунды до и после указателя; номера кадров в ответе: назад — отрицательные, по порядку времени
+    static func around(ffmpeg: URL, path: String, srcMark: Double, back: Double, ahead: Double, speed: Double, step: Double,
+                       start: R, task: MBgTask) async -> [(Int, R)] {
+        let n = max(0, Int(back / step + 0.001))
+        let mid = back / max(0.001, back + ahead)
+        var before: [(Int, R)] = [], after: [(Int, R)] = []
+        if ahead >= step * 2 {
+            after = await track(ffmpeg: ffmpeg, path: path, srcStart: srcMark, span: ahead, speed: speed, step: step,
+                                start: start, task: task, part: (0, 1 - mid))
+        }
+        if n >= 1, !task.cancelled {
+            before = await track(ffmpeg: ffmpeg, path: path, srcStart: max(0, srcMark - Double(n) * step * speed), span: (Double(n) + 0.5) * step,
+                                 speed: speed, step: step, start: start, task: task, backFrames: n, part: (1 - mid, 1))
+        }
+        let b = keepShape(before, start: start).map { (-$0.0, $0.1) }.reversed()
+        return Array(b) + keepShape(after, start: start)
     }
 
     /// Слежение двигает фигуру, а её пропорции не трогает: ширина и высота меняются только вместе, по росту предмета
@@ -1478,7 +1515,7 @@ struct MFxPanelView: View {
     private func kindItems(_ c: MClip, _ pick: @escaping (String) -> Void) -> some View {
         ForEach(MFxKind.blurGroup, id: \.self) { k in Button(MFxKind.title(k)) { pick(k) } }
         Divider()
-        ForEach(MFxKind.colorGroup, id: \.self) { k in Button(MFxKind.title(k)) { pick(k) } }
+        ForEach(MFxKind.colorGroup.filter { c.adj != true || $0 != MFxKind.seeThrough }, id: \.self) { k in Button(MFxKind.title(k)) { pick(k) } }
         Divider()
         ForEach(MFxKind.styleGroup, id: \.self) { k in Button(MFxKind.title(k)) { pick(k) } }
         if c.adj != true {
@@ -1944,7 +1981,7 @@ struct MFxPanelView: View {
                 Button { st.region = r.id; m.fxTrackRegion(c.id, it.id, r.id) } label: { Image(systemName: "scope") }
                     .buttonStyle(.plain)
                     .disabled(c.kind == .image)
-                    .help(T("Следить за предметом: поставьте область на предмет — от указателя до конца клипа она пойдёт за ним сама"))
+                    .help(T("Следить за предметом: поставьте область на предмет — она пойдёт за ним сама по всему клипу, вперёд и назад от указателя"))
                 Menu {
                     Button { m.fxSetShape(c.id, it.id, r.id, ellipse: false, shape: nil) } label: { Label(T("Прямоугольник"), systemImage: "rectangle") }
                     Button { m.fxSetShape(c.id, it.id, r.id, ellipse: true, shape: nil) } label: { Label(T("Овал"), systemImage: "circle") }

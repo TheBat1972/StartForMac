@@ -153,9 +153,9 @@ final class MontageAppDelegate: NSObject, NSApplicationDelegate {
 
         let fileItem = NSMenuItem(); main.addItem(fileItem)
         let file = NSMenu(title: T("Файл")); fileItem.submenu = file
-        file.addItem(withTitle: T("Открыть проект…"), action: #selector(openProjectItem), keyEquivalent: "").target = self      // сочетания ⌘O, ⌘S, ⇧⌘S ловит окно (и показывает меню «Проект»)
-        file.addItem(withTitle: T("Сохранить"), action: #selector(saveProjectItem), keyEquivalent: "").target = self
-        let asNew = file.addItem(withTitle: T("Сохранить как…"), action: #selector(saveProjectAsItem), keyEquivalent: "")
+        file.addItem(withTitle: T("Открыть проект…"), action: #selector(openProjectItem), keyEquivalent: "o").target = self      // в окнах «Монтажа» ⌘O, ⌘S, ⇧⌘S перехватывает само окно
+        file.addItem(withTitle: T("Сохранить"), action: #selector(saveProjectItem), keyEquivalent: "s").target = self
+        let asNew = file.addItem(withTitle: T("Сохранить как…"), action: #selector(saveProjectAsItem), keyEquivalent: "S")
         asNew.target = self
         file.addItem(.separator())
         let exch = NSMenuItem(title: T("Экспорт для другой программы"), action: nil, keyEquivalent: "")

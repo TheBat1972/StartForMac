@@ -1,0 +1,4 @@
+"CFBundleName" = "Презентация";
+"CFBundleDisplayName" = "Презентация";
+"NSCameraUsageDescription" = "Камера нужна для камео на слайде и для записи показа.";
+"NSMicrophoneUsageDescription" = "Микрофон нужен для записи вашего рассказа к слайдам.";

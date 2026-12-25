@@ -203,6 +203,13 @@ final class LayoutSwitcher {
     private func translate(_ s: Stroke, _ l: Lay) -> String? { translate(s.code, shift: s.shift, caps: s.caps, l) }
 
     private func translate(_ code: CGKeyCode, shift: Bool, caps: Bool, _ l: Lay) -> String? {
+        // переставленные клавиши («Точка и запятая на клавише /?») — переключатель должен видеть то же, что и на экране
+        if let s = KeyRemap.replacement(code: code, shift: shift, russian: l.ru,
+                                        native: { [weak self] in self?.native($0, shift: false, caps: false, l) }) { return s }
+        return native(code, shift: shift, caps: caps, l)
+    }
+
+    private func native(_ code: CGKeyCode, shift: Bool, caps: Bool, _ l: Lay) -> String? {
         guard let ptr = CFDataGetBytePtr(l.data) else { return nil }
         let kbd = UnsafeRawPointer(ptr).assumingMemoryBound(to: UCKeyboardLayout.self)
         var dead: UInt32 = 0

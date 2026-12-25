@@ -1,5 +1,37 @@
 # Что нового / What's new
 
+### Версия 30.0
+
+**Добавлено**
+
+- «Раскладка»: выключатель «Точка и запятая на клавише /?» для русской раскладки; «/» набирается ⇧7, «?» — ⇧6.
+- Значки программ расставляются мышью по сетке, в каждой категории своё расположение запоминается.
+- «Офис» — новый раздел инструментов: три программы для файлов Word, Excel и PowerPoint.
+- «Документ»: .docx — стили, оглавление, сноски, таблицы и рисунки с обтеканием, исправления и примечания, сравнение документов, диктовка, PDF.
+- «Таблица»: .xlsx и старые .xls — формулы, фильтры, срезы, сводные таблицы и диаграммы, все виды диаграмм Excel, карты, сравнение книг.
+- «Презентация»: .pptx — «Идеи дизайна», переходы и анимация, видео, показ с экраном докладчика, запись показа, экспорт в PDF и MP4.
+- «Отделить офис» (Настройки → «Интерфейс»): программы офиса отдельными приложениями в «Программах», обновляются вместе с «Пуском».
+
+**Исправлено**
+
+- Помощник ИИ: обновлены названия моделей DeepSeek.
+
+### Version 30.0
+
+**Added**
+
+- Keyboard layout: a “Period and comma on the /? key” switch for the Russian layout; “/” is ⇧7 and “?” is ⇧6.
+- App icons can be arranged on the grid with the mouse; each category remembers its own layout.
+- Office, a new section in Tools: three apps for Word, Excel and PowerPoint files.
+- Document: .docx — styles, table of contents, footnotes, tables and pictures with text wrapping, tracked changes and comments, comparing documents, dictation, PDF.
+- Table: .xlsx and old .xls — formulas, filters, slicers, PivotTables and PivotCharts, all Excel chart types, maps, comparing workbooks.
+- Presentation: .pptx — Design Ideas, transitions and animation, video, slide show with presenter view, show recording, export to PDF and MP4.
+- Separate Office (Settings → Interface): the office apps as separate apps in Applications, updated together with Start.
+
+**Fixed**
+
+- AI assistant: updated DeepSeek model names.
+
 ### Версия 29.0
 
 **Добавлено**
@@ -16,6 +48,10 @@
 - «Маска по человеку и предмету»: своя фигура-вырез, нарисованная на кадре.
 - «Монтаж»: ручная маска — готовые и свои фигуры с ключами, кривыми движения и слежением за предметом.
 - «Монтаж»: режим «Геометрия» — углы видео и картинки тянутся по отдельности, с ключами.
+- «Монтаж»: справка открывается клавишей F1.
+- «Монтаж»: «Удалить, не сдвигая остальные» (⇧⌃⌫) — не сдвигает даже с прилипанием; в меню подписаны горячие клавиши.
+- «Монтаж»: файлы в библиотеке выделяются рамкой мышью.
+- «Монтаж»: эффект «Прозрачность» в панели эффектов.
 
 **Изменено**
 
@@ -23,6 +59,11 @@
 - Зерно, свечение и гало тоже перенесены в «Панель эффектов»; раздел называется «Шум и объектив».
 - Окно автоматической маски упрощено: кисти, ластик и список фигур; «Стереть», рамка и выбор щелчком убраны.
 - «Монтаж»: в списках ключей выделен ключ, на котором стоит указатель.
+- «Монтаж»: сообщения — короткой плашкой поверх всех окон, гаснут сами.
+- «Монтаж»: связанные клипы отмечаются зелёным вместо красного.
+- «Монтаж»: пока в окне просмотра правят маску или области эффекта, размер, обрезка и геометрия клипа отключены.
+- «Монтаж»: «Следить» строит ключи по всему клипу — от указателя вперёд и назад.
+- «Монтаж»: справка стала подробной — зачем нужна функция, как запустить и какие у неё значки (значки видны прямо в тексте); добавлен раздел «Все значки».
 
 **Исправлено**
 
@@ -30,6 +71,9 @@
 - Исправлено искажение формы рамки при слежении за предметом.
 - Исправлены рамки клипа и областей эффектов на повёрнутом клипе.
 - Исправлена бесконечная подготовка эффектов у повёрнутого клипа.
+- «Монтаж»: «Удалить и сдвинуть остальные» сдвигает и при выключенном прилипании.
+- «Монтаж»: снимок кадра в просмотре больше не отличается по яркости от видео.
+- «Монтаж»: Delete после щелчка в библиотеке больше не удаляет клип со стола.
 
 ### Version 29.0
 
@@ -47,6 +91,10 @@
 - Person and object mask: your own cut-out shape drawn on the frame.
 - Video Editor: a manual mask — ready and hand-drawn shapes with keys, motion curves and object tracking.
 - Video Editor: a Distort mode — drag each corner of a video or picture, with keyframes.
+- Video Editor: F1 opens the help.
+- Video Editor: “Delete without moving the others” (⇧⌃⌫), even with snapping on; menus show keyboard shortcuts.
+- Video Editor: library files can be selected by dragging a rectangle.
+- Video Editor: a “Transparency” effect in the effects panel.
 
 **Changed**
 
@@ -54,6 +102,11 @@
 - Grain, glow and halation moved to the Effects Panel too; the section is now “Noise and lens”.
 - The automatic mask window is simpler: brushes, eraser and a shape list; “Erase”, the area box and click picking are gone.
 - Video Editor: key lists highlight the key at the playhead.
+- Video Editor: messages are short notes above all windows that fade by themselves.
+- Video Editor: linked clips are marked in green instead of red.
+- Video Editor: while a mask or effect areas are edited in the viewer, clip resizing, cropping and distortion are turned off.
+- Video Editor: “Track” builds keys over the whole clip, forwards and backwards from the playhead.
+- Video Editor: the help is now detailed — what each feature is for, how to start it and which icons it uses (shown right in the text), with a new “All icons” section.
 
 **Fixed**
 
@@ -61,6 +114,9 @@
 - Fixed the tracked box changing its shape.
 - Fixed clip and effect region outlines on a rotated clip.
 - Fixed endless effect preparation on a rotated clip.
+- Video Editor: “Delete and move the others” now moves them with snapping off too.
+- Video Editor: a frame snapshot no longer differs in brightness from the video in the preview.
+- Video Editor: Delete after a click in the library no longer removes a clip from the timeline.
 
 ### Версия 28.0
 

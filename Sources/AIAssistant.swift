@@ -25,8 +25,14 @@ enum AICfg {
         set { d.set(newValue, forKey: "ai.baseURL") }
     }
     static var cloudModel: String {
-        get { oldLocal ? "deepseek-chat" : (d.string(forKey: "ai.model") ?? "deepseek-chat") }
+        get { oldLocal ? "deepseek-flash" : modern(d.string(forKey: "ai.model") ?? "deepseek-flash") }
         set { d.set(newValue, forKey: "ai.model") }
+    }
+    /// Прежние имена моделей DeepSeek отключены: сохранённое в настройках старое имя заменяется на deepseek-flash
+    private static func modern(_ m: String) -> String {
+        guard cloudURL.lowercased().contains("deepseek.com") else { return m }
+        let old = ["deepseek-chat", "deepseek-reasoner", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"]
+        return old.contains(m.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) ? "deepseek-flash" : m
     }
     /// Профиль локальной нейросети
     static var localModel: String {
@@ -52,7 +58,7 @@ enum AICfg {
     /// Модель для картинок: заданная вручную, иначе известная для сервиса (DeepSeek — deepseek-flash, OpenAI — gpt-4o-mini)
     static var effectiveVisionModel: String {
         let v = visionModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !v.isEmpty { return v }
+        if !v.isEmpty { return modern(v) }
         let h = URL(string: cloudURL)?.host?.lowercased() ?? ""
         if h.contains("deepseek") { return "deepseek-flash" }
         if h.contains("openai") { return "gpt-4o-mini" }
@@ -206,6 +212,8 @@ enum AIClient {
         // DeepSeek по умолчанию «думает» перед ответом, и рассуждение съедает предел max_tokens: приходил пустой ответ с концом «length»
         // («Не удалось разобрать ответ помощника»). Нашим задачам (разбор в JSON) рассуждение не нужно — режим мышления выключен
         if (url.host ?? "").hasSuffix("deepseek.com") { body["thinking"] = ["type": "disabled"] }
+        // то же для DeepSeek через OpenRouter: выключатель там называется иначе
+        if (url.host ?? "").hasSuffix("openrouter.ai"), (body["model"] as? String ?? "").hasPrefix("deepseek/") { body["reasoning"] = ["enabled": false] }
         if native {
             var um: [String: Any] = ["role": "user", "content": user]
             if !images.isEmpty { um["images"] = images.map { $0.base64EncodedString() } }
@@ -344,9 +352,9 @@ enum AIClient {
 
 enum AIAssistant {
     static var presets: [(name: String, url: String, model: String)] {
-        [("DeepSeek", "https://api.deepseek.com", "deepseek-chat"),
+        [("DeepSeek", "https://api.deepseek.com", "deepseek-flash"),
          ("OpenAI", "https://api.openai.com/v1", "gpt-4o-mini"),
-         ("OpenRouter", "https://openrouter.ai/api/v1", "deepseek/deepseek-chat"),
+         ("OpenRouter", "https://openrouter.ai/api/v1", "deepseek/deepseek-v4.1-flash"),
         ]
     }
 

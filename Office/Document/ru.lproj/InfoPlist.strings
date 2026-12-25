@@ -1,0 +1,4 @@
+"CFBundleName" = "Документ";
+"CFBundleDisplayName" = "Документ";
+NSMicrophoneUsageDescription = "Микрофон нужен для диктовки текста.";
+NSSpeechRecognitionUsageDescription = "Диктовка: ваша речь превращается в текст. Для точности звук отправляется в службу распознавания Apple.";

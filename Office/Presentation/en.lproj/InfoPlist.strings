@@ -1,0 +1,4 @@
+"CFBundleName" = "Presentation";
+"CFBundleDisplayName" = "Presentation";
+"NSCameraUsageDescription" = "The camera is used for the cameo on a slide and for recording a slide show.";
+"NSMicrophoneUsageDescription" = "The microphone is used to record your narration for the slides.";

@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Table</string>
+    <key>CFBundleDisplayName</key><string>Table</string>
+    <key>CFBundleIdentifier</key><string>ru.local.Table</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundleExecutable</key><string>Table</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>30.0</string>
+    <key>CFBundleVersion</key><string>30.0</string>
+    <key>CFBundleDevelopmentRegion</key><string>ru</string>
+    <key>CFBundleLocalizations</key><array><string>ru</string><string>en</string></array>
+    <key>NSHumanReadableCopyright</key><string>© 2026 Andy Khristoforov</string>
+    <key>LSMinimumSystemVersion</key><string>12.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key><string>Excel workbook</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>org.openxmlformats.spreadsheetml.sheet</string>
+            </array>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>NSDocumentClass</key><string>WDoc</string>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key><string>Excel workbook (macros, template)</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>org.openxmlformats.spreadsheetml.sheet.macroenabled</string>
+                <string>org.openxmlformats.spreadsheetml.template</string>
+                <string>org.openxmlformats.spreadsheetml.template.macroenabled</string>
+            </array>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>NSDocumentClass</key><string>WDoc</string>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key><string>Excel 97-2003 workbook</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>com.microsoft.excel.xls</string>
+            </array>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>NSDocumentClass</key><string>WDoc</string>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key><string>Text table</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.comma-separated-values-text</string>
+                <string>public.tab-separated-values-text</string>
+            </array>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>NSDocumentClass</key><string>WDoc</string>
+        </dict>
+    </array>
+</dict>
+</plist>

@@ -260,6 +260,11 @@ final class AppUpdater: ObservableObject {
             p.arguments = ["-c", "nohup /bin/sh \"$0\" \"$1\" \"$2\" \"$3\" \"$4\" >/dev/null 2>&1 &", sh.path,
                            String(ProcessInfo.processInfo.processIdentifier), app.path, dst.path, work.path]
             // «Монтаж», «Рисунок» и «Загрузка и конвертация» живут отдельно: их нужно закрыть, иначе замена не пройдёт
+            // «Офис», запущенный из «Пуска», закрывается только сам: в нём могут быть несохранённые документы
+            if let name = OfficeApp.closeForUpdate() {
+                try? fm.removeItem(at: work)
+                self.fail(Tf("«%@» ещё открыта. Сохраните документы, закройте её и нажмите «Обновить» ещё раз.", name)); return
+            }
             AppUpdater.closeCompanions()
             guard (try? p.run()) != nil else { self.fail(T("Не удалось установить обновление.")); return }
             p.waitUntilExit()

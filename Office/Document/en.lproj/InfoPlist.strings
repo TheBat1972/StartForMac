@@ -1,0 +1,4 @@
+"CFBundleName" = "Document";
+"CFBundleDisplayName" = "Document";
+NSMicrophoneUsageDescription = "The microphone is used for dictation.";
+NSSpeechRecognitionUsageDescription = "Dictation turns your speech into text. For accuracy, audio is sent to the Apple speech recognition service.";

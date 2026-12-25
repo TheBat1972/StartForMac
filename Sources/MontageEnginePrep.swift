@@ -262,13 +262,14 @@ enum MEnginePrep {
         j.kind = "bake"
         j.plan = {
             guard let t = ToolsManager.shared.tools else { return nil }
-            if let mk = mask {
+            let seeThrough = MFxStack.active(sc).contains { $0.kind == MFxKind.seeThrough }
+            if mask != nil || seeThrough {
                 // с маской — как составной клип: фон убран → кусок с прозрачностью (ProRes 4444), иначе обычный
                 let s = MontageExportSettings()
                 s.useRange = false
                 s.size = .original
                 s.sound = .both
-                s.compoundOut = mk.mode == 0 ? 2 : 1
+                s.compoundOut = mask?.mode == 0 || seeThrough ? 2 : 1
                 return try? MontageRender.plan(sub, tools: t, from: 0, to: len, mode: .export(s), tempDir: MontageModel.projectDir)
             }
             guard var pl = try? MontageRender.plan(sub, tools: t, from: 0, to: len, mode: .preview(width: W), tempDir: MontageModel.projectDir) else { return nil }

@@ -302,22 +302,23 @@ extension MontageModel {
         handAdd(cid, kind: MShapes.custom, pts: pts, rect: CGRect(x: x0, y: y0, width: w, height: h))
     }
 
-    /// Фигура следит за предметом от указателя до конца клипа: получаются ключи, их можно править
+    /// Фигура следит за предметом по всему клипу (от указателя вперёд и назад): получаются ключи, их можно править
     func handTrack(_ id: UUID, _ shape: UUID) {
         guard let c = clip(id), let s = c.amask?.hand?.first(where: { $0.id == shape }), let tools = ToolsManager.shared.tools else { return }
         let t0 = playhead
         guard t0 >= c.start, t0 < c.end - 0.2 else { message = T("Поставьте указатель внутри клипа"); return }
         guard !bgBusy(clip: id) else { message = T("Для этого клипа уже идёт работа — ход слева внизу"); return }
-        let srcStart = handTime(c), span = (c.end - t0) * c.speed, step = 0.1
+        let srcStart = handTime(c), back = (t0 - c.start) * c.speed, ahead = (c.end - t0) * c.speed, step = 0.1
         let k0 = MHand.value(s, srcStart)
         let task = startBg(T("Слежу за предметом…"), clip: id)
         task.progress = 0
         let path = c.path, ffmpeg = tools.ffmpeg
         Task.detached { [model = self] in
-            let found = await MFxTracker.track(ffmpeg: ffmpeg, path: path, srcStart: srcStart, span: span, speed: 1, step: step,
-                                               start: (k0.x, k0.y, k0.w, k0.h), task: task)
+            let found = await MFxTracker.around(ffmpeg: ffmpeg, path: path, srcMark: srcStart, back: back, ahead: ahead, speed: 1, step: step,
+                                                start: (k0.x, k0.y, k0.w, k0.h), task: task)
             var keys = [MFxRKey(t: srcStart, x: k0.x, y: k0.y, w: k0.w, h: k0.h)]
-            for (i, q) in MFxTracker.keepShape(found, start: (k0.x, k0.y, k0.w, k0.h)) { keys.append(MFxRKey(t: srcStart + Double(i) * step, x: q.x, y: q.y, w: q.w, h: q.h)) }
+            for (i, q) in found { keys.append(MFxRKey(t: srcStart + Double(i) * step, x: q.x, y: q.y, w: q.w, h: q.h)) }
+            keys.sort { $0.t < $1.t }
             let result = MFxTracker.thin(keys)
             await MainActor.run {
                 model.finishBg(task)
@@ -325,7 +326,7 @@ extension MontageModel {
                 guard result.count >= 2 else { model.message = T("Не удалось проследить за предметом: поставьте рамку точно на предмет и попробуйте ещё раз"); return }
                 model.checkpoint()
                 model.handShapeEdit(id, shape) { s in
-                    var ks = s.keys.count <= 1 ? [] : s.keys.filter { $0.t < srcStart - 0.001 }
+                    var ks = s.keys.count <= 1 ? [] : s.keys.filter { $0.t < result[0].t - 0.001 }
                     ks.append(contentsOf: result.map { MHandKey(t: $0.t, x: $0.x, y: $0.y, w: $0.w, h: $0.h, ang: k0.ang, ease: 0) })
                     s.keys = ks.sorted { $0.t < $1.t }
                 }
@@ -335,6 +336,34 @@ extension MontageModel {
 }
 
 /// Фигуры ручной маски поверх кадра: двигать, растягивать за угол, поворачивать, рисовать свою
+/// Пока в окне просмотра правят маску или области эффекта, рамка клипа (размер, обрезка, геометрия) выключена:
+/// иначе её ручки постоянно цепляют вместо ручек маски
+struct MHandleGate: ViewModifier {
+    @ObservedObject var m: MontageModel
+    let hides: Bool      // ручки в кадре прячутся, кнопки под кадром — гаснут
+    @ObservedObject var fx = MFxPanelState.shared
+    @ObservedObject var hand = MHandState.shared
+    @ObservedObject var shown = MViewTime.shared
+    @AppStorage("montageInspectorOpen") private var openSections = ""
+
+    private var busy: Bool {
+        guard m.sourcePath == nil, let c = m.selected else { return false }
+        if fx.open, let itID = fx.item, let it = c.fxStack?.first(where: { $0.id == itID }),
+           !it.regions.isEmpty || fx.drawing == itID, c.adj == true || m.shownLocal(c) != nil { return true }
+        guard c.kind == .video, m.shownLocal(c) != nil else { return false }
+        if hand.drawing == c.id { return true }
+        return hand.edit && c.amask?.hand?.isEmpty == false && openSections.split(separator: ",").contains("handmask")
+    }
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if hides {
+            if !busy { content }
+        } else {
+            content.disabled(busy)
+        }
+    }
+}
+
 struct MHandMaskLayer: View {
     @ObservedObject var m: MontageModel
     @ObservedObject var st = MHandState.shared

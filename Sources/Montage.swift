@@ -2495,7 +2495,7 @@ final class MontageModel: ObservableObject {
             p.clips[i].normGain = MontageThumbs.shared.normGainDB(c.path, c.inPoint, c.outPoint) ?? 0
             if p.clips[i].normGain == 0 { MontageThumbs.shared.ensure(c) }
         }
-        guard p.clips.contains(where: { ($0.kind == .video || $0.kind == .image) && (abs($0.angle ?? 0) > 0.05 || $0.quad != nil) && ($0.keys ?? []).isEmpty }) else { return p }
+        guard p.clips.contains(where: { ($0.kind == .video || $0.kind == .image) && (abs($0.angle ?? 0) > 0.05 || $0.quad != nil) && ($0.keys ?? []).isEmpty }) else { return Self.cropBeforeQuad(p) }
         var q = p
         for i in q.clips.indices {
             let c = q.clips[i]
@@ -2510,7 +2510,23 @@ final class MontageModel: ObservableObject {
             u.15 ^= 3; k1.id = UUID(uuid: u)
             q.clips[i].keys = [k0, k1]
         }
-        return q
+        return Self.cropBeforeQuad(q)
+    }
+
+    /// «Геометрия» относится к видимому (обрезанному) кадру — по нему стоят углы и контуры масок. Ключ с обрезкой означает
+    /// для вывода «искажать весь исходник и обрезать потом», поэтому неизменная обрезка переносится из ключей в сам клип
+    private static func cropBeforeQuad(_ p0: MProject) -> MProject {
+        var p = p0
+        for i in p.clips.indices {
+            let c = p.clips[i]
+            guard c.hasQuad, c.animCrop, var ks = c.keys else { continue }
+            let crops = ks.map { $0.crop ?? c.crop ?? MCrop() }
+            guard let first = crops.first, crops.allSatisfy({ $0 == first }) else { continue }
+            for j in ks.indices { ks[j].crop = nil }
+            p.clips[i].keys = ks
+            p.clips[i].crop = first.isActive ? first : nil
+        }
+        return p
     }
 
     /// Доворот клипа на маркере: у клипа с ключами — значение ключа под маркером (ключ создаётся, если его нет), иначе — обычный угол
@@ -2555,6 +2571,7 @@ final class MontageModel: ObservableObject {
     @Published var selection: UUID? {
         didSet {
             menuRev &+= 1
+            libraryFocus = false
             UserDefaults.standard.set(selection?.uuidString, forKey: "mt.sel")
             if selection != nil { activeTrack = nil; extraTracks = [] }
             if let s = selection { sourcePath = nil; mediaSel = nil; mediaMulti.removeAll(); extra.remove(s) } else { extra.removeAll() }
@@ -2566,6 +2583,8 @@ final class MontageModel: ObservableObject {
     @Published var sourceIsImage = false
     @Published var mediaSel: UUID?
     @Published var mediaMulti: Set<UUID> = []   // несколько файлов библиотеки, выбранных с ⇧ или ⌘ (для удаления разом)
+    /// Последним выбирали в библиотеке: Delete убирает файл из неё и не трогает монтаж
+    var libraryFocus = false
     @Published var libraryQuery = ""   // строка поиска по библиотеке
     @Published var scrollTick = 0      // каждый раз, когда библиотеку надо прокрутить к выбранному файлу
     /// Режим рамки в окне просмотра: false — размер и место, true — обрезка
@@ -2730,7 +2749,17 @@ final class MontageModel: ObservableObject {
     @Published var exportedURL: URL?
     var projectEpoch = 0                       // растёт, когда открыт другой проект: вывод в фоне не кладёт готовый файл в чужую библиотеку
     var exportSheetOpen = false                // окно «Вывод в файл» открыто: итог неудачи видно в нём, иначе — табличкой
-    @Published var message: String?
+    @Published var message: String? {          // короткое сообщение: показывается плашкой поверх всех окон (MToast)
+        didSet {
+            guard message != nil else { return }
+            // на следующем шаге: кто забирает текст себе (помощник по фото), успевает это сделать
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, let t = self.message else { return }
+                self.message = nil
+                MToast.shared.show(t)
+            }
+        }
+    }
     @Published var busyProgress: Double?       // доля готового у долгой операции (nil — неизвестно, полоса бегает)
     @Published var busyText: String? {        // идёт долгая операция: окно закрыто табличкой, пока она не кончится
         didSet { if busyText == nil { busyCancellable = false } }
@@ -4439,10 +4468,28 @@ final class MontageModel: ObservableObject {
 
     /// Щелчок по файлу в библиотеке: с ⇧ или ⌘ файл добавляется в выбор или убирается из него, без них — выбран только он
     func mediaClick(_ x: MMedia, additive: Bool) {
+        selection = nil                 // выбор на столе снимается: Delete после щелчка в библиотеке — про библиотеку
+        libraryFocus = true
         guard additive else { mediaMulti.removeAll(); showSource(x); return }
         if mediaMulti.isEmpty, let cur = mediaSel { mediaMulti.insert(cur) }
         if mediaMulti.contains(x.id) { mediaMulti.remove(x.id) } else { mediaMulti.insert(x.id) }
         if let any = mediaMulti.first, mediaMulti.count == 1 { mediaMulti.removeAll(); if let y = project.media.first(where: { $0.id == any }) { showSource(y) } }
+    }
+
+    /// Выделение рамкой в библиотеке: пока тянут — список выбранных
+    func mediaBand(_ ids: Set<UUID>) {
+        guard ids != mediaMulti || mediaSel != nil || selection != nil || !libraryFocus else { return }
+        selection = nil
+        closeSource()
+        libraryFocus = true
+        mediaMulti = ids
+    }
+
+    /// Рамку отпустили: один файл — выбран как обычным щелчком
+    func mediaBandEnd() {
+        guard mediaMulti.count == 1, let y = project.media.first(where: { mediaMulti.contains($0.id) }) else { return }
+        mediaMulti.removeAll()
+        showSource(y)
     }
 
     /// Убрать из библиотеки сразу несколько файлов; те, что лежат на дорожках, остаются
@@ -5210,8 +5257,8 @@ final class MontageModel: ObservableObject {
         selection = nil
     }
 
-    /// Удалить с прилипанием: прилипшее к удалённому справа (вплотную или переходом) едет влево — каждая цепочка до своей преграды,
-    /// со связанными; то, что стояло с промежутком, не трогается
+    /// Удалить и сдвинуть: всё, что правее на тех же дорожках (и связанное с ним), едет влево на длину удалённого.
+    /// Работает и без прилипания — пункт меню и ⇧Delete сдвигают всегда
     func deleteAndClose() {
         guard selection != nil else { return }
         if selLocked() { return }
@@ -5223,11 +5270,10 @@ final class MontageModel: ObservableObject {
         _ = pre
         var p = project
         p.clips.removeAll { ids.contains($0.id) }
-        // с прилипанием справа всё едет на длину удалённого куска на каждой дорожке (промежутки остаются), до преграды;
-        // переходы подъехавших клипов втягиваются. Без прилипания — просто удаление
-        let firsts = snap ? rippleClose(&p, gone: gone, base: project, exclude: ids) : []
+        // промежутки справа остаются; переходы подъехавших клипов втягиваются
+        let firsts = rippleClose(&p, gone: gone, base: project, exclude: ids)
         project = p
-        if snap, !firsts.isEmpty { snapJunctions(firsts) }
+        if !firsts.isEmpty { snapJunctions(firsts) }
         selection = nil
     }
 
@@ -5465,12 +5511,14 @@ final class MontageModel: ObservableObject {
 
     // MARK: отметки «вход» и «выход»
     func setMarkIn() {
+        libraryFocus = false
         let had = hasZone
         project.markIn = playhead
         if let o = project.markOut, o <= playhead + 0.05 { project.markOut = nil }
         if !had && hasZone { loopMarks = true }       // зона появилась — повтор отрезка включается сам (выключить можно кнопкой)
     }
     func setMarkOut() {
+        libraryFocus = false
         let had = hasZone
         project.markOut = playhead
         if let i = project.markIn, i >= playhead - 0.05 { project.markIn = nil }

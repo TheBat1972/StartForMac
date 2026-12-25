@@ -1455,7 +1455,7 @@ struct MontageInspector: View {
             }
             HStack {
                 Button { m.trackHide(c.id) } label: { Label(T("Следить"), systemImage: "scope") }
-                    .help(T("Рамка пойдёт за предметом от указателя до конца слоя. Работает, если ролик под слоем занимает весь кадр."))
+                    .help(T("Рамка пойдёт за предметом по всему слою, вперёд и назад от указателя. Работает, если ролик под слоем занимает весь кадр."))
                 Button(T("Убрать ключи")) { m.clearHideKeys(c.id) }.disabled((c.keys?.count ?? 0) < 2)
             }.fixedSize()
         }
@@ -1632,7 +1632,7 @@ struct MHandMaskPanel: View {
                 if s.keys.count > 1 { Image(systemName: "diamond.fill").font(.system(size: 8)).foregroundColor(.orange) }
                 Spacer()
                 Button { st.selected = s.id; m.handTrack(id, s.id) } label: { Image(systemName: "scope") }
-                    .buttonStyle(.plain).help(T("Следить за предметом от указателя до конца клипа"))
+                    .buttonStyle(.plain).help(T("Следить за предметом по всему клипу, взяв за образец кадр под указателем"))
                 Button { m.handRemove(id, s.id) } label: { Image(systemName: "trash") }
                     .buttonStyle(.plain).foregroundColor(.secondary).help(T("Удалить"))
             }
