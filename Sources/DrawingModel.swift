@@ -701,6 +701,36 @@ final class DModel: ObservableObject {
         changed(); layoutChanged()
     }
 
+    // MARK: коррекция
+
+    /// Окно «Коррекция»: свет, цвет, фильтры, объём. Правится выделенная часть, а без выделения — весь рисунок вместе с надписями
+    func adjust(over win: NSWindow) {
+        settleText()
+        guard mode == .none, let img = selectionImage() else { NSSound.beep(); return }
+        DAdjustWindow.open(img, part: sel != nil, over: win) { [weak self] r in
+            guard let self = self, let r = r else { return }
+            if self.sel != nil {
+                self.liftIfNeeded()
+                guard var s = self.sel else { return }
+                // середина остаётся на месте, даже если повёрнутая часть стала другого размера
+                let w = CGFloat(r.image.width), h = CGFloat(r.image.height)
+                s.rect = CGRect(x: (s.rect.midX + r.dx - w / 2).rounded(), y: (s.rect.midY + r.dy - h / 2).rounded(), width: w, height: h)
+                s.image = r.image
+                self.sel = s
+                if !self.dirty { self.dirty = true }
+                self.onChange?()
+            } else {
+                self.pushUndo()
+                // прозрачные места закрывает второй цвет, как и при увеличении холста
+                let n = DModel.makeCtx(r.image.width, r.image.height, fill: self.opaque(self.color2))
+                dDrawImage(n, r.image, CGRect(x: 0, y: 0, width: n.width, height: n.height))
+                self.ctx = n
+                self.texts = []
+                self.changed(); self.layoutChanged()
+            }
+        }
+    }
+
     // MARK: размер и преобразования
 
     private func growCanvas(_ w: Int, _ h: Int) {

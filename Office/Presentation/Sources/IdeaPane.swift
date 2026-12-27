@@ -14,6 +14,7 @@ final class IdeaModel: ObservableObject {
     @Published var wish = Habit.text("ideas.wish") ?? "" { didSet { Habit.set("ideas.wish", wish.isEmpty ? nil : wish) } }
     @Published private(set) var canThink = false            // есть из чего выбирать
     @Published private(set) var advised = false
+    @Published private(set) var empty = false
     @Published var accent = min(6, max(1, Int(Habit.number("ideas.accent", 1)))) { didSet { Habit.set("ideas.accent", Double(accent)) } }
     @Published var style = Habit.text("ideas.look") ?? "" { didSet { Habit.set("ideas.look", style.isEmpty ? nil : style) } }
     var part0: Bool { !part.isEmpty }
@@ -48,6 +49,7 @@ final class IdeaModel: ObservableObject {
         let st = Stuff.read(d, p)
         let usual = Idea.list(st), own = IdeaModel.habit[ObjectIdentifier(e.deck)]
         canThink = st.others == 0 && !(st.title.isEmpty && st.items.isEmpty && st.pics.isEmpty && st.parts.isEmpty)
+        empty = st.empty
         list = []; advised = false
         if let m = IdeaModel.minds[p], m.before === base { list = clever(m.advice, st); advised = true }
         list += plan(usual, own)
@@ -104,12 +106,12 @@ final class IdeaModel: ObservableObject {
     }
     private func build(_ d: Deck, _ x: Plan) -> Bool {
         guard let b = Board(d, part, x.idea.st, accent: x.accent, look: x.look) else { return false }
-        b.clear()
+        if !x.idea.keep { b.clear() }
         b.ground()
         Idea.adorn(b)
         guard x.idea.make(b) else { return false }
         Idea.crown(b)
-        b.sweep()
+        if !x.idea.keep { b.sweep() }
         return true
     }
     /// По одному за раз: пока считается, программа отзывается
@@ -206,7 +208,8 @@ struct IdeaPane: View {
     }
     private var smart: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if !m.canThink, !m.busy, m.part0 { Text(T("Этот слайд — схема, таблица или группа фигур. Их части связаны местами, поэтому переставлять их программа не будет.")).font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true) }
+            if m.empty { Text(T("Слайд пока пустой, поэтому меняется только фон. Напишите заголовок или список, вставьте фотографию — и появятся десятки раскладок.")).font(.system(size: 10.5)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true) }
+            else if !m.canThink, !m.busy, m.part0 { Text(T("Этот слайд — схема, таблица или группа фигур. Их части связаны местами, поэтому переставлять их программа не будет.")).font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true) }
             TextField(T("Пожелание: строже, в синих тонах…"), text: $m.wish, onCommit: { if m.canThink { m.think(e) } }).textFieldStyle(.roundedBorder).font(.system(size: 11.5))
             Button { m.think(e) } label: {
                 HStack(spacing: 6) {

@@ -420,7 +420,7 @@ extension Idea {
     static func thoughts(_ add: Add, _ st: Stuff) {
         add("speech", "Крупная цитата", IdeaLook.all) { b in
             let a = b.st.area, u = b.u, pad = 26 * u
-            guard let z = b.size(b.pairs, a.w * 0.84 - 2 * pad, a.h * 0.86 - 2 * pad - 30 * u, most: 32, least: 16) else { return false }
+            guard !b.crossed, let z = b.size(b.pairs, a.w * 0.84 - 2 * pad, a.h * 0.86 - 2 * pad - 30 * u, most: 32, least: 16) else { return false }
             b.drop(b.st.bodies)
             let q = Frame(x: a.x + a.w * 0.08, y: a.y + a.h * 0.10, w: a.w * 0.84, h: a.h * 0.86)
             b.card(0, q)
@@ -434,7 +434,8 @@ extension Idea {
     static func grounds(_ add: Add, _ st: Stuff) {
         guard !st.banner, st.plain else { return }
         if st.others == 0, !st.complex, st.pics.isEmpty || st.hasText { add("plain", "Новый фон", IdeaLook.pure) { _ in true } }
-        guard !st.complex else { return }          // там разобранный слайд собирают целиком
+        // Разобранный слайд собирают целиком, поэтому здесь меняется только светлый фон
+        if st.complex, !st.dark { add("plain", "Новый фон", st.simple.isEmpty ? [IdeaLook.named("air") ?? .soft] : IdeaLook.pure) { _ in true } }
         add("foam", "Волна внизу", IdeaLook.flat) { b in waves(b, 0.13); return true }
         add("sand", "Точки в углу", IdeaLook.flat) { b in
             let k = b.H * 0.20

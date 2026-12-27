@@ -157,10 +157,13 @@ extension Board {
         guard night != st.dark else { return }
         for n in t.kids where n.local == "sp" {
             let ph = Ctx.ph(n)?["type"] ?? ""
-            guard ["dt", "ftr", "sldNum"].contains(ph) || Editor.animID(n) == st.title || st.bodies.contains(Editor.animID(n)) || st.labels.contains(Editor.animID(n)) else { continue }
+            guard ["dt", "ftr", "sldNum"].contains(ph) || Editor.animID(n) == st.title || st.bodies.contains(Editor.animID(n)) || st.labels.contains(Editor.animID(n)) || st.simple.first?.bodies.contains(Editor.animID(n)) == true else { continue }
             repaint(n, ink)
         }
     }
+
+    /// Заголовок стоит ниже места под содержимое (обложка): крупный текст лёг бы прямо на него
+    var crossed: Bool { !st.title.isEmpty && (st.titleFrame.map { $0.y + $0.h * 0.5 > st.area.y } ?? false) }
 
     func repaint(_ n: XNode, _ color: String) {
         for p in n.first("txBody")?.all("p") ?? [] { for r in p.elements where ["r", "fld", "br"].contains(r.local) { Board.dress(r.first("rPr") ?? Board.look(r), nil, color, nil) } }

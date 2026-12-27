@@ -840,6 +840,21 @@ struct DPanel: View {
         }
     }
 
+    /// То же окно коррекции, что у рисунков в «Офисе»
+    private var adjustGroup: some View {
+        group(T("Коррекция")) {
+            Button { if let w = DrawingWindowController.shared.host { m.adjust(over: w) } } label: {
+                VStack(spacing: 2) {
+                    Image(systemName: "slider.horizontal.3").font(.system(size: 20)).foregroundColor(DTint.orange).frame(height: 24)
+                    Text(T("Коррекция")).font(.system(size: 10)).lineLimit(1).fixedSize()
+                }
+                .frame(minWidth: 58).padding(.vertical, 4).padding(.horizontal, 3)
+            }
+            .buttonStyle(DRibbonStyle())
+            .help(T("Коррекция: свет, цвет, фильтры, объём и поворот. Правится весь рисунок или выделенная часть"))
+        }
+    }
+
     private var ribbon: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 0) {
@@ -850,7 +865,8 @@ struct DPanel: View {
                 brushGroup; sep
                 shapesGroup; sep
                 sizeGroup; sep
-                colorsGroup
+                colorsGroup; sep
+                adjustGroup
             }
             .padding(.horizontal, 6).padding(.vertical, 6)
         }
@@ -939,6 +955,7 @@ struct DStatusBar: View {
 final class DrawingWindowController: NSObject, NSWindowDelegate {
     static let shared = DrawingWindowController()
     private var window: NSWindow?
+    var host: NSWindow? { window }
 
     func show(files: [URL] = []) {
         if window == nil {

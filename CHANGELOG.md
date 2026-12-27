@@ -1,5 +1,31 @@
 # Что нового / What's new
 
+### Версия 30.2
+
+### Version 30.2
+
+### Версия 30.1
+
+**Добавлено**
+
+- «Рисунок»: кнопка «Коррекция» — свет, цвет, фильтры, эффекты, перекраска, объём и поворот, как у рисунков в офисе; для всего рисунка или выделенной части.
+- Pacman: пять новых лабиринтов, теперь их десять.
+
+**Изменено**
+
+- Pacman: лабиринты переделаны, коридоры везде в одну дорожку точек.
+
+### Version 30.1
+
+**Added**
+
+- Drawing: an Adjust button — light, color, filters, effects, recolor, 3-D and rotation, as for pictures in Office; for the whole picture or the selected part.
+- Pacman: five new mazes, ten in total.
+
+**Changed**
+
+- Pacman: reworked mazes, every corridor now holds a single line of dots.
+
 ### Версия 30.0
 
 **Добавлено**

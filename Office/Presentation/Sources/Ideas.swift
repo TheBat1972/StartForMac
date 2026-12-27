@@ -26,6 +26,8 @@ struct Stuff {
     // Сложный слайд из блоков (IdeaParts.swift)
     var parts: [Part] = [], icons: [Pic] = [], own: [Int?] = []         // own — родной значок к каждому пункту
     var over: [String] = [], under: [String] = [], labels: [String] = [], gone: [String] = [], low = 0.0, complex = false
+    var simple: [Stuff] = []                       // тот же слайд без фигур-украшений: ему подходят все обычные раскладки
+    var empty: Bool { others == 0 && title.isEmpty && items.isEmpty && pics.isEmpty && parts.isEmpty }
     var iconic: Bool { own.compactMap { $0 }.count * 2 >= max(1, items.count) || marks.compactMap { $0 }.count * 2 >= max(1, items.count) }
     var dark = false, plain = true                 // тёмный ли фон; ровный ли он
 
@@ -105,7 +107,26 @@ struct Stuff {
             s.plain = light(Frame(x: 0, y: 0, w: W, h: H)).spread < 0.05
             if let t = tf { s.banner = abs(light(t).mean - l.mean) > 0.22 }
         }
+        if s.complex { s.simple = bare(d, part, r, kids) }
         return s
+    }
+    /// Фигуры без слов, на которых ничего не лежит, — украшение. Если без них слайд обычный (заголовок, список, фотография),
+    /// ему предлагаются все раскладки, а не только раскладки блоков
+    private static func bare(_ d: Deck, _ part: String, _ r: Renderer, _ kids: [XNode]) -> [Stuff] {
+        var full: [Frame] = [], loose: [(id: String, f: Frame)] = []
+        for (i, n) in kids.enumerated() where ["sp", "pic"].contains(n.local) {
+            guard let f = r.topFrame(i) else { continue }
+            if n.local == "pic" || !Compare.text(n).isEmpty { full.append(f) } else if Ctx.ph(n) == nil { loose.append((id: Editor.animID(n), f: f)) }
+        }
+        let gone = loose.filter { o in !full.contains { $0.x + $0.w / 2 > o.f.x && $0.x + $0.w / 2 < o.f.x + o.f.w && $0.y + $0.h / 2 > o.f.y && $0.y + $0.h / 2 < o.f.y + o.f.h } }.map { $0.id }
+        guard !gone.isEmpty, let t = d.tree(part)?.copy() else { return [] }
+        t.at("cSld/spTree")?.kids.removeAll { gone.contains(Editor.animID($0)) }
+        let c = Deck(copy: d)
+        c.putXML(part, t)
+        var s = read(c, part)
+        guard s.others == 0, !s.complex, !s.empty else { return [] }
+        s.gone = gone
+        return [s]
     }
     /// «Название: пояснение» делится на две части
     static func item(_ h: XNode, _ more: [XNode]) -> Item {
@@ -341,6 +362,7 @@ struct Idea: Identifiable {
     let name: String, title: String, looks: [IdeaLook]
     var st: Stuff
     let make: (Board) -> Bool
+    var keep = false                    // только украшает: ничего со слайда не убирается
     var id: String { name }
 
     // Значок по словам пункта
@@ -425,7 +447,11 @@ struct Idea: Identifiable {
         if st.parts.isEmpty, !st.complex, st.pics.isEmpty, st.others == 0, n == 1, st.words < 420 { quote(add); thoughts(add, st) }
         grounds(add, st)
         decor(add, st)
-        return l.filter { !$0.looks.isEmpty }
+        if st.complex { for i in l.indices where ["edge", "bubbles", "foam", "sand", "plain"].contains(l[i].name) { l[i].keep = true } }
+        l = l.filter { !$0.looks.isEmpty }
+        // Без украшений слайд обычный: сначала его раскладки, потом раскладки блоков
+        if let s = st.simple.first { let own = Set(l.map { $0.name }); l = list(s).filter { !own.contains($0.name) } + l }
+        return l
     }
     typealias Add = (String, String, [IdeaLook], @escaping (Board) -> Bool) -> Void
 
@@ -746,7 +772,7 @@ struct Idea: Identifiable {
     private static func quote(_ add: Add) {
         add("quote", "Главная мысль", IdeaLook.flat) { b in
             let a = b.st.area
-            guard let z = b.size(b.pairs, a.w * 0.80, a.h * 0.72, most: 34, least: 16) else { return false }
+            guard !b.crossed, let z = b.size(b.pairs, a.w * 0.80, a.h * 0.72, most: 34, least: 16) else { return false }
             b.drop(b.st.bodies)
             b.shape("rect", Frame(x: a.x + a.w * 0.06, y: a.y + a.h * 0.14, w: 6 * b.u, h: a.h * 0.72), b.acc)
             b.shape("rect", Frame(x: a.x + a.w * 0.11, y: a.y + a.h * 0.14, w: a.w * 0.82, h: a.h * 0.72), nil, b.lines(b.st.items[0], z, b.ink))

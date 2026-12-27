@@ -1603,6 +1603,7 @@ private let translations: [String: String] = [
     "По рядам": "In Rows",
     "Ровные блоки": "Even Blocks",
     "Главный блок снизу": "Main Block Below",
+    "Слайд пока пустой, поэтому меняется только фон. Напишите заголовок или список, вставьте фотографию — и появятся десятки раскладок.": "The slide is empty, so only the background changes. Add a title, a list or a photo, and dozens of layouts will appear.",
     "Этот слайд — схема, таблица или группа фигур. Их части связаны местами, поэтому переставлять их программа не будет.": "This slide is a diagram, a table or a group of shapes. Their parts depend on position, so the app will not rearrange them.",
     "Здесь уже всё ровно": "Everything is already even",
     "Почти ровное станет ровным: общие края, одинаковые размеры и промежутки, значки в середине кружков. Дизайн не меняется. Если выделено несколько объектов, выравниваются только они": "Makes nearly even things even: shared edges, equal sizes and gaps, icons centred in their circles. The design stays the same. If several objects are selected, only they are aligned",
