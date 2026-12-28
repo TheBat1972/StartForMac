@@ -1,8 +1,54 @@
 # Что нового / What's new
 
+### Версия 30.3
+
+### Version 30.3
+
 ### Версия 30.2
 
+**Добавлено**
+
+- Тетрис: в меню ⚙ можно отключить подсказку «Показывать место падения». Настройка сохраняется для обоих режимов.
+- Тетрис: автосохранение партии, проекция приземления и звуковые эффекты (M). В меню ⚙ можно начать расширенную игру с резервом (C), поворотом в обратную сторону (Z), очередью из трёх фигур и задержкой перед фиксацией. В каждом наборе все семь фигур выпадают по одному разу. У режимов отдельные рекорды.
+- JezzBall: партия сохраняется при выходе, в том числе во время строительства стены. Пунктир показывает, где пройдёт стена и где она остановится.
+- Pacman: предметы под домиком, от вишни за 100 очков до ключа за 5000.
+- Pacman: 21 случайный бонус пяти редкостей — молния, магнит, щит, заморозка, проход сквозь стены и другие.
+- Pacman: дополнительная жизнь за 10 000 очков и за десять монет.
+- Lode Runner: 22 бонуса — кирка, динамит, лазер, бур, капкан, двойник, временная лестница, машина времени и другие; инструменты применяются клавишей E.
+- Lode Runner: загадочный сундук с кладом, бонусом или неприятностью и события на уровне.
+
+**Изменено**
+
+- Тетрис: цветные объёмные блоки, шкала прогресса, эффекты сброса и удаления линий. На macOS 14 и новее движение синхронизировано с экраном. Попытка поворота у дна больше не закрепляет фигуру. После проигрыша последняя позиция остаётся видна.
+- JezzBall: светящиеся шарики со следом, подсвеченные стены, волна при захвате территории и искры при разрушении стены. На боковой панели виден прогресс до цели в 75%. Оптимизирована отрисовка, на macOS 14 и новее движение синхронизировано с экраном.
+- Pacman: за пойманных подряд привидений дают 200, 400, 800 и 1600 очков.
+- Pacman: точка съедается сразу, как только Пакман её накрыл.
+- Lode Runner: новая графика — пять видов подземелья, фонари, осколки кирпича, фигуры в касках и кепках.
+- Arcan: объёмные кирпичи, светящаяся бита и шар на тёмно-синем поле. Отметки на прочных кирпичах показывают, сколько ударов осталось. Первые три места в таблице рекордов выделены золотом, серебром и бронзой.
+- Arcan: оптимизирована отрисовка поля и кирпичей. На macOS 14 и новее движение мяча синхронизировано с обновлением экрана, чтобы уменьшить рывки.
+
 ### Version 30.2
+
+**Added**
+
+- Tetris: turn off “Show landing preview” in the ⚙ menu. The setting is remembered for both modes.
+- Tetris: automatic saves, a landing preview and sound effects (M). Start an extended game from ⚙ to hold pieces (C), rotate left (Z), preview three pieces and adjust a piece before it locks. Each shuffled set contains all seven shapes. Each mode has its own high scores.
+- JezzBall: games resume after quitting, even mid-construction. A dashed guide shows where each wall will stop.
+- Pacman: items under the ghost house, from a cherry for 100 points to a key for 5000.
+- Pacman: 21 random bonuses of five rarities — lightning, magnet, shield, freeze, walking through walls and more.
+- Pacman: an extra life at 10,000 points and for ten coins.
+- Lode Runner: 22 bonuses — pickaxe, dynamite, laser, drill, trap, double, temporary ladder, time machine and more; tools are used with the E key.
+- Lode Runner: a mystery chest with treasure, a bonus or trouble, and level events.
+
+**Changed**
+
+- Tetris: colored beveled blocks, a progress bar, drop and line-clear effects. Motion follows the display refresh cycle on macOS 14 and later. Attempting to rotate at the bottom no longer locks a piece. The final board remains visible after game over.
+- JezzBall: glowing balls with short trails, illuminated walls, a ripple when territory is captured and sparks when walls break. The sidebar tracks progress toward 75%. Rendering is optimized and motion follows the display refresh cycle on macOS 14 and later.
+- Pacman: ghosts caught in a row give 200, 400, 800 and 1600 points.
+- Pacman: a dot is eaten as soon as Pac-Man covers it.
+- Lode Runner: new graphics — five kinds of dungeon, lanterns, brick debris, characters in helmets and caps.
+- Arcan: beveled bricks, a glowing paddle and ball, and a deep blue playfield. Marks on tough bricks show how many hits remain. Gold, silver and bronze highlight the top three scores.
+- Arcan: optimized playfield and brick rendering. On macOS 14 and later, ball movement is synchronized with the display refresh cycle for smoother motion.
 
 ### Версия 30.1
 

@@ -83,7 +83,7 @@ final class GameRecordsPanel: NSObject, NSTextFieldDelegate {
         return false
     }
 
-    func draw(in rect: NSRect) {
+    func draw(in rect: NSRect, rankColors: [NSColor] = []) {
         let head: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 15), .foregroundColor: NSColor.white]
         (T("Рекорды") as NSString).draw(at: NSPoint(x: rect.minX, y: rect.minY), withAttributes: head)
         var y = rect.minY + 30
@@ -96,7 +96,21 @@ final class GameRecordsPanel: NSObject, NSTextFieldDelegate {
         let attrs: [NSAttributedString.Key: Any] = [.font: mono, .foregroundColor: NSColor.white]
         let shown = records.prefix(GameRecordsPanel.limit)
         let numWidth = max(4, shown.map { String($0.score).count }.max() ?? 4)
-        for r in shown {
+        for (index, r) in shown.enumerated() {
+            if let fallback = rankColors.last {
+                let color = index < rankColors.count ? rankColors[index] : fallback
+                let colored: [NSAttributedString.Key: Any] = [.font: mono, .foregroundColor: color]
+                let score = String(r.score) as NSString
+                let x = rect.maxX - score.size(withAttributes: colored).width
+                (String(format: "%02d", index + 1) as NSString).draw(at: NSPoint(x: rect.minX, y: y), withAttributes: colored)
+                score.draw(at: NSPoint(x: x, y: y), withAttributes: colored)
+                let style = NSMutableParagraphStyle()
+                style.lineBreakMode = .byTruncatingTail
+                let nameRect = NSRect(x: rect.minX + 30, y: y, width: max(0, x - rect.minX - 36), height: 20)
+                (r.name as NSString).draw(in: nameRect, withAttributes: [.font: mono, .foregroundColor: NSColor.white, .paragraphStyle: style])
+                y += 20
+                continue
+            }
             let num = String(r.score)
             let line = num + String(repeating: " ", count: numWidth - num.count + 1) + r.name
             (line as NSString).draw(at: NSPoint(x: rect.minX, y: y), withAttributes: attrs)

@@ -1,6 +1,7 @@
 // «Передохни»: Pacman — классический Пакман, перенесённый с Qt/C++ («SnakeLive/Pacman») на Swift.
 // Десять лабиринтов (выбираются случайно), пять привидений, таблетки-«пилюли» делают привидений съедобными,
 // порталы по краям. Пакман и привидения двигаются плавно (непрерывно между клетками, без прыжков).
+// Бонусы: предмет уровня под домиком и случайные бонусы (PacBonus), жизнь за 10 000 очков и за десять монет.
 // Три жизни, уровни, рекорды. Картинки и звуки — в папке PacmanRes внутри приложения.
 import AppKit
 
@@ -296,6 +297,147 @@ private let pacMazes: [[[Int]]] = [
     ]
 ]
 
+// MARK: - Бонусы
+
+/// Бонусный предмет уровня: появляется под домиком после 70 точек и ещё раз ближе к концу
+private struct PacItem {
+    let icon: String, name: String, points: Int
+    static func of(level: Int) -> PacItem {
+        switch level {
+        case 1: return PacItem(icon: "🍒", name: "Вишня", points: 100)
+        case 2: return PacItem(icon: "🍓", name: "Клубника", points: 300)
+        case 3, 4: return PacItem(icon: "🍊", name: "Апельсин", points: 500)
+        case 5, 6: return PacItem(icon: "🍎", name: "Яблоко", points: 700)
+        case 7, 8: return PacItem(icon: "🍈", name: "Дыня", points: 1000)
+        case 9, 10: return PacItem(icon: "👾", name: "Космический корабль", points: 2000)
+        case 11, 12: return PacItem(icon: "🔔", name: "Колокольчик", points: 3000)
+        default: return PacItem(icon: "🔑", name: "Ключ", points: 5000)
+        }
+    }
+}
+
+private enum PacRarity: CaseIterable {
+    case common, uncommon, rare, epic, legendary
+    /// Доля в процентах
+    var share: Int { switch self { case .common: return 50; case .uncommon: return 25; case .rare: return 15; case .epic: return 8; case .legendary: return 2 } }
+    var color: NSColor {
+        switch self {
+        case .common: return NSColor(calibratedWhite: 0.85, alpha: 1)
+        case .uncommon: return NSColor(calibratedRed: 0.35, green: 0.9, blue: 0.45, alpha: 1)
+        case .rare: return NSColor(calibratedRed: 0.35, green: 0.65, blue: 1, alpha: 1)
+        case .epic: return NSColor(calibratedRed: 0.8, green: 0.45, blue: 1, alpha: 1)
+        case .legendary: return NSColor(calibratedRed: 1, green: 0.8, blue: 0.2, alpha: 1)
+        }
+    }
+}
+
+/// Случайные бонусы. На поле одновременно бывает только один
+private enum PacBonus: CaseIterable {
+    case fruit, coin, broom
+    case bolt, magnet, slow, radar, trail, surprise
+    case shield, freeze, hide, double, fire
+    case bomb, back, teleport, walls, diamond
+    case heart, star
+
+    var rarity: PacRarity {
+        switch self {
+        case .fruit, .coin, .broom: return .common
+        case .bolt, .magnet, .slow, .radar, .trail, .surprise: return .uncommon
+        case .shield, .freeze, .hide, .double, .fire: return .rare
+        case .bomb, .back, .teleport, .walls, .diamond: return .epic
+        case .heart, .star: return .legendary
+        }
+    }
+    /// Сколько действует, секунды; 0 — срабатывает сразу
+    var time: Double {
+        switch self {
+        case .bolt, .magnet: return 8
+        case .slow, .trail: return 10
+        case .radar, .double: return 15
+        case .freeze, .fire, .walls: return 5
+        case .hide: return 7
+        case .star: return 6
+        case .shield: return .infinity          // до первого столкновения
+        default: return 0
+        }
+    }
+    var icon: String {
+        switch self {
+        case .fruit: return "🍒"                // рисуется предмет текущего уровня
+        case .coin: return "🪙"
+        case .broom: return "🧹"
+        case .bolt: return "⚡️"
+        case .magnet: return "🧲"
+        case .slow: return "⏳"
+        case .radar: return "🎯"
+        case .trail: return "🧊"
+        case .surprise: return "🎁"
+        case .shield: return "🛡️"
+        case .freeze: return "❄️"
+        case .hide: return "👻"
+        case .double: return "✖️"
+        case .fire: return "🔥"
+        case .bomb: return "💣"
+        case .back: return "🔄"
+        case .teleport: return "🌀"
+        case .walls: return "🚪"
+        case .diamond: return "💎"
+        case .heart: return "❤️"
+        case .star: return "🌟"
+        }
+    }
+    /// Что делает — показывается под полем при подборе
+    var text: String {
+        switch self {
+        case .fruit: return "Фрукт: дополнительные очки"
+        case .coin: return "Монета: десять монет — дополнительная жизнь"
+        case .broom: return "Очистка: все точки рядом собраны"
+        case .bolt: return "Молния: Пакман быстрее на 40 %"
+        case .magnet: return "Магнит: точки рядом летят к Пакману"
+        case .slow: return "Песочные часы: привидения вдвое медленнее"
+        case .radar: return "Радар: видно, куда пойдут привидения"
+        case .trail: return "Ледяной след: привидения вязнут в следе Пакмана"
+        case .surprise: return "Сюрприз"
+        case .shield: return "Щит: спасёт от одного столкновения"
+        case .freeze: return "Снежинка: привидения замерли и не опасны"
+        case .hide: return "Невидимость: привидения потеряли Пакмана"
+        case .double: return "Множитель: все очки удваиваются"
+        case .fire: return "Огонь: ловите привидений"
+        case .bomb: return "Бомба: все привидения в домике"
+        case .back: return "Возврат: привидения начинают сначала"
+        case .teleport: return "Телепорт: Пакман в безопасном месте"
+        case .walls: return "Проход сквозь стены"
+        case .diamond: return "Алмаз: 5000 очков"
+        case .heart: return "Сердце: дополнительная жизнь"
+        case .star: return "Суперзвезда: неуязвимость и скорость"
+        }
+    }
+
+    /// Сначала редкость, потом любой бонус этой редкости
+    static func random(surprise: Bool = true) -> PacBonus {
+        var n = Int.random(in: 0..<100), rarity = PacRarity.common
+        for x in PacRarity.allCases { rarity = x; if n < x.share { break }; n -= x.share }
+        return allCases.filter { $0.rarity == rarity && (surprise || $0 != .surprise) }.randomElement() ?? .coin
+    }
+}
+
+/// Предмет, лежащий на поле
+private struct PacDrop {
+    let x: Int, y: Int
+    let bonus: PacBonus?        // nil — предмет уровня под домиком
+    var life: Double
+    /// Последние три секунды мигает
+    var visible: Bool { return life > 3 || Int(life * 6) % 2 == 0 }
+}
+
+/// Точка, летящая к Пакману (очки за неё уже начислены)
+private struct PacFly {
+    let x: Double, y: Double
+    var t = 0.0
+}
+
+private struct PacCell: Hashable { let x: Int, y: Int }
+
 // MARK: - Движущиеся фигуры
 
 /// Фигура, непрерывно идущая по клеткам: (x, y) — клетка, из которой идёт, (dx, dy) — направление, t — доля пути 0…1
@@ -350,6 +492,21 @@ final class PacmanView: NSView {
     private var state: State = .ready
     private var autoPaused = false
     private var frightT = 0.0
+    private var chain = 0                             // сколько привидений поймано подряд: 200, 400, 800, 1600
+    private var lifeGiven = false                     // жизнь за 10 000 очков даётся один раз за игру
+    private var coins = 0
+    private var reachable: Set<PacCell> = []          // клетки, куда можно дойти
+    private var dotsTotal = 0, itemsShown = 0
+    private var item: PacDrop?                        // предмет уровня
+    private var drop: PacDrop?                        // случайный бонус
+    private var dropWait = 12.0                       // до появления следующего
+    private var effects: [PacBonus: Double] = [:]     // что действует и сколько осталось
+    private var grace = 0.0                           // неуязвимость сразу после сработавшего щита
+    private var ice: [PacCell: Double] = [:]          // ледяной след
+    private var flies: [PacFly] = []
+    private var magnetWait = 0.0
+    private var taken: [String] = []                  // собранные предметы, последние — в конце
+    private var hint = "", hintT = 0.0                // что сделал подобранный бонус
     private var deathT = 0.0
     private var anim = 0.0
     private var chomp = 0.0      // фаза жевания: один полный «рот открыт-закрыт» на ~1,1 клетки пути
@@ -374,7 +531,8 @@ final class PacmanView: NSView {
     private let diffBtn = NSRect(x: 400, y: 12, width: 150, height: 30)
 
     private var speedMul: Double { return min(1.5, 1 + 0.05 * Double(level - 1)) * diffMul[difficulty] }
-    private var pacSpeed: Double { return 3.6 * speedMul }
+    private var pacSpeed: Double { return 3.6 * speedMul * (on(.bolt) || on(.star) ? 1.4 : 1) }
+    private func on(_ b: PacBonus) -> Bool { return effects[b] != nil }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -392,6 +550,7 @@ final class PacmanView: NSView {
     private func newGame() {
         recs?.cancel()
         level = 1; score = 0; lives = 3
+        coins = 0; lifeGiven = false; taken = []
         setupLevel()
     }
 
@@ -405,6 +564,11 @@ final class PacmanView: NSView {
         maze = pacMazes[idx]
         dotsLeft = maze.reduce(0) { $0 + $1.filter { $0 == 2 || $0 == 3 }.count }
         resetActors()
+        dotsTotal = dotsLeft; itemsShown = 0
+        item = nil; drop = nil
+        dropWait = Double.random(in: 10...16)
+        findReachable()
+        hint = ""; hintT = 0
         floats = []
         frightT = 0
         autoPaused = false
@@ -425,6 +589,196 @@ final class PacmanView: NSView {
             PacGhost(m: PacMover(x: home.x, y: home.y), tip: i, scared: false, wait: 1.2 + Double(i) * 1.8)
         }
         frightT = 0
+        // временные эффекты теряются вместе с жизнью
+        chain = 0; grace = 0; effects = [:]; ice = [:]; flies = []
+    }
+
+    // MARK: Бонусы
+
+    private func isHouse(_ x: Int, _ y: Int) -> Bool { return (y == home.y && x >= 8 && x <= 12) || (x == home.x && (y == home.y - 1 || y == home.y + 1)) }
+
+    private func findReachable() {
+        var seen: Set<PacCell> = [PacCell(x: start.x, y: start.y)], queue = [PacCell(x: start.x, y: start.y)]
+        while let c = queue.popLast() {
+            for d in [(1, 0), (-1, 0), (0, 1), (0, -1)] where canGo(c.x, c.y, d.0, d.1) {
+                let n = PacCell(x: wrapX(c.x + d.0), y: c.y + d.1)
+                if seen.insert(n).inserted { queue.append(n) }
+            }
+        }
+        reachable = seen.filter { !isHouse($0.x, $0.y) }
+    }
+
+    /// Все очки идут через множитель; первые 10 000 дают жизнь
+    @discardableResult
+    private func add(_ n: Int) -> Int {
+        let v = on(.double) ? n * 2 : n
+        score += v
+        if !lifeGiven && score >= 10000 {
+            lifeGiven = true
+            lives += 1
+            float("❤️ +1", pac.px, pac.py - 0.8)
+        }
+        return v
+    }
+
+    private func float(_ text: String, _ x: Double, _ y: Double) {
+        floats.append(PacFloat(text: text, p: CGPoint(x: x + 0.5, y: y), life: 1.2))
+    }
+
+    /// Появление, исчезновение и подбор предметов, убывание эффектов
+    private func updateBonuses(_ dt: Double) {
+        for (b, t) in effects where t.isFinite {
+            if t - dt > 0 { effects[b] = t - dt } else {
+                effects[b] = nil
+                if b == .walls { leaveWall() }
+            }
+        }
+        grace = max(0, grace - dt)
+        hintT = max(0, hintT - dt)
+        for (c, t) in ice { ice[c] = t - dt > 0 ? t - dt : nil }
+        if on(.trail) { ice[PacCell(x: pac.x, y: pac.y)] = 6 }
+        flies = flies.compactMap { (f0: PacFly) -> PacFly? in
+            var f = f0
+            f.t += dt * 5
+            return f.t < 1 ? f : nil
+        }
+        if on(.magnet) {
+            magnetWait -= dt
+            if magnetWait <= 0 { magnetWait = 0.1; pull(radius: 3.2, limit: 1) }
+        }
+
+        // Предмет уровня: после 70 точек и после 170. В наших лабиринтах точек меньше, чем в классическом, поэтому второй
+        // раз предмет выходит не позже чем за 50 точек до конца, иначе его не успеть взять
+        let eaten = dotsTotal - dotsLeft
+        if (itemsShown == 0 && eaten >= 70) || (itemsShown == 1 && eaten >= min(170, dotsTotal - 50)) {
+            itemsShown += 1
+            item = PacDrop(x: home.x, y: home.y + 2, bonus: nil, life: 15)
+        }
+        if var i = item {
+            i.life -= dt
+            item = i.life > 0 ? i : nil
+            if near(i) { item = nil; takeItem(i) }
+        }
+        if var d = drop {
+            d.life -= dt
+            drop = d.life > 0 ? d : nil
+            if near(d), let b = d.bonus { drop = nil; take(b, d) }
+            if drop == nil { dropWait = Double.random(in: 14...22) }
+        } else {
+            dropWait -= dt
+            if dropWait <= 0 { spawnDrop() }
+        }
+    }
+
+    private func near(_ d: PacDrop) -> Bool { return abs(pac.px - Double(d.x)) + abs(pac.py - Double(d.y)) < 0.6 }
+
+    private func spawnDrop() {
+        let free = reachable.filter { c in
+            maze[c.y][c.x] != 3 && !(c.x == home.x && c.y == home.y + 2) && abs(c.x - pac.x) + abs(c.y - pac.y) >= 5
+        }
+        guard let c = free.randomElement() else { return }
+        drop = PacDrop(x: c.x, y: c.y, bonus: PacBonus.random(), life: 12)
+    }
+
+    private func takeItem(_ d: PacDrop) {
+        let i = PacItem.of(level: level)
+        PacmanSound.pill.play()
+        float("+\(add(i.points))", Double(d.x), Double(d.y))
+        taken.append(i.icon)
+        hint = T(i.name); hintT = 3
+    }
+
+    private func take(_ b0: PacBonus, _ d: PacDrop) {
+        var b = b0
+        let gift = b == .surprise
+        if gift { b = PacBonus.random(surprise: false) }
+        PacmanSound.pill.play()
+        hint = (gift ? "🎁 " : "") + T(b.text); hintT = 4
+        let x = Double(d.x), y = Double(d.y)
+        if b.time > 0 {
+            // повторный подбор обновляет время, сила та же
+            effects[b] = b.time
+            float(b.icon, x, y)
+            if b == .fire && frightT <= 0 { chain = 0 }
+            return
+        }
+        switch b {
+        case .fruit: takeItem(d)
+        case .coin:
+            coins += 1
+            if coins % 10 == 0 { lives += 1; float("❤️ +1", x, y) } else { float("🪙 +1", x, y) }
+        case .broom:
+            float(b.icon, x, y)
+            pull(radius: 4.2, limit: 100)
+        case .bomb:
+            float(b.icon, x, y)
+            for i in ghosts.indices { ghosts[i] = PacGhost(m: PacMover(x: home.x, y: home.y), tip: ghosts[i].tip, scared: false, wait: 5) }
+        case .back:
+            float(b.icon, x, y)
+            for i in ghosts.indices { ghosts[i] = PacGhost(m: PacMover(x: home.x, y: home.y), tip: ghosts[i].tip, scared: false, wait: 1.2 + Double(i) * 1.8) }
+        case .teleport: teleport()
+        case .diamond: float("+\(add(5000))", x, y)
+        case .heart: lives += 1; float("❤️ +1", x, y)
+        default: break
+        }
+    }
+
+    /// Собирает ближайшие точки (таблетки не трогает: их съедают вовремя)
+    private func pull(radius: Double, limit: Int) {
+        var list: [(d: Double, x: Int, y: Int)] = []
+        for y in 0..<Ys { for x in 0..<Xs where maze[y][x] == 2 {
+            let d = hypot(Double(x) - pac.px, Double(y) - pac.py)
+            if d <= radius { list.append((d: d, x: x, y: y)) }
+        } }
+        list.sort { $0.d < $1.d }
+        for q in list.prefix(limit) {
+            eat(q.x, q.y)
+            flies.append(PacFly(x: Double(q.x), y: Double(q.y)))
+        }
+    }
+
+    /// Туда, где до ближайшего привидения дальше всего
+    private func teleport() {
+        let danger = ghosts.filter { $0.wait <= 0 }
+        let list = reachable.map { (c: PacCell) -> (c: PacCell, d: Double) in
+            (c: c, d: danger.map { hypot(Double(c.x) - $0.m.px, Double(c.y) - $0.m.py) }.min() ?? Double.random(in: 0...1))
+        }.sorted { $0.d > $1.d }
+        guard let to = list.prefix(8).randomElement()?.c else { return }
+        place(to)
+        float("🌀", Double(to.x), Double(to.y))
+    }
+
+    private func place(_ c: PacCell) {
+        pac = PacMover(x: c.x, y: c.y)
+        want = (0, 0)
+        eat(c.x, c.y)
+    }
+
+    /// Проход сквозь стены кончился, а Пакман в стене или в замкнутой комнате: выходит в ближайший коридор
+    private func leaveWall() {
+        func fine(_ x: Int, _ y: Int) -> Bool { return reachable.contains(PacCell(x: wrapX(x), y: y)) || (y >= 0 && y < Ys && isHouse(x, y)) }
+        if fine(pac.x, pac.y) && fine(pac.x + pac.dx, pac.y + pac.dy) { return }
+        let keep = want
+        guard let c = reachable.min(by: { hypot(Double($0.x) - pac.px, Double($0.y) - pac.py) < hypot(Double($1.x) - pac.px, Double($1.y) - pac.py) }) else { return }
+        place(c)
+        want = keep
+    }
+
+    /// Куда привидение пойдёт дальше, если будет гнаться напрямую (радар)
+    private func predict(_ g0: PacGhost) -> [CGPoint] {
+        var x = g0.m.x + g0.m.dx, y = g0.m.y + g0.m.dy, dx = g0.m.dx, dy = g0.m.dy
+        var out = [CGPoint(x: g0.m.px, y: g0.m.py)]
+        for _ in 0..<5 {
+            guard x >= 0, x < Xs else { break }          // дальше боковой проход
+            out.append(CGPoint(x: Double(x), y: Double(y)))
+            var opts = [(1, 0), (-1, 0), (0, 1), (0, -1)].filter { canGo(x, y, $0.0, $0.1) }
+            if opts.count > 1 { opts.removeAll { $0.0 == -dx && $0.1 == -dy } }
+            func d2(_ o: (Int, Int)) -> Int { let a = x + o.0 - pac.x, b = y + o.1 - pac.y; return a * a + b * b }
+            guard let o = g0.scared ? opts.max(by: { d2($0) < d2($1) }) : opts.min(by: { d2($0) < d2($1) }) else { break }
+            dx = o.0; dy = o.1
+            x += dx; y += dy
+        }
+        return out
     }
 
     // MARK: Таймер
@@ -450,7 +804,7 @@ final class PacmanView: NSView {
         floats = floats.compactMap { (f0: PacFloat) -> PacFloat? in
             var f = f0
             f.life -= dt
-            f.p.y -= CGFloat(dt) * 1.2
+            f.p.y -= CGFloat(dt) * 0.9
             return f.life > 0 ? f : nil
         }
 
@@ -464,16 +818,17 @@ final class PacmanView: NSView {
 
         if pac.moving { chomp += dt * pacSpeed * 0.9 }
         movePac(dt)
+        updateBonuses(dt)
         if frightT > 0 {
             frightT -= dt
             if frightT <= 0 { for i in ghosts.indices { ghosts[i].scared = false } }
         }
-        for i in ghosts.indices { moveGhost(i, dt) }
+        if !on(.freeze) { for i in ghosts.indices { moveGhost(i, dt) } }
         checkCollisions()
         if state == .playing && dotsLeft <= 0 {
             state = .levelDone
             stopTimer()
-            score += 100 * level
+            add(100 * level)
         }
         needsDisplay = true
     }
@@ -492,13 +847,19 @@ final class PacmanView: NSView {
         return maze[ny][nx] != 1
     }
 
+    /// Пакман с «проходом сквозь стены» идёт и через них, кроме наружных
+    private func pacCanGo(_ x: Int, _ y: Int, _ dx: Int, _ dy: Int) -> Bool {
+        if canGo(x, y, dx, dy) { return true }
+        return on(.walls) && x + dx >= 1 && x + dx <= Xs - 2 && y + dy >= 1 && y + dy <= Ys - 2
+    }
+
     private func movePac(_ dt: Double) {
         var rem = pacSpeed * dt
         var guardN = 0
         while guardN < 8 {
             guardN += 1
             if !pac.moving {
-                if (want.dx != 0 || want.dy != 0) && canGo(pac.x, pac.y, want.dx, want.dy) {
+                if (want.dx != 0 || want.dy != 0) && pacCanGo(pac.x, pac.y, want.dx, want.dy) {
                     pac.dx = want.dx; pac.dy = want.dy; pac.t = 0
                 } else { return }
             }
@@ -510,16 +871,21 @@ final class PacmanView: NSView {
             }
             if pac.dx != 0 { face = pac.dx > 0 ? "r" : "l" } else { face = pac.dy > 0 ? "d" : "u" }
             let need = 1 - pac.t
-            if rem < need { pac.t += rem; return }
+            if rem < need {
+                pac.t += rem
+                // точка съедена, как только Пакман её накрыл, не дожидаясь центра клетки: иначе при развороте она остаётся
+                if pac.t >= 0.6 { eat(wrapX(pac.x + pac.dx), pac.y + pac.dy) }
+                return
+            }
             rem -= need
             // пришли в центр клетки
             pac.x = wrapX(pac.x + pac.dx)
             pac.y += pac.dy
             pac.t = 0
             eat(pac.x, pac.y)
-            if (want.dx != 0 || want.dy != 0) && canGo(pac.x, pac.y, want.dx, want.dy) {
+            if (want.dx != 0 || want.dy != 0) && pacCanGo(pac.x, pac.y, want.dx, want.dy) {
                 pac.dx = want.dx; pac.dy = want.dy
-            } else if !canGo(pac.x, pac.y, pac.dx, pac.dy) {
+            } else if !pacCanGo(pac.x, pac.y, pac.dx, pac.dy) {
                 pac.dx = 0; pac.dy = 0
                 return
             }
@@ -529,11 +895,12 @@ final class PacmanView: NSView {
     private func eat(_ x: Int, _ y: Int) {
         let v = maze[y][x]
         if v == 2 {
-            maze[y][x] = 0; dotsLeft -= 1; score += 10
+            maze[y][x] = 0; dotsLeft -= 1; add(10)
         } else if v == 3 {
-            maze[y][x] = 0; dotsLeft -= 1; score += 50
+            maze[y][x] = 0; dotsLeft -= 1; add(50)
             PacmanSound.pill.play()
             frightT = 8
+            chain = 0
             for i in ghosts.indices where ghosts[i].wait <= 0 { ghosts[i].scared = true }
         }
     }
@@ -544,7 +911,8 @@ final class PacmanView: NSView {
             return
         }
         let base = ghosts[i].scared ? 2.1 : 3.0
-        var rem = base * speedMul * dt
+        let slow = on(.slow) || ice[PacCell(x: ghosts[i].m.x, y: ghosts[i].m.y)] != nil
+        var rem = base * speedMul * (slow ? 0.5 : 1) * dt
         var g = ghosts[i]
         var n = 0
         while n < 8 {
@@ -570,7 +938,8 @@ final class PacmanView: NSView {
         if opts.count > 1 { opts.removeAll { $0.0 == -g.m.dx && $0.1 == -g.m.dy && g.m.moving } }
         guard !opts.isEmpty else { g.m.dx = 0; g.m.dy = 0; return }
         var pick = opts[Int.random(in: 0..<opts.count)]
-        if Double.random(in: 0...1) < chaseProb[g.tip] {
+        // невидимого Пакмана привидения не ищут, бродят как попало
+        if !on(.hide) && Double.random(in: 0...1) < chaseProb[g.tip] {
             func d2(_ o: (Int, Int)) -> Int {
                 let ax = g.m.x + o.0 - pac.x, ay = g.m.y + o.1 - pac.y
                 return ax * ax + ay * ay
@@ -584,11 +953,19 @@ final class PacmanView: NSView {
         for i in ghosts.indices where ghosts[i].wait <= 0 {
             let dx = ghosts[i].m.px - pac.px, dy = ghosts[i].m.py - pac.py
             if dx * dx + dy * dy < 0.5 * 0.5 {
-                if ghosts[i].scared {
-                    score += 200
+                if ghosts[i].scared || on(.fire) {
+                    let prize = 200 << min(chain, 3)
+                    chain += 1
                     PacmanSound.ghost.play()
-                    floats.append(PacFloat(text: "+200", p: CGPoint(x: ghosts[i].m.px + 0.5, y: ghosts[i].m.py), life: 1))
+                    float("+\(add(prize))", ghosts[i].m.px, ghosts[i].m.py)
                     ghosts[i] = PacGhost(m: PacMover(x: home.x, y: home.y), tip: ghosts[i].tip, scared: false, wait: 3)
+                } else if on(.star) || on(.freeze) || grace > 0 {
+                    continue
+                } else if on(.shield) {
+                    effects[.shield] = nil
+                    grace = 2
+                    PacmanSound.ghost.play()
+                    float("🛡️", pac.px, pac.py)
                 } else {
                     state = .dying
                     deathT = 1.0
@@ -693,7 +1070,7 @@ final class PacmanView: NSView {
             if state == .playing { setPaused(true) } else if state == .paused { setPaused(false) }
             return
         }
-        if recsRect.insetBy(dx: -10, dy: -8).contains(p) { return }
+        if recsRect.insetBy(dx: -10, dy: -8).contains(p) || p.x > 628 { return }
         action()
     }
 
@@ -773,6 +1150,58 @@ final class PacmanView: NSView {
         ctx.restoreGraphicsState()
     }
 
+    private func emoji(_ s: String, in r: NSRect, alpha: CGFloat = 1) {
+        let font = NSFont(name: "AppleColorEmoji", size: r.height * 0.74) ?? NSFont.systemFont(ofSize: r.height * 0.74)
+        let a: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor(white: 1, alpha: alpha)]
+        let size = (s as NSString).size(withAttributes: a)
+        (s as NSString).draw(at: NSPoint(x: r.midX - size.width / 2, y: r.midY - size.height / 2), withAttributes: a)
+    }
+
+    private func drawDrop(_ d: PacDrop) {
+        guard d.visible else { return }
+        let r = cell(Double(d.x), Double(d.y), scale: 1.12 + 0.08 * CGFloat(sin(anim * 5)))
+        let color = d.bonus?.rarity.color ?? NSColor(calibratedRed: 1, green: 0.85, blue: 0.4, alpha: 1)
+        NSGradient(starting: color.withAlphaComponent(0.55), ending: color.withAlphaComponent(0))?
+            .draw(in: NSBezierPath(ovalIn: r.insetBy(dx: -5, dy: -5)), relativeCenterPosition: .zero)
+        let fruit = d.bonus == nil || d.bonus == .fruit
+        emoji(fruit ? PacItem.of(level: level).icon : (d.bonus?.icon ?? ""), in: r)
+    }
+
+    /// Действующие эффекты с обратным отсчётом — на верхней стене поля
+    private func drawEffects() {
+        let list = PacBonus.allCases.filter { on($0) }
+        let w: CGFloat = 54, gap: CGFloat = 4
+        var x = origin.x + (W - CGFloat(list.count) * (w + gap) + gap) / 2
+        for b in list {
+            let left = effects[b] ?? 0, r = NSRect(x: x, y: origin.y + 1, width: w, height: cs - 2)
+            NSColor(white: 0, alpha: 0.8).setFill()
+            let p = NSBezierPath(roundedRect: r, xRadius: 7, yRadius: 7)
+            p.fill()
+            // под конец рамка мигает
+            b.rarity.color.withAlphaComponent(left > 3 || Int(left * 6) % 2 == 0 ? 0.9 : 0.25).setStroke()
+            p.lineWidth = 1.5
+            p.stroke()
+            emoji(b.icon, in: NSRect(x: r.minX + 4, y: r.minY + 3, width: 20, height: 20))
+            drawString(left.isFinite ? "\(Int(left.rounded(.up)))" : "1", NSRect(x: r.minX + 25, y: r.minY + 4, width: w - 28, height: 18), size: 14, align: .center, bold: true)
+            x += w + gap
+        }
+    }
+
+    /// Справа внизу: предмет уровня, монеты, собранное
+    private func drawBonusPanel() {
+        let r = NSRect(x: 638, y: 560, width: 190, height: 140)
+        plate(r.insetBy(dx: -10, dy: -8))
+        drawString(T("Бонусы"), NSRect(x: r.minX, y: r.minY, width: r.width, height: 20), size: 15, bold: true)
+        let i = PacItem.of(level: level)
+        emoji(i.icon, in: NSRect(x: r.minX, y: r.minY + 27, width: 24, height: 24))
+        drawString(T(i.name) + ": \(i.points)", NSRect(x: r.minX + 30, y: r.minY + 30, width: r.width - 30, height: 18), size: 13)
+        emoji("🪙", in: NSRect(x: r.minX, y: r.minY + 53, width: 24, height: 24))
+        drawString(T("Монеты") + ": \(coins % 10) / 10", NSRect(x: r.minX + 30, y: r.minY + 56, width: r.width - 30, height: 18), size: 13)
+        emoji("❤️", in: NSRect(x: r.minX, y: r.minY + 79, width: 24, height: 24))
+        drawString(lifeGiven ? T("Жизнь за очки получена") : T("Жизнь за 10 000 очков"), NSRect(x: r.minX + 30, y: r.minY + 83, width: r.width - 30, height: 18), size: 12, color: NSColor(white: 1, alpha: 0.85))
+        for (k, t) in taken.suffix(7).enumerated() { emoji(t, in: NSRect(x: r.minX + CGFloat(k) * 26, y: r.minY + 110, width: 24, height: 24)) }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         // фон
         if let bg = PacmanRes.image("pacfon.jpg") {
@@ -814,8 +1243,10 @@ final class PacmanView: NSView {
                 let r = NSRect(x: origin.x + CGFloat(x) * cs, y: origin.y + CGFloat(y) * cs, width: cs, height: cs)
                 switch v {
                 case 1:
-                    if !drawImage("1.png", in: r) {
-                        NSColor(calibratedRed: 0.1, green: 0.2, blue: 0.8, alpha: 1).setFill()
+                    // пока открыт проход сквозь стены, внутренние стены полупрозрачные
+                    let ghostly = on(.walls) && x > 0 && x < Xs - 1 && y > 0 && y < Ys - 1
+                    if !drawImage("1.png", in: r, alpha: ghostly ? 0.4 : 1) {
+                        NSColor(calibratedRed: 0.1, green: 0.2, blue: 0.8, alpha: ghostly ? 0.4 : 1).setFill()
                         NSBezierPath(roundedRect: r.insetBy(dx: 1, dy: 1), xRadius: 5, yRadius: 5).fill()
                     }
                 case 2:
@@ -833,6 +1264,37 @@ final class PacmanView: NSView {
             }
         }
 
+        for (c, t) in ice {
+            NSColor(calibratedRed: 0.55, green: 0.85, blue: 1, alpha: CGFloat(min(0.45, t * 0.2))).setFill()
+            NSBezierPath(roundedRect: cell(Double(c.x), Double(c.y)).insetBy(dx: 3, dy: 3), xRadius: 7, yRadius: 7).fill()
+        }
+        for f in flies {
+            let x = f.x + (pac.px - f.x) * f.t * f.t, y = f.y + (pac.py - f.y) * f.t * f.t
+            if !drawImage("2.png", in: cell(x, y)) {
+                NSColor(calibratedRed: 1, green: 0.9, blue: 0.6, alpha: 1).setFill()
+                NSBezierPath(ovalIn: cell(x, y, scale: 0.2)).fill()
+            }
+        }
+        if let i = item { drawDrop(i) }
+        if let d = drop { drawDrop(d) }
+
+        // радар: предполагаемый путь каждого привидения
+        if on(.radar) {
+            for g in ghosts where g.wait <= 0 {
+                let pts = predict(g).map { NSPoint(x: origin.x + ($0.x + 0.5) * cs, y: origin.y + ($0.y + 0.5) * cs) }
+                guard pts.count > 1, let end = pts.last else { continue }
+                let p = NSBezierPath()
+                p.move(to: pts[0])
+                for q in pts.dropFirst() { p.line(to: q) }
+                p.lineWidth = 2.5
+                p.setLineDash([5, 5], count: 2, phase: CGFloat(-anim * 20))
+                NSColor(calibratedRed: 1, green: 0.35, blue: 0.3, alpha: 0.85).setStroke()
+                p.stroke()
+                NSColor(calibratedRed: 1, green: 0.35, blue: 0.3, alpha: 0.95).setFill()
+                NSBezierPath(ovalIn: NSRect(x: end.x - 4, y: end.y - 4, width: 8, height: 8)).fill()
+            }
+        }
+
         // привидения
         let blink = frightT > 0 && frightT < 2 && Int(frightT * 5) % 2 == 0
         for g in ghosts {
@@ -843,6 +1305,24 @@ final class PacmanView: NSView {
             if !drawImage(name + ".png", in: r) {
                 (g.scared ? NSColor.cyan : NSColor.red).setFill()
                 NSBezierPath(ovalIn: r.insetBy(dx: 2, dy: 2)).fill()
+            }
+            if on(.freeze) {
+                NSColor(calibratedRed: 0.6, green: 0.88, blue: 1, alpha: 0.5).setFill()
+                NSBezierPath(roundedRect: r.insetBy(dx: 1, dy: 1), xRadius: 7, yRadius: 7).fill()
+            }
+        }
+
+        // свечение вокруг Пакмана: чем он сейчас защищён или силён
+        let glow: NSColor? = on(.star) ? PacRarity.legendary.color : (on(.fire) ? NSColor(calibratedRed: 1, green: 0.4, blue: 0.1, alpha: 1)
+            : (on(.shield) || grace > 0 ? PacRarity.rare.color : nil))
+        if let c = glow, state != .dying {
+            let r = cell(pac.px, pac.py, scale: 1.55 + 0.12 * CGFloat(sin(anim * 9)))
+            NSGradient(starting: c.withAlphaComponent(0.75), ending: c.withAlphaComponent(0))?.draw(in: NSBezierPath(ovalIn: r), relativeCenterPosition: .zero)
+            if on(.shield) || grace > 0 {
+                c.withAlphaComponent(0.9).setStroke()
+                let ring = NSBezierPath(ovalIn: cell(pac.px, pac.py, scale: 1.2))
+                ring.lineWidth = 2
+                ring.stroke()
             }
         }
 
@@ -855,24 +1335,27 @@ final class PacmanView: NSView {
             alpha = CGFloat(max(0, min(1, deathT * 1.6)))
             scale = 1 - CGFloat(1 - deathT) * 0.3
         }
+        if on(.hide) && state != .dying { alpha = 0.4 }
         drawPac(cell(pac.px, pac.py, scale: scale), open: open, alpha: alpha)
 
         // всплывающие очки
         for f in floats {
-            drawString(f.text, NSRect(x: origin.x + f.p.x * cs - 25, y: origin.y + f.p.y * cs - 8, width: 50, height: 16), size: 13,
+            drawString(f.text, NSRect(x: min(max(origin.x, origin.x + f.p.x * cs - 45), origin.x + W - 90), y: origin.y + f.p.y * cs - 8, width: 90, height: 20), size: 14,
                        color: NSColor(calibratedRed: 1, green: 0.9, blue: 0.4, alpha: CGFloat(min(1, f.life * 2))),
                        align: .center, bold: true)
         }
         NSGraphicsContext.current?.restoreGraphicsState()
+        drawEffects()
 
-        // подвал
-        drawString(T("Стрелки или WASD — движение · пробел — пауза · съешьте все точки"),
+        // подвал: подсказка об управлении или что сделал подобранный бонус
+        drawString(hintT > 0 ? hint : T("Стрелки или WASD — движение · пробел — пауза · съешьте все точки"),
                    NSRect(x: 20, y: origin.y + H + 13, width: W, height: 18), size: 12,
                    color: NSColor(white: 1, alpha: 0.9))
 
         // рекорды
         plate(recsRect.insetBy(dx: -10, dy: -8))
         recs?.draw(in: recsRect)
+        drawBonusPanel()
 
         // завеса и надписи
         var title = "", sub = ""

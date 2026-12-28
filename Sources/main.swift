@@ -7794,10 +7794,10 @@ struct RootView: View {
             ToolEntry(title: T("Шашки"), symbol: "circle.circle.fill", words: "передохни игра шашки дамка доска русские game checkers draughts") { CheckersWindowController.shared.show() },
             ToolEntry(title: T("Уголки"), symbol: "arrow.up.right.square.fill", words: "передохни игра уголки угол шашки доска диагональ game corners") { CornersWindowController.shared.show() },
             ToolEntry(title: "JezzBall", symbol: "rectangle.split.2x2", words: "передохни игра game") { JezzWindowController.shared.show() },
-            ToolEntry(title: "Lode Runner", symbol: "figure.run", words: "передохни игра game") { LodeWindowController.shared.show() },
+            ToolEntry(title: "Lode Runner", symbol: "figure.run", words: "передохни игра лодераннер золото охранники лестницы бонусы динамит лазер game lode runner gold guards ladders bonuses dynamite laser") { LodeWindowController.shared.show() },
             ToolEntry(title: "Arcan", symbol: "rectangle.grid.3x2", words: "передохни игра арканоид game") { ArcanWindowController.shared.show() },
             ToolEntry(title: "Diam", symbol: "diamond", words: "передохни игра game") { DiamWindowController.shared.show() },
-            ToolEntry(title: "Pacman", symbol: "circle.lefthalf.filled", words: "передохни игра пакман game") { PacmanWindowController.shared.show() },
+            ToolEntry(title: "Pacman", symbol: "circle.lefthalf.filled", words: "передохни игра пакман лабиринт привидения бонусы фрукты вишня game pac-man maze ghosts bonuses fruit") { PacmanWindowController.shared.show() },
             ToolEntry(title: T("Мелок"), symbol: "scribble.variable", words: "передохни игра мелок мел мячик корзина фигуры физика головоломка доска game chalk ball basket puzzle physics") { ChalkBallWindowController.shared.show() }
         ]
     }

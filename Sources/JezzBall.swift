@@ -87,9 +87,10 @@ final class JezzView: NSView {
     private let armSpeed: CGFloat = 15      // клеток в секунду
 
     private enum State { case playing, paused, levelDone, over }
-    private struct Ball { var x: CGFloat; var y: CGFloat; var vx: CGFloat; var vy: CGFloat }
-    private struct Arm {
-        var cells: [(Int, Int)] = []
+    private struct Ball: Codable { var x: CGFloat; var y: CGFloat; var vx: CGFloat; var vy: CGFloat }
+    private struct Cell: Codable { let x, y: Int }
+    private struct Arm: Codable {
+        var cells: [Cell] = []
         var dx = 0, dy = 0
         var startX = 0, startY = 0
         var seed = false                // первая половина несёт ещё и стартовую клетку
@@ -109,9 +110,67 @@ final class JezzView: NSView {
     private var state: State = .playing
     private var autoPaused = false
     private var hover: (Int, Int)? = nil
-    private var timer: Timer?
+    // MARK: Сохранение партии
+
+    private struct SavedGame: Codable {
+        let level, score, lives, lifeBonus: Int
+        let horizontal, completed: Bool
+        let filled: [Bool]
+        let balls: [Ball]
+        let arms: [Arm]
+    }
+
+    private let saveKey = "jezz.save.v1"
+    private var stopFrames: (() -> Void)?
+    private var rasterScale: CGFloat = 0
+    private var boardImage, ballImage: NSImage?
+    private var flash: CGFloat = 0
+    private struct Spark {
+        var p: CGPoint
+        let velocity: CGVector
+        var life: CGFloat
+    }
+    private struct Wave {
+        let path: NSBezierPath
+        let center: CGPoint
+        let points: Int
+        var age: CGFloat = 0
+    }
+    private var sparks: [Spark] = []
+    private var waves: [Wave] = []
+
+    @objc private func terminating(_ notification: Notification) { saveGame() }
+
+    private func saveGame() {
+        let defaults = UserDefaults.standard
+        guard state != .over else { defaults.removeObject(forKey: saveKey); return }
+        let game = SavedGame(level: level, score: score, lives: lives, lifeBonus: lifeBonus,
+                             horizontal: horizontal, completed: state == .levelDone,
+                             filled: filled, balls: balls, arms: arms)
+        if let data = try? JSONEncoder().encode(game) { defaults.set(data, forKey: saveKey) }
+    }
+
+    private func restoreGame() -> Bool {
+        guard let data = UserDefaults.standard.data(forKey: saveKey),
+              let game = try? JSONDecoder().decode(SavedGame.self, from: data),
+              game.filled.count == cols * rows, game.level > 0, game.level == game.balls.count - 1,
+              game.lives > 0, game.lives <= game.balls.count, game.arms.count <= 2,
+              game.balls.allSatisfy({ $0.x >= 0 && $0.x < fieldRect.width && $0.y >= 0 && $0.y < fieldRect.height }),
+              game.arms.allSatisfy({ arm in
+                  arm.len >= 0 && arm.len <= CGFloat(max(cols, rows) + 2)
+                    && (0..<cols).contains(arm.startX) && (0..<rows).contains(arm.startY)
+                    && [-1,0,1].contains(arm.dx) && [-1,0,1].contains(arm.dy)
+                    && abs(arm.dx) + abs(arm.dy) == 1
+                    && arm.cells.allSatisfy { (0..<cols).contains($0.x) && (0..<rows).contains($0.y) }
+              }) else { return false }
+        level = game.level; score = game.score; lives = game.lives; lifeBonus = game.lifeBonus
+        horizontal = game.horizontal; filled = game.filled; balls = game.balls; arms = game.arms
+        state = game.completed ? .levelDone : .paused
+        return true
+    }
+
     private var lastT: CFTimeInterval = 0
-    private var solidPaths: (NSBezierPath, NSBezierPath, NSBezierPath)? = nil
+
     private var recs: GameRecordsPanel?
     private let recsRect = NSRect(x: 860, y: 64, width: 190, height: 480)
 
@@ -124,7 +183,8 @@ final class JezzView: NSView {
         super.init(frame: frame)
         recs = GameRecordsPanel(key: "jezz.records", host: self)
         recs?.onFinish = { [weak self] in self?.newGame() }
-        newGame()
+        if !restoreGame() { newGame() }
+        NotificationCenter.default.addObserver(self, selector: #selector(terminating(_:)), name: NSApplication.willTerminateNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -149,7 +209,8 @@ final class JezzView: NSView {
         arms = []
         lives = level + 1
         lifeBonus = 0
-        solidPaths = nil
+        boardImage = nil
+        sparks = []; waves = []; flash = 0
         let speed = min(300, 170 + 12 * CGFloat(level - 1))
         let angles: [CGFloat] = [35, 55, 125, 145, 215, 235, 305, 325]
         balls = []
@@ -162,24 +223,42 @@ final class JezzView: NSView {
         state = .playing
         autoPaused = false
         startTimer()
+        saveGame()
         needsDisplay = true
     }
 
     private func startTimer() {
-        if timer != nil { return }
+        guard stopFrames == nil else { return }
         lastT = CACurrentMediaTime()
-        let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.tick() }
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
+        if #available(macOS 14.0, *) {
+            let link = displayLink(target: self, selector: #selector(frameReady(_:)))
+            link.add(to: .main, forMode: .common)
+            stopFrames = { link.invalidate() }
+        } else {
+            let fps = max(60, window?.screen?.maximumFramesPerSecond ?? NSScreen.main?.maximumFramesPerSecond ?? 60)
+            let timer = Timer(timeInterval: 1 / Double(fps), repeats: true) { [weak self] _ in
+                self?.tick(at: CACurrentMediaTime())
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            stopFrames = { timer.invalidate() }
+        }
+    }
+
+    @available(macOS 14.0, *)
+    @objc private func frameReady(_ link: CADisplayLink) {
+        // Время показа кадра не зависит от того, когда освободился главный поток.
+        tick(at: link.targetTimestamp)
     }
 
     private func stopTimer() {
-        timer?.invalidate()
-        timer = nil
+        stopFrames?()
+        stopFrames = nil
     }
+
 
     /// Окно потеряло фокус или закрыто: игра встаёт на паузу сама
     func autoPause() {
+        saveGame()
         if state == .playing {
             state = .paused
             autoPaused = true
@@ -199,6 +278,7 @@ final class JezzView: NSView {
     }
 
     private func togglePause() {
+        defer { saveGame() }
         if state == .playing {
             state = .paused
             autoPaused = false
@@ -211,14 +291,52 @@ final class JezzView: NSView {
         needsDisplay = true
     }
 
-    private func tick() {
-        let now = CACurrentMediaTime()
+    private func tick(at now: CFTimeInterval) {
+        guard state == .playing, now > lastT else { return }
         let dt = CGFloat(min(0.05, now - lastT))
         lastT = now
-        guard state == .playing else { return }
-        update(dt)
-        needsDisplay = true
+        let oldLives = lives, oldScore = score
+        invalidateMotion()
+        flash = max(0, flash - dt)
+        for i in sparks.indices {
+            sparks[i].p.x += sparks[i].velocity.dx * dt
+            sparks[i].p.y += sparks[i].velocity.dy * dt
+            sparks[i].life -= dt
+        }
+        sparks.removeAll { $0.life <= 0 }
+        for i in waves.indices { waves[i].age += dt }
+        waves.removeAll { $0.age >= 0.7 }
+        let steps = max(1, Int(ceil(dt * 120 - 1e-5)))
+        for _ in 0..<steps where state == .playing { update(dt / CGFloat(steps)) }
+        if score != oldScore || lives != oldLives || state != .playing {
+            needsDisplay = true
+            saveGame()
+        } else {
+            invalidateMotion()
+        }
     }
+
+    private func invalidateMotion() {
+        if flash > 0 || !waves.isEmpty || !sparks.isEmpty || !arms.isEmpty {
+            setNeedsDisplay(fieldRect)
+        } else {
+            for b in balls {
+                setNeedsDisplay(NSRect(x: fx + b.x - 32, y: fy + b.y - 32, width: 64, height: 64).integral.intersection(fieldRect))
+            }
+        }
+    }
+
+    private func breakWall(_ arm: Arm) {
+        flash = 0.28
+        for c in arm.cells {
+            for _ in 0..<3 {
+                let p = CGPoint(x: (CGFloat(c.x) + 0.5) * cell, y: (CGFloat(c.y) + 0.5) * cell)
+                let v = CGVector(dx: CGFloat.random(in: -115...115), dy: CGFloat.random(in: -115...115))
+                sparks.append(Spark(p: p, velocity: v, life: CGFloat.random(in: 0.15...0.4)))
+            }
+        }
+    }
+
 
     // MARK: Физика
 
@@ -278,7 +396,7 @@ final class JezzView: NSView {
                     arms[i].done = true
                     break
                 }
-                arms[i].cells.append((x, y))
+                arms[i].cells.append(Cell(x: x, y: y))
             }
         }
     }
@@ -293,10 +411,11 @@ final class JezzView: NSView {
             var hit = false
             if !arms[i].done {
                 outer: for c in arms[i].cells {
-                    for b in balls where ballTouches(b, cellX: c.0, cellY: c.1) { hit = true; break outer }
+                    for b in balls where ballTouches(b, cellX: c.x, cellY: c.y) { hit = true; break outer }
                 }
             }
             if hit {
+                breakWall(arms[i])
                 arms.remove(at: i)
                 lives -= 1
                 JezzSound.hit.play()
@@ -314,13 +433,14 @@ final class JezzView: NSView {
         }
 
         // дошедшие до края половины становятся твёрдыми
+        let previous = filled
         var added = 0
         var j = 0
         var changed = false
         while j < arms.count {
             if arms[j].done {
-                for c in arms[j].cells where !filled[idx(c.0, c.1)] {
-                    filled[idx(c.0, c.1)] = true
+                for c in arms[j].cells where !filled[idx(c.x, c.y)] {
+                    filled[idx(c.x, c.y)] = true
                     added += 1
                 }
                 arms.remove(at: j)
@@ -333,7 +453,13 @@ final class JezzView: NSView {
             JezzSound.close.play()
             added += capture()
             score += added * level
-            solidPaths = nil
+            boardImage = nil
+            let region = NSBezierPath()
+            for k in filled.indices where filled[k] && !previous[k] {
+                region.appendRect(NSRect(x: CGFloat(k % cols) * cell, y: CGFloat(k / cols) * cell, width: cell, height: cell))
+            }
+            let center = CGPoint(x: region.bounds.midX, y: region.bounds.midY)
+            waves.append(Wave(path: region, center: center, points: added * level))
             if filledPercent >= goal {
                 lifeBonus = lives * 50 * level
                 score += lifeBonus
@@ -416,8 +542,10 @@ final class JezzView: NSView {
     }
 
     override func mouseMoved(with e: NSEvent) {
-        hover = cellAt(e)
-        if state != .playing { needsDisplay = true }
+        let next = cellAt(e)
+        if hover?.0 == next?.0 && hover?.1 == next?.1 { return }
+        hover = next
+        if state == .playing && arms.isEmpty { setNeedsDisplay(fieldRect) }
     }
 
     override func mouseExited(with e: NSEvent) {
@@ -478,7 +606,7 @@ final class JezzView: NSView {
 
     private func drawButton(_ r: NSRect, _ title: String) {
         let path = NSBezierPath(roundedRect: r, xRadius: 8, yRadius: 8)
-        NSColor(white: 1, alpha: 0.12).setFill()
+        (r == newBtn ? ink(0x147bf0) : ink(0x284465)).setFill()
         path.fill()
         NSColor(white: 1, alpha: 0.35).setStroke()
         path.lineWidth = 1
@@ -507,97 +635,210 @@ final class JezzView: NSView {
         return (base, light, dark)
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        // фон
-        col(0.09, 0.11, 0.17).setFill()
-        bounds.fill()
+    private func ink(_ rgb: Int, _ alpha: CGFloat = 1) -> NSColor {
+        NSColor(srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                blue: CGFloat(rgb & 255) / 255, alpha: alpha)
+    }
 
-        // шапка
+    private func glow(_ p: CGPoint, _ radius: CGFloat, _ color: NSColor) {
+        NSGradient(colors: [color, color.withAlphaComponent(0)])?.draw(
+            fromCenter: p, radius: 0, toCenter: p, radius: radius, options: [])
+    }
+
+    private func raster(_ size: NSSize, paint: (NSRect) -> Void) -> NSImage? {
+        let w = Int(ceil(size.width * rasterScale)), h = Int(ceil(size.height * rasterScale))
+        guard w > 0, h > 0, let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0), let graphics = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        let context = graphics.cgContext
+        context.translateBy(x: 0, y: CGFloat(h))
+        context.scaleBy(x: rasterScale, y: -rasterScale)
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        paint(NSRect(origin: .zero, size: size))
+        rep.size = size
+        let image = NSImage(size: size)
+        image.addRepresentation(rep)
+        return image
+    }
+
+    private func drawBoard() {
+        let area = NSRect(origin: .zero, size: fieldRect.size)
+        NSGradient(colors: [ink(0x091429), ink(0x0c1a34)])?.draw(in: area, angle: 90)
+        ink(0x70bfff, 0.10).setFill()
+        for x in 1..<cols {
+            for y in 1..<rows {
+                NSRect(x: CGFloat(x) * cell, y: CGFloat(y) * cell, width: 1.5, height: 1.5).fill()
+            }
+        }
+        let (base, light, dark) = buildSolidPaths()
+        guard !base.isEmpty else { return }
+        NSGradient(colors: [ink(0x3869a8), ink(0x1e4478)])?.draw(in: base, angle: 75)
+        NSGraphicsContext.saveGraphicsState()
+        base.addClip()
+        ink(0x7bbaff, 0.11).setFill()
+        for x in 1..<cols { NSRect(x: CGFloat(x) * cell, y: 0, width: 1, height: area.height).fill() }
+        for y in 1..<rows { NSRect(x: 0, y: CGFloat(y) * cell, width: area.width, height: 1).fill() }
+        NSGraphicsContext.restoreGraphicsState()
+        ink(0x80caff).setFill()
+        light.fill()
+        ink(0x122f59).setFill()
+        dark.fill()
+    }
+
+    private func drawBall(_ b: Ball) {
+        let speed = max(1, hypot(b.vx, b.vy))
+        for j in (1...6).reversed() {
+            let distance = CGFloat(j) * 4
+            let x = b.x - b.vx * distance / speed, y = b.y - b.vy * distance / speed
+            if isSolid(x, y) { continue }
+            let r = 6 - CGFloat(j) * 0.7
+            ink(0xff5442, CGFloat(7 - j) * 0.05).setFill()
+            NSBezierPath(ovalIn: NSRect(x: x - r, y: y - r, width: r * 2, height: r * 2)).fill()
+        }
+        if ballImage == nil {
+            ballImage = raster(NSSize(width: 44, height: 44)) { rect in
+                glow(CGPoint(x: rect.midX, y: rect.midY), 22, ink(0xff483a, 0.55))
+                let orb = NSBezierPath(ovalIn: rect.insetBy(dx: 22 - ballR, dy: 22 - ballR))
+                NSGradient(colors: [ink(0xffeded), ink(0xff563e), ink(0xd91548)])?.draw(
+                    in: orb, relativeCenterPosition: NSPoint(x: -0.35, y: -0.35))
+            }
+        }
+        ballImage?.draw(in: NSRect(x: b.x - 22, y: b.y - 22, width: 44, height: 44), from: .zero,
+                        operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    }
+
+    private func drawArm(_ arm: Arm) {
+        guard let first = arm.cells.first, let last = arm.cells.last else { return }
+        let rect = NSRect(x: CGFloat(min(first.x, last.x)) * cell, y: CGFloat(min(first.y, last.y)) * cell,
+                          width: CGFloat(abs(last.x - first.x) + 1) * cell, height: CGFloat(abs(last.y - first.y) + 1) * cell)
+        let across = arm.dx != 0
+        NSGradient(colors: [ink(0x83fffb), ink(0x02c4cf), ink(0x0477ac)])?.draw(in: rect, angle: across ? 90 : 0)
+        ink(0xf2ffff, 0.8).setFill()
+        rect.insetBy(dx: across ? 0 : cell / 2 - 1, dy: across ? cell / 2 - 1 : 0).fill()
+        let tip = NSRect(x: CGFloat(last.x) * cell, y: CGFloat(last.y) * cell, width: cell, height: cell)
+        glow(CGPoint(x: tip.midX, y: tip.midY), 27, ink(0x32faff, 0.85))
+        ink(0xe6ffff).setFill()
+        NSBezierPath(roundedRect: tip.insetBy(dx: 2, dy: 2), xRadius: 3, yRadius: 3).fill()
+    }
+
+    private func drawGuide() {
+        guard state == .playing, arms.isEmpty, let (x, y) = hover, !filled[idx(x, y)] else { return }
+        let cx = (CGFloat(x) + 0.5) * cell, cy = (CGFloat(y) + 0.5) * cell
+        let dx = horizontal ? 1 : 0, dy = horizontal ? 0 : 1
+        for sign in [-1, 1] {
+            var a = x, b = y
+            while (0..<cols).contains(a), (0..<rows).contains(b), !filled[idx(a, b)] {
+                a += sign * dx; b += sign * dy
+            }
+            let vx = CGFloat(sign * dx), vy = CGFloat(sign * dy)
+            let end = CGPoint(x: (CGFloat(a) + 0.5 - vx / 2) * cell, y: (CGFloat(b) + 0.5 - vy / 2) * cell)
+            let path = NSBezierPath()
+            path.move(to: CGPoint(x: cx, y: cy)); path.line(to: end)
+            path.setLineDash([5, 5], count: 2, phase: 0)
+            ink(0x8aefff, 0.65).setStroke(); path.stroke()
+            let arrow = NSBezierPath()
+            let d = min(13, hypot(end.x - cx, end.y - cy) - 1)
+            arrow.move(to: CGPoint(x: cx + vx * (d - 5) - vy * 4, y: cy + vy * (d - 5) + vx * 4))
+            arrow.line(to: CGPoint(x: cx + vx * d, y: cy + vy * d))
+            arrow.line(to: CGPoint(x: cx + vx * (d - 5) + vy * 4, y: cy + vy * (d - 5) - vx * 4))
+            arrow.lineWidth = 2
+            ink(0xbaffff).setStroke(); arrow.stroke()
+        }
+    }
+
+    private func drawEffects() {
+        for wave in waves {
+            let opacity = max(0, 1 - wave.age / 0.7)
+            NSGraphicsContext.saveGraphicsState()
+            wave.path.addClip()
+            ink(0x65fff8, 0.25 * opacity).setFill()
+            wave.path.bounds.fill()
+            let radius = max(1, wave.age * 1.6 * hypot(wave.path.bounds.width, wave.path.bounds.height))
+            let ring = NSBezierPath(ovalIn: NSRect(x: wave.center.x - radius, y: wave.center.y - radius,
+                                                   width: radius * 2, height: radius * 2))
+            ring.lineWidth = 9
+            ink(0xa6ffff, opacity * 0.5).setStroke(); ring.stroke()
+            NSGraphicsContext.restoreGraphicsState()
+            let x = max(0, min(fieldRect.width - 90, wave.center.x - 45))
+            let y = max(0, min(fieldRect.height - 24, wave.center.y - wave.age * 45))
+            drawString("+\(wave.points)", NSRect(x: x, y: y, width: 90, height: 24), size: 17,
+                       color: ink(0xffffff, opacity), align: .center, bold: true)
+        }
+        for spark in sparks {
+            let r = max(1, spark.life * 11)
+            ink(0x9fffff, min(1, spark.life * 5)).setFill()
+            NSRect(x: spark.p.x, y: spark.p.y, width: r, height: r * 0.65).fill()
+        }
+    }
+
+    private func drawChrome() {
+        NSGradient(colors: [ink(0x142945), ink(0x0b1329), ink(0x171831)])?.draw(in: bounds, angle: 72)
         drawButton(newBtn, T("Новая игра"))
         drawButton(pauseBtn, state == .paused ? T("Продолжить") : T("Пауза"))
         drawButton(wallBtn, horizontal ? T("Стена") + " ↔" : T("Стена") + " ↕")
-        drawString(String(repeating: "♥", count: max(0, lives)), NSRect(x: 440, y: 17, width: 110, height: 28),
-                   size: 20, color: col(1, 0.35, 0.40))
+        let hearts = lives > 5 ? "♥ × \(lives)" : String(repeating: "♥", count: max(0, lives))
+        drawString(hearts, NSRect(x: 440, y: 17, width: 110, height: 28), size: 20, color: col(1, 0.35, 0.40))
         drawString(T("Уровень") + ": \(level)   " + T("Очки") + ": \(score)",
                    NSRect(x: 560, y: 22, width: 270, height: 20), size: 13, color: .white, align: .right)
+        drawString("JEZZBALL", NSRect(x: 854, y: 17, width: 200, height: 28), size: 20,
+                   color: ink(0x78e4ff), align: .center, bold: true)
+        let panel = NSBezierPath(roundedRect: recsRect.insetBy(dx: -10, dy: 0), xRadius: 10, yRadius: 10)
+        ink(0x091329, 0.84).setFill(); panel.fill()
+        ink(0x8dbaff, 0.23).setStroke(); panel.stroke()
+        recs?.draw(in: recsRect, rankColors: [ink(0xffcf63), ink(0xc0d9ef), ink(0xf29762), ink(0x8499bb)])
+        let percent = filledPercent
+        drawString(T("Захвачено").uppercased(), NSRect(x: 864, y: 422, width: 170, height: 16),
+                   size: 10, color: ink(0x9caec9), bold: true)
+        drawString("\(percent)%", NSRect(x: 862, y: 440, width: 112, height: 48), size: 36, color: .white, bold: true)
+        drawString(T("Цель") + " \(goal)%", NSRect(x: 959, y: 459, width: 84, height: 20),
+                   size: 13, color: ink(0x9ab4d6), align: .right)
+        var bar = NSRect(x: 864, y: 494, width: 182, height: 8)
+        ink(0x273b58).setFill()
+        NSBezierPath(roundedRect: bar, xRadius: 4, yRadius: 4).fill()
+        bar.size.width *= min(1, CGFloat(percent) / CGFloat(goal))
+        ink(0x4fe9dc).setFill()
+        if percent > 0 { NSBezierPath(roundedRect: bar, xRadius: 4, yRadius: 4).fill() }
+        let caption = percent >= goal ? T("Цель достигнута") : String(format: T("Осталось %d п. п."), goal - percent)
+        drawString(caption, NSRect(x: 864, y: 511, width: 185, height: 20), size: 12, color: ink(0x99b0cc))
+        drawString(T("Клик — построить стену · правый клик или пробел — повернуть стену"),
+                   NSRect(x: 30, y: fieldRect.maxY + 12, width: 560, height: 18), size: 12, color: ink(0xa6b8cf))
+        drawString(T("P — пауза"), NSRect(x: 690, y: fieldRect.maxY + 12, width: 140, height: 18),
+                   size: 12, color: ink(0x99b0cc), align: .right)
+    }
 
-        // поле
+    override func draw(_ dirtyRect: NSRect) {
+        let scale = window?.backingScaleFactor ?? NSGraphicsContext.current?.cgContext.ctm.a ?? 1
+        if scale != rasterScale {
+            rasterScale = scale
+            boardImage = nil; ballImage = nil
+        }
         let fr = fieldRect
-        col(0.03, 0.05, 0.10).setFill()
-        fr.fill()
-
+        if !fr.contains(dirtyRect) { drawChrome() }
+        if boardImage == nil { boardImage = raster(fr.size) { _ in drawBoard() } }
         NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(rect: fr).addClip()
         let tr = NSAffineTransform()
         tr.translateX(by: fx, yBy: fy)
         tr.concat()
-
-        if solidPaths == nil { solidPaths = buildSolidPaths() }
-        if let (base, light, dark) = solidPaths {
-            col(0.36, 0.52, 0.78).setFill()
-            base.fill()
-            col(0.66, 0.80, 0.98).setFill()
-            light.fill()
-            col(0.17, 0.27, 0.48).setFill()
-            dark.fill()
-        }
-
-        // растущие стены
-        for a in arms {
-            for (k, c) in a.cells.enumerated() {
-                let r = NSRect(x: CGFloat(c.0) * cell, y: CGFloat(c.1) * cell, width: cell, height: cell)
-                let tip = (k == a.cells.count - 1 && !a.done)
-                (tip ? col(0.85, 1, 1) : col(0.35, 0.92, 1)).setFill()
-                r.fill()
-                col(1, 1, 1, 0.55).setStroke()
-                NSBezierPath(rect: r.insetBy(dx: 0.5, dy: 0.5)).stroke()
-            }
-        }
-
-        // шарики
-        for b in balls {
-            let r = NSRect(x: b.x - ballR, y: b.y - ballR, width: ballR * 2, height: ballR * 2)
-            NSColor(white: 0, alpha: 0.35).setFill()
-            NSBezierPath(ovalIn: r.offsetBy(dx: 2, dy: 3)).fill()
-            let g = NSGradient(colors: [col(1, 0.92, 0.92), col(0.95, 0.22, 0.25), col(0.45, 0.04, 0.10)])
-            g?.draw(in: NSBezierPath(ovalIn: r), relativeCenterPosition: NSPoint(x: -0.35, y: -0.35))
-        }
-
-        // подсказка: куда пойдёт стена
-        if state == .playing, arms.isEmpty, let h = hover, !filled[idx(h.0, h.1)] {
-            let cx = CGFloat(h.0) * cell + cell / 2, cy = CGFloat(h.1) * cell + cell / 2
-            col(1, 1, 1, 0.22).setFill()
-            if horizontal {
-                NSRect(x: 0, y: cy - 1, width: CGFloat(cols) * cell, height: 2).fill()
-            } else {
-                NSRect(x: cx - 1, y: 0, width: 2, height: CGFloat(rows) * cell).fill()
-            }
-            col(1, 1, 1, 0.9).setFill()
-            let tri = NSBezierPath()
-            if horizontal {
-                tri.move(to: NSPoint(x: cx - 6, y: cy)); tri.line(to: NSPoint(x: cx - 14, y: cy - 5)); tri.line(to: NSPoint(x: cx - 14, y: cy + 5)); tri.close()
-                tri.move(to: NSPoint(x: cx + 6, y: cy)); tri.line(to: NSPoint(x: cx + 14, y: cy - 5)); tri.line(to: NSPoint(x: cx + 14, y: cy + 5)); tri.close()
-            } else {
-                tri.move(to: NSPoint(x: cx, y: cy - 6)); tri.line(to: NSPoint(x: cx - 5, y: cy - 14)); tri.line(to: NSPoint(x: cx + 5, y: cy - 14)); tri.close()
-                tri.move(to: NSPoint(x: cx, y: cy + 6)); tri.line(to: NSPoint(x: cx - 5, y: cy + 14)); tri.line(to: NSPoint(x: cx + 5, y: cy + 14)); tri.close()
-            }
-            tri.fill()
-        }
+        let area = NSRect(origin: .zero, size: fr.size)
+        if let boardImage {
+            boardImage.draw(in: area, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
+        } else { drawBoard() }
+        drawGuide()
+        for arm in arms { drawArm(arm) }
+        if state == .playing || state == .paused { drawEffects() }
+        for b in balls { drawBall(b) }
         NSGraphicsContext.restoreGraphicsState()
-
-        // рамка поля
-        col(0.55, 0.70, 0.95, 0.5).setStroke()
-        let fb = NSBezierPath(rect: fr.insetBy(dx: -1, dy: -1))
-        fb.lineWidth = 2
-        fb.stroke()
-
-        recs?.draw(in: recsRect)
-
-        // подвал
-        drawString(T("Клик — построить стену · правый клик или пробел — повернуть стену"),
-                   NSRect(x: 30, y: fr.maxY + 12, width: 560, height: 18), size: 12, color: NSColor(white: 1, alpha: 0.65))
-        drawString(T("Заполнено") + ": \(filledPercent)% " + T("из") + " \(goal)%",
-                   NSRect(x: 560, y: fr.maxY + 12, width: 270, height: 18), size: 12, color: .white, align: .right)
-
+        let border = NSBezierPath(rect: fr.insetBy(dx: -1, dy: -1))
+        border.lineWidth = 2
+        ink(0x8cb3f2, 0.5).setStroke(); border.stroke()
+        if flash > 0 {
+            let alert = NSBezierPath(rect: fr.insetBy(dx: 2, dy: 2))
+            alert.lineWidth = 4
+            ink(0xff4260, min(1, flash / 0.28)).setStroke(); alert.stroke()
+        }
         // завеса и надписи
         var title = "", sub = ""
         switch state {
@@ -621,6 +862,7 @@ final class JezzView: NSView {
                        color: NSColor(white: 1, alpha: 0.85), align: .center)
         }
     }
+
 }
 
 final class JezzWindowController: NSObject, NSWindowDelegate {
