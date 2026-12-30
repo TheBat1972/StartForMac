@@ -41,23 +41,23 @@ enum Progress {
 enum Nav {
     static func showTitle(from scene: SKScene) {
         guard let view = scene.view else { return }
-        let t = TitleScene(size: view.bounds.size)
-        t.scaleMode = .resizeFill
+        let t = TitleScene(size: ChalkPlatform.sceneSize(view))
+        t.scaleMode = ChalkPlatform.scaleMode
         view.presentScene(t, transition: .fade(with: .black, duration: 0.45))
     }
 
     static func showEditor(level: Int, from scene: SKScene) {
         guard let view = scene.view else { return }
-        let e = LevelEditorScene(size: view.bounds.size)
-        e.scaleMode = .resizeFill
+        let e = LevelEditorScene(size: ChalkPlatform.sceneSize(view))
+        e.scaleMode = ChalkPlatform.scaleMode
         e.levelNumber = level
         view.presentScene(e, transition: .fade(with: .black, duration: 0.45))
     }
 
     static func showGame(level: Int, from scene: SKScene) {
         guard let view = scene.view else { return }
-        let g = GameScene(size: view.bounds.size)
-        g.scaleMode = .resizeFill
+        let g = GameScene(size: ChalkPlatform.sceneSize(view))
+        g.scaleMode = ChalkPlatform.scaleMode
         g.startLevel = level
         view.presentScene(g, transition: .fade(with: .black, duration: 0.45))
     }

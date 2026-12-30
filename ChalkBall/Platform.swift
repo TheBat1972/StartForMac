@@ -32,6 +32,24 @@ enum ChalkPlatform {
     static let isMac = false
     #endif
 
+    /// Размер сцены. На iPhone — весь экран; на Mac — всегда «экран телефона», а окно показывает его крупнее или мельче,
+    /// поэтому при изменении размера окна уровень не перестраивается и физика не меняется.
+    static func sceneSize(_ view: SKView) -> CGSize {
+        #if os(macOS)
+        return ChalkBallMac.sceneSize
+        #else
+        return view.bounds.size
+        #endif
+    }
+
+    static var scaleMode: SKSceneScaleMode {
+        #if os(macOS)
+        return .aspectFill
+        #else
+        return .resizeFill
+        #endif
+    }
+
     /// Шрифт надписей: системный округлый, или шрифт по имени (если есть).
     static func font(size: CGFloat, name: String? = nil) -> UIFont {
         if let n = name, let f = UIFont(name: n, size: size) { return f }
@@ -40,11 +58,11 @@ enum ChalkPlatform {
         return base
     }
 
-    /// Рисование в картинку размером size (точки), масштаб 2. Внутри draw система координат как в UIKit (y вниз);
+    /// Рисование в картинку размером size (точки), масштаб 2 (на Mac 3, чтобы в большом окне мел оставался чётким). Внутри draw система координат как в UIKit (y вниз);
     /// текст (NSString.draw) рисуется в этих же координатах.
     static func image(size: CGSize, opaque: Bool, _ draw: (CGContext) -> Void) -> UIImage {
         #if os(macOS)
-        let scale: CGFloat = 2
+        let scale: CGFloat = 3
         let w = max(1, Int(ceil(size.width * scale))), h = max(1, Int(ceil(size.height * scale)))
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpaceCreateDeviceRGB(),
@@ -201,17 +219,21 @@ final class ChalkSKView: SKView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-/// Вход для «Пуска»: вид с игрой (титульный экран) нужного размера.
+/// Вход для «Пуска»: вид с игрой (титульный экран). Вид можно свободно масштабировать с сохранением пропорций.
 public enum ChalkBallMac {
     /// Перевод строк интерфейса — задаёт «Пуск» (его язык интерфейса).
     public static var translate: (String) -> String = { $0 }
 
-    public static func makeView(size: NSSize) -> NSView {
+    /// Размер «экрана телефона», в котором идёт игра
+    public static let sceneSize = CGSize(width: 420, height: 820)
+
+    public static func makeView() -> NSView {
+        let size = sceneSize
         let v = ChalkSKView(frame: NSRect(origin: .zero, size: size))
         v.ignoresSiblingOrder = true
         v.preferredFramesPerSecond = 60
         let t = TitleScene(size: size)
-        t.scaleMode = .resizeFill
+        t.scaleMode = ChalkPlatform.scaleMode
         v.presentScene(t)
         return v
     }
@@ -220,7 +242,7 @@ public enum ChalkBallMac {
     public static func languageChanged(_ view: NSView) {
         guard let v = view as? SKView, let s = v.scene as? TitleScene else { return }
         let t = TitleScene(size: s.size)
-        t.scaleMode = .resizeFill
+        t.scaleMode = ChalkPlatform.scaleMode
         v.presentScene(t)
     }
 }

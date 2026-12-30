@@ -930,8 +930,8 @@ final class LevelEditorScene: SKScene {
     private func playTest() {
         EditorSession.draft = (levelNumber, makeLevel())
         guard let view = view else { return }
-        let g = GameScene(size: view.bounds.size)
-        g.scaleMode = .resizeFill
+        let g = GameScene(size: ChalkPlatform.sceneSize(view))
+        g.scaleMode = ChalkPlatform.scaleMode
         g.editorTest = (levelNumber, makeLevel())
         view.presentScene(g, transition: .fade(with: .black, duration: 0.35))
     }
